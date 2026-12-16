@@ -77,7 +77,8 @@
             "existingSecret": {"type": "string"},
             "existingSecretKey": {"type": "string"},
             "scopes": {"type": "array", "items": {"type": "string"}},
-            "groupsClaim": {"type": "string"}
+            "groupsClaim": {"type": "string"},
+            "trustEmail": {"type": "boolean"}
           }
         },
         "local": {

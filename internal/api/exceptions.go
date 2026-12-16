@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -39,15 +42,41 @@ type exceptionInput struct {
 	ExpiresAt     time.Time `json:"expiresAt"`
 }
 
+// vulnIDRe: CVE-2099-0001, GHSA-xxxx-xxxx-xxxx, RHSA-2099:0001, ALAS2-2099-001...
+var vulnIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{2,99}$`)
+
+// trim removes the spaces around every field: a pasted one would make an
+// exception that matches nothing.
+func (in *exceptionInput) trim() {
+	for _, f := range []*string{&in.VulnID, &in.Package, &in.Namespace, &in.Workload, &in.Justification, &in.Statement} {
+		*f = strings.TrimSpace(*f)
+	}
+}
+
 func (in exceptionInput) validate(now time.Time) error {
+	for _, f := range []struct {
+		name, value string
+		max         int
+	}{{"package", in.Package, 300}, {"namespace", in.Namespace, 63}, {"workload", in.Workload, 253}, {"statement", in.Statement, 4000}} {
+		if len(f.value) > f.max {
+			return fmt.Errorf("%s is longer than %d characters", f.name, f.max)
+		}
+		if !utf8.ValidString(f.value) || strings.ContainsFunc(f.value, func(r rune) bool {
+			return unicode.IsControl(r) && (f.name != "statement" || r != '\n' && r != '\r' && r != '\t')
+		}) {
+			return fmt.Errorf("%s has control characters", f.name)
+		}
+	}
 	switch {
-	case strings.TrimSpace(in.VulnID) == "" || strings.TrimSpace(in.Package) == "":
+	case in.VulnID == "" || in.Package == "":
 		return fmt.Errorf("vulnId and package are required")
+	case !vulnIDRe.MatchString(in.VulnID):
+		return fmt.Errorf("vulnId is not a vulnerability ID")
 	case in.Workload != "" && in.Namespace == "":
 		return fmt.Errorf("a workload exception needs its namespace")
 	case !slices.Contains(model.VexJustifications, in.Justification):
 		return fmt.Errorf("unknown justification %q", in.Justification)
-	case len(strings.TrimSpace(in.Statement)) < 10:
+	case len(in.Statement) < 10:
 		return fmt.Errorf("the statement must explain why, in at least 10 characters")
 	case !in.ExpiresAt.After(now):
 		return fmt.Errorf("expiresAt must be in the future")
@@ -68,14 +97,14 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 		return
 	}
+	in.trim()
 	if err := in.validate(time.Now()); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		badRequest(w, err)
 		return
 	}
 	e, err := s.Store.AddException(r.Context(), model.Exception{
-		VulnID: strings.TrimSpace(in.VulnID), Package: strings.TrimSpace(in.Package),
-		Namespace: in.Namespace, Workload: in.Workload, Justification: in.Justification,
-		Statement: strings.TrimSpace(in.Statement), Author: s.author(r), ExpiresAt: in.ExpiresAt,
+		VulnID: in.VulnID, Package: in.Package, Namespace: in.Namespace, Workload: in.Workload,
+		Justification: in.Justification, Statement: in.Statement, Author: s.author(r), ExpiresAt: in.ExpiresAt,
 	})
 	if err != nil {
 		s.fail(w, err)
@@ -172,7 +201,7 @@ func (s *Server) writeAllowed(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if s.Auth != nil {
 		u := auth.UserFrom(r.Context())
-		if u == nil {
+		if u == nil || u.Email == "" {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no identity"})
 			return false
 		}

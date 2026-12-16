@@ -401,7 +401,7 @@ auth:
   pomerium:
     jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
     audience: paindash.example.com   # the route host
-    issuer: ""                       # optional: empty skips the issuer check
+    issuer: authenticate.example.com # the iss claim; empty skips the check, with a warning
   allowedGroups: []                  # optional app-side check on the "groups" claim
 ```
 
@@ -430,8 +430,10 @@ auth:
   editorGroups: [paindash-admin]
 ```
 
-A user is named by the `email` claim (unless `email_verified` is false), else `preferred_username`,
-else `sub`; groups are read at sign-in. The provider is discovered at the first sign-in, so
+A user is named by the `email` claim when the provider says that it is verified (`email_verified`),
+else by `preferred_username`, else by `sub`: that name signs the exceptions. Entra ID never sends
+`email_verified`: set `auth.oidc.trustEmail=true` to name its users by their email. Groups are read
+at sign-in. The provider is discovered at the first sign-in, so
 paindash starts while it is unreachable. Signing out of paindash does not sign out of the provider:
 signing in again can be immediate.
 

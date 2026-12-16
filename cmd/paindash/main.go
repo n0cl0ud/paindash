@@ -70,7 +70,7 @@ func main() {
 
 func run(ctx context.Context, log *slog.Logger) error {
 	demoMode := boolEnv("PAINDASH_DEMO")
-	envs := strings.Split(env("PAINDASH_ENVS", "prod,test,dev"), ",")
+	envs := envNames()
 
 	// Either a URL, or the standard PGHOST/PGUSER/PGPASSWORD/... variables.
 	dbURL := os.Getenv("PAINDASH_DATABASE_URL")
@@ -183,6 +183,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 				ClientSecret: os.Getenv("PAINDASH_OIDC_CLIENT_SECRET"),
 				Scopes:       list(os.Getenv("PAINDASH_OIDC_SCOPES")),
 				GroupsClaim:  os.Getenv("PAINDASH_OIDC_GROUPS_CLAIM"),
+				TrustEmail:   boolEnv("PAINDASH_OIDC_TRUST_EMAIL"),
 			}, sc)
 		} else {
 			sessions, err = auth.NewLocal(os.Getenv("PAINDASH_USERS_FILE"), sc)
@@ -300,7 +301,7 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 // snapshot prints the inventory as seen through Prometheus, to validate the
 // source without a database.
 func snapshot(ctx context.Context) error {
-	src, err := prometheusSource(strings.Split(env("PAINDASH_ENVS", "prod,test,dev"), ","))
+	src, err := prometheusSource(envNames())
 	if err != nil {
 		return err
 	}
@@ -376,6 +377,14 @@ func hashPassword() error {
 	}
 	fmt.Println(h)
 	return nil
+}
+
+// envNames lists PAINDASH_ENVS, the envs shown, in switch order.
+func envNames() []string {
+	if envs := list(os.Getenv("PAINDASH_ENVS")); len(envs) > 0 {
+		return envs
+	}
+	return []string{"prod", "test", "dev"}
 }
 
 func env(key, def string) string {

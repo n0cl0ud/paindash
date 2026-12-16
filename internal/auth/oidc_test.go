@@ -203,6 +203,38 @@ func TestOIDCGroupsAndIdentity(t *testing.T) {
 	}
 }
 
+// The name of the user signs the exceptions: the email only when it is verified.
+func TestIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		claims     map[string]any
+		trustEmail bool
+		want       string
+	}{
+		{map[string]any{"email": "a@example.com", "email_verified": true, "preferred_username": "a", "sub": "u-1"}, false, "a@example.com"},
+		{map[string]any{"email": "a@example.com", "email_verified": "true", "sub": "u-1"}, false, "a@example.com"},
+		{map[string]any{"email": "a@example.com", "email_verified": false, "preferred_username": "a", "sub": "u-1"}, false, "a"},
+		{map[string]any{"email": "a@example.com", "preferred_username": "a", "sub": "u-1"}, false, "a"}, // not said: not verified
+		{map[string]any{"email": "a@example.com", "sub": "u-1"}, false, "u-1"},
+		{map[string]any{"email": "a@example.com", "sub": "u-1"}, true, "a@example.com"},
+		{map[string]any{"email": "a@example.com", "email_verified": false, "sub": "u-1"}, true, "u-1"}, // said not to be
+		{map[string]any{"groups": []any{"sec"}}, true, ""},
+	} {
+		if got := identity(tc.claims, tc.trustEmail); got != tc.want {
+			t.Errorf("%v (trusted: %v): %q, want %q", tc.claims, tc.trustEmail, got, tc.want)
+		}
+	}
+}
+
+// An ID token that names nobody opens no session.
+func TestOIDCNobody(t *testing.T) {
+	f := newFakeIdP(t)
+	_, b := oidcSite(t, f, Policy{}, "")
+	f.set(map[string]any{"sub": "", "email": "alice@example.com"})
+	if res := f.login(t, b, "/"); res.StatusCode != http.StatusForbidden || b.user(t) != nil || !strings.Contains(body(res), "did not say who you are") {
+		t.Errorf("nobody: %d", res.StatusCode)
+	}
+}
+
 func TestOIDCCallbackChecks(t *testing.T) {
 	f := newFakeIdP(t)
 	a, b := oidcSite(t, f, Policy{}, "")

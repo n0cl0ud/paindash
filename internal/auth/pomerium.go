@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -22,9 +23,12 @@ type Pomerium struct {
 // NewPomerium verifies tokens against the JWKS of Pomerium (served at
 // https://<route or authenticate host>/.well-known/pomerium/jwks.json).
 // audience is the route host, e.g. "paindash.example.com". issuer may be
-// empty to skip the issuer check. policy.Allowed, when set, is an extra
-// app-side check on the "groups" claim.
+// empty to skip the issuer check, with a warning. policy.Allowed, when set, is
+// an extra app-side check on the "groups" claim.
 func NewPomerium(ctx context.Context, jwksURL, audience, issuer string, policy Policy, log *slog.Logger) *Pomerium {
+	if issuer == "" {
+		log.Warn("PAINDASH_POMERIUM_ISSUER is not set: assertions are accepted from any issuer whose keys are in the JWKS")
+	}
 	keys := oidc.NewRemoteKeySet(ctx, jwksURL)
 	v := oidc.NewVerifier(issuer, keys, &oidc.Config{
 		ClientID:             audience,
@@ -49,16 +53,22 @@ func (p *Pomerium) Middleware(next http.Handler) http.Handler {
 		}
 		var claims struct {
 			Email  string   `json:"email"`
+			User   string   `json:"user"`
 			Groups []string `json:"groups"`
 		}
 		if err := tok.Claims(&claims); err != nil {
 			http.Error(w, "invalid claims", http.StatusUnauthorized)
 			return
 		}
+		who := cmp.Or(claims.Email, claims.User, tok.Subject)
+		if who == "" {
+			http.Error(w, "the Pomerium identity names nobody", http.StatusUnauthorized)
+			return
+		}
 		if !p.policy.allows(claims.Groups) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), p.policy.user(claims.Email, claims.Groups))))
+		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), p.policy.user(who, claims.Groups))))
 	})
 }

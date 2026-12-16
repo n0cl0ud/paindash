@@ -29,6 +29,7 @@
   "PAINDASH_OIDC_CLIENT_ID" .Values.auth.oidc.clientId
   "PAINDASH_OIDC_SCOPES" (join "," .Values.auth.oidc.scopes)
   "PAINDASH_OIDC_GROUPS_CLAIM" .Values.auth.oidc.groupsClaim
+  "PAINDASH_OIDC_TRUST_EMAIL" (ternary "1" "" .Values.auth.oidc.trustEmail)
   "PAINDASH_EDITOR_GROUPS" (join "," .Values.auth.editorGroups)
   "PAINDASH_POMERIUM_JWKS_URL" .Values.auth.pomerium.jwksUrl
   "PAINDASH_POMERIUM_AUDIENCE" .Values.auth.pomerium.audience

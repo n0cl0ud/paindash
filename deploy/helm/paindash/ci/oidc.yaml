@@ -9,5 +9,6 @@ auth:
     existingSecret: paindash-oidc
     scopes: [openid, email, profile, groups]
     groupsClaim: groups
+    trustEmail: true
   allowedGroups: [paindash]
   editorGroups: [paindash-admin]

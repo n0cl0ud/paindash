@@ -182,7 +182,7 @@ An exception records that a vulnerability does not affect you, as an
 | Justification | One of the five OpenVEX justifications: component not present, vulnerable code not present, vulnerable code not in execute path, vulnerable code cannot be controlled by an adversary, inline mitigations already exist. |
 | Statement | Why, in plain words (10 characters at least). |
 | Expiry | Mandatory, at most 180 days ahead. |
-| Author | The email of the signed-in user (`anonymous` when authentication is disabled). |
+| Author | The signed-in user, by verified email or username (`anonymous` when authentication is disabled). |
 
 While active, an exception removes the workloads it covers from the finding. When it covers all of
 them, the finding is **excepted**: out of the lists and counts, shown again with **Show excepted**.
@@ -578,6 +578,7 @@ the Prometheus metrics and the OpenVEX export.
 - `env` selects the environment (default: the first of `PAINDASH_ENVS`).
 - `ns`, `wl` (`namespace/name`) and `exp` (`internet`, `internal`, `none`), comma-separated,
   scope `summary`, `findings`, `workloads`, `images` and `history`.
+- An environment neither configured nor in the inventory, or an unknown exposure, gets a 400.
 - Writes need `Content-Type: application/json`; cross-site requests are refused; the author is the
   signed-in user, who must be in an editor group when `PAINDASH_EDITOR_GROUPS` is set (403
   otherwise).
@@ -599,7 +600,7 @@ Recording an exception:
 `namespace` and `workload` are optional (a workload needs its namespace). `justification` is one of
 `component_not_present`, `vulnerable_code_not_present`, `vulnerable_code_not_in_execute_path`,
 `vulnerable_code_cannot_be_controlled_by_adversary`, `inline_mitigations_already_exist`. The
-statement has at least 10 characters; `expiresAt` is in the future and at most 180 days away.
+statement has 10 to 4,000 characters; `expiresAt` is in the future and at most 180 days away.
 Invalid input gets a 400 with `{"error": "…"}`.
 
 The internal port also serves `GET /healthz` (process up) and `GET /readyz` (database reachable).

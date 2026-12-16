@@ -89,13 +89,14 @@ syft and grype do not get paindash's environment, which holds its secrets: only 
 | `PAINDASH_AUTH`<br><sub>`auth.mode`</sub> | `pomerium` | `pomerium`, `oidc`, `local` or `disabled` |
 | `PAINDASH_POMERIUM_JWKS_URL`<br><sub>`auth.pomerium.jwksUrl`</sub> | | `pomerium` (required): the JWKS that signs the `X-Pomerium-Jwt-Assertion` header |
 | `PAINDASH_POMERIUM_AUDIENCE`<br><sub>`auth.pomerium.audience`</sub> | | `pomerium` (required): the expected audience, the route host |
-| `PAINDASH_POMERIUM_ISSUER`<br><sub>`auth.pomerium.issuer`</sub> | | `pomerium`: the expected issuer; empty skips the check |
+| `PAINDASH_POMERIUM_ISSUER`<br><sub>`auth.pomerium.issuer`</sub> | | `pomerium`: the expected issuer (the `iss` claim of the assertion); empty skips the check, with a warning at startup |
 | `PAINDASH_PUBLIC_URL`<br><sub>`auth.publicUrl`</sub> | | `oidc` and `local` (required): the URL browsers use (redirect URI, cookies, origin of the sign-in form); https, plain http only on localhost |
 | `PAINDASH_OIDC_ISSUER`<br><sub>`auth.oidc.issuer`</sub> | | `oidc` (required): the provider |
 | `PAINDASH_OIDC_CLIENT_ID`<br><sub>`auth.oidc.clientId`</sub> | | `oidc` (required): the client |
 | `PAINDASH_OIDC_CLIENT_SECRET`<br><sub>`auth.oidc.existingSecret`</sub> | | `oidc`: the client secret; none for a public client (PKCE only) |
 | `PAINDASH_OIDC_SCOPES`<br><sub>`auth.oidc.scopes`</sub> | `openid,email,profile` | `oidc`: scopes requested |
 | `PAINDASH_OIDC_GROUPS_CLAIM`<br><sub>`auth.oidc.groupsClaim`</sub> | `groups` | `oidc`: ID token claim holding the groups; a dotted path such as `realm_access.roles` reaches into objects |
+| `PAINDASH_OIDC_TRUST_EMAIL`<br><sub>`auth.oidc.trustEmail`</sub> | `false` | `oidc`: name users by their email even when the provider does not send `email_verified` (Entra ID); one it says is not verified is never used |
 | `PAINDASH_USERS_FILE`<br><sub>`auth.local.existingSecret`</sub> | | `local` (required): the accounts, `name:bcrypt-hash[:group,…]` lines (`paindash hash-password`), read again when the file changes; `*` in front of a hash locks the account |
 | `PAINDASH_TRUSTED_PROXIES`<br><sub>`auth.trustedProxies`</sub> | | `local`: addresses or CIDRs of the reverse proxies in front of paindash, e.g. the pods' range `10.42.0.0/16`. Their `X-Forwarded-For` then names the client for the sign-in rate limits; without it, everyone behind a proxy counts as one client |
 | `PAINDASH_SESSION_TTL`<br><sub>`auth.sessionTtl`</sub> | `12h` | `oidc` and `local`: session lifetime |

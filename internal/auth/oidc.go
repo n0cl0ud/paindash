@@ -26,6 +26,9 @@ type OIDCConfig struct {
 	// GroupsClaim names the ID token claim holding the groups (default
 	// "groups"); a dotted path reaches into objects, e.g. realm_access.roles.
 	GroupsClaim string
+	// TrustEmail names users by their email even when the provider does not
+	// say that it is verified (Entra ID never does).
+	TrustEmail bool
 }
 
 type oidcLogin struct {
@@ -163,21 +166,29 @@ func (a *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	a.signIn(w, r, session{Email: identity(claims), Groups: stringsAt(claims, a.oidc.cfg.GroupsClaim), Method: methodOIDC}, ls.RD)
+	who := identity(claims, a.oidc.cfg.TrustEmail)
+	if who == "" {
+		// The subject is mandatory: without it, exceptions would have no author.
+		a.log.Warn("sign-in refused: the ID token names nobody", "issuer", a.oidc.cfg.Issuer)
+		a.render(w, http.StatusForbidden, page{Title: "Sign-in refused", Message: "The identity provider did not say who you are.", Link: retry, LinkText: "Try again"})
+		return
+	}
+	a.signIn(w, r, session{Email: who, Groups: stringsAt(claims, a.oidc.cfg.GroupsClaim), Method: methodOIDC}, ls.RD)
 }
 
-// identity names the user: the email, unless the provider says it is not
-// verified, else the username, else the subject.
-func identity(claims map[string]any) string {
-	verified := true
+// identity names the user: the email when the provider says it is verified
+// (anyone could claim someone else's otherwise, and sign exceptions with it) or
+// when it is trusted to only give verified ones, else the username, else the
+// subject.
+func identity(claims map[string]any, trustEmail bool) string {
 	switch v := claims["email_verified"].(type) {
 	case bool:
-		verified = v
-	case string:
-		verified = v == "true"
+		trustEmail = v
+	case string: // some providers
+		trustEmail = v == "true"
 	}
 	keys := []string{"preferred_username", "sub"}
-	if verified {
+	if trustEmail {
 		keys = append([]string{"email"}, keys...)
 	}
 	for _, k := range keys {

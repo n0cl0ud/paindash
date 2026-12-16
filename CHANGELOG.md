@@ -16,6 +16,19 @@
 - Fix: an image whose rematch failed kept the findings of the previous vulnerability DB until the
   next build. Every hourly check now picks up the images left behind, the ones that run again after a
   while included.
+- OpenID Connect: users are named by their email only when the provider says that it is verified,
+  else by their username. With a provider that never says so (Entra ID), set
+  `PAINDASH_OIDC_TRUST_EMAIL` (`auth.oidc.trustEmail`). An identity without any name is refused, also
+  from Pomerium, instead of signing exceptions as "anonymous".
+- Exceptions: every field is trimmed, bounded and checked (vulnerability ID, control characters).
+- Scanner errors shown in the UI no longer carry passwords in URLs, bearer or basic tokens, or values
+  named as secrets, on top of URL query strings.
+- HTTP: read, write and idle timeouts, 64 KB of headers at most, a tighter Content-Security-Policy,
+  and HSTS when the public URL is https.
+- API: an unknown environment or exposure gets a 400, and the views kept in memory are bounded
+  whatever the query strings.
+- Fix: `PAINDASH_ENVS` accepts spaces around its names, like the other lists.
+- Pomerium: a warning at startup when the issuer is not checked (`PAINDASH_POMERIUM_ISSUER`).
 - **Chart and manifests:** the metrics port (9090) moves to a Service of its own,
   `<name>-metrics`, always `ClusterIP`, so that publishing the UI no longer publishes the metrics. A
   scrape configuration that names the Service must follow; the chart's ServiceMonitor does.

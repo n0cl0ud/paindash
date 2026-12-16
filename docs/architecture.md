@@ -266,7 +266,9 @@ A failed attempt (scan, match, or saving the results) records the error and sche
 attempts the image is `failed`, with a `scan_failed` event (not during the initial scan). At
 startup and every 6 hours, failed images that still run go back to `pending` with a fresh budget,
 so that fixed causes (credentials, network policies) heal on their own. Errors keep the end of the
-scanner's stderr, with URL query strings removed: registry blob redirects are pre-signed URLs.
+scanner's stderr, without the credentials a registry client can print (`scan.Redact`): URL query
+strings (blob redirects are pre-signed) and passwords, bearer and basic tokens, values named as
+secrets.
 
 ### Vulnerability database and scanners
 
@@ -561,7 +563,8 @@ every committed write that changes what readers see (inventory syncs that change
    every browser) costs one load.
 3. **Views.** For each (dataset, environment, `ns`, `wl`, `exp`) the findings, summary and
    workloads are computed once and shared by every request: a page loads the summary, two findings
-   lists and the workloads of the same scope, and prefetches the other environments.
+   lists and the workloads of the same scope, and prefetches the other environments. The parameters
+   are sorted and deduplicated first, and the 200 most recently used views are kept.
 4. **Findings view.** Containers of the environment, findings grouped by (vulnerability, package
    name, package type) with versions merged, suspect detection, exceptions applied, exposure, then
    promotion hints from the unscoped dataset (filtered to earlier environments of
@@ -652,8 +655,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   Kubernetes API access; the provided manifests do not even mount a ServiceAccount token.
 - **Prometheus API credentials** (in the URL or a token file) are never logged; HTTP client errors
   print the URL without its password.
-- **Registry credentials** are used by syft to pull the running images. They are never logged;
-  scanner errors are stored with URL query strings (pre-signed URLs) removed.
+- **Registry credentials** are used by syft to pull the running images. They are never logged, and
+  removed from the scanner errors before these are stored and shown.
 - **Outbound traffic:** the Prometheus API, PostgreSQL, the registries, the grype database (or its
   mirror), the Pomerium JWKS, and CISA and FIRST unless `PAINDASH_ENRICH=off`.
 - **Writes** go to its own database only. Fix prompts are text; paindash runs nothing.
@@ -662,9 +665,11 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 - **Authentication**, by `PAINDASH_AUTH`:
   - `pomerium`: paindash verifies the signed `X-Pomerium-Jwt-Assertion` on every request (ES256 or
     RS256, against the JWKS, the audience and optionally the issuer), so a request bypassing
-    Pomerium is rejected.
+    Pomerium is rejected. An assertion that names nobody is too.
   - `oidc`: authorization code flow with PKCE; state, nonce and verifier travel in a sealed cookie
-    for 10 minutes; the ID token is verified (signature, issuer, audience, expiry, nonce).
+    for 10 minutes; the ID token is verified (signature, issuer, audience, expiry, nonce). The name
+    that signs exceptions is the email only when the provider says it is verified, or is trusted to
+    (`PAINDASH_OIDC_TRUST_EMAIL`).
   - `local`: bcrypt hashes from `PAINDASH_USERS_FILE`, read again when it changes (`*` in front of
     a hash locks the account); an unknown or locked account takes as long as a wrong password; at
     most 4 hashes compared at once, 64 attempts waiting (16 per address). An attempt counts before
@@ -688,9 +693,13 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   manifests give it a Service of its own, always `ClusterIP`, so that publishing the UI does not
   publish it.
 - **Browser hardening.** A strict Content-Security-Policy (`default-src 'self'`,
-  `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`.
+  `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`), `X-Content-Type-Options:
+  nosniff`, `Referrer-Policy: same-origin`, and HSTS when `PAINDASH_PUBLIC_URL` is https.
   Writes require `Content-Type: application/json` and refuse cross-site requests (`Sec-Fetch-Site`),
   and need an identity in an editor group when authentication is on.
+- **Connections.** Requests are read within 30 seconds, headers included (64 KB at most), responses
+  written within a minute, and idle connections closed after two; each write to the live stream has
+  a minute of its own.
 - **Prompt injection.** Scanner-extracted strings are sanitized and fenced as data in fix prompts;
   advisory texts are left out.
 - **Supply chain.** syft and grype are built from pinned sources; base images and CI actions are

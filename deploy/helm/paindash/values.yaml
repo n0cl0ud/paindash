@@ -88,6 +88,8 @@ auth:
     scopes: []
     # ID token claim holding the groups (binary default "groups"); a dotted path reaches into objects, e.g. realm_access.roles.
     groupsClaim: ""
+    # Name users by their email even when the provider does not say that it is verified, as Entra ID (binary default false).
+    trustEmail: false
   local:
     # Existing Secret holding the accounts file: name:bcrypt-hash[:group,...] lines (paindash hash-password; * in front of a hash locks the account); required in local mode.
     existingSecret: ""
@@ -101,7 +103,7 @@ auth:
     jwksUrl: ""
     # Expected JWT audience: the route host, e.g. paindash.example.com; required in pomerium mode.
     audience: ""
-    # Expected JWT issuer; empty skips the issuer check.
+    # Expected JWT issuer (its iss claim); empty skips the check, with a warning at startup.
     issuer: ""
   # Groups allowed in (the groups claim, or the groups of local accounts); empty allows any authenticated user.
   allowedGroups: []
