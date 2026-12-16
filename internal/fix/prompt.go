@@ -98,13 +98,38 @@ func exposureRank(e string) int {
 	return slices.Index([]string{model.ExposureInternet, model.ExposureInternal, model.ExposureNone}, e)
 }
 
-var unsafe = regexp.MustCompile(`[^A-Za-z0-9._/@+:~=,# -]`)
+var unsafe = regexp.MustCompile(`[^A-Za-z0-9._/@+:~=-]`)
 
 // safe makes a string from an image harmless in a prompt: no backtick, pipe or
-// newline, and a bounded length.
+// newline, a bounded length, and no space, so that a name is a word and never a
+// sentence.
 func safe(s string, max int) string {
 	s = unsafe.ReplaceAllString(s, "_")
 	return s[:min(len(s), max)]
+}
+
+// distro keeps the space of "debian 10.13", and nothing after.
+func distro(s string) string {
+	parts := strings.Fields(s)
+	for i := range parts {
+		parts[i] = safe(parts[i], 30)
+	}
+	return strings.Join(parts[:min(len(parts), 2)], " ")
+}
+
+// installed lists the versions of a package that containers have.
+func installed(cs []model.AffectedContainer) string {
+	var vs []string
+	for _, c := range cs {
+		for _, v := range c.Versions {
+			vs = appendNew(vs, safe(v, 60))
+		}
+	}
+	versions.Sort(vs)
+	if len(vs) > 6 {
+		vs = append(vs[:6:6], fmt.Sprintf("and %d more", len(vs)-6))
+	}
+	return strings.Join(vs, ", ")
 }
 
 const maxText = 160
@@ -318,8 +343,8 @@ func cloneLine(o *model.ImageOrigin) string {
 
 // rebaseLine is the only fix for the packages of a distribution past its end
 // of life.
-func rebaseLine(distro string) string {
-	return fmt.Sprintf("%s is past its end of life. Move the final stage to a supported release of the distribution, whatever else you bump, and check that the application still works on it.", code(distro, 60))
+func rebaseLine(name string) string {
+	return fmt.Sprintf("%s is past its end of life. Move the final stage to a supported release of the distribution, whatever else you bump, and check that the application still works on it.", "`"+distro(name)+"`")
 }
 
 // idList names vulnerabilities, the first 12 of them.
@@ -505,7 +530,7 @@ func (i *img) installed(name string) string {
 	}
 	switch {
 	case i.eol != "":
-		line += fmt.Sprintf(", from %s, past its end of life", code(i.eol, 60))
+		line += fmt.Sprintf(", from %s, past its end of life", "`"+distro(i.eol)+"`")
 		if len(i.targets) == 0 {
 			line += ": no fix will come"
 		}
@@ -588,7 +613,7 @@ func VulnPrompt(f model.Finding, env string, origins map[string]model.ImageOrigi
 	out = append(out, "",
 		"| Vulnerability | Package | Type | Installed | Fixed in |",
 		"|---|---|---|---|---|",
-		fmt.Sprintf("| %s (%s%s) | %s | %s | %s | %s |", id, f.Severity, kev, text(f.Package.Name), safe(f.Package.Type, 30), safe(f.Package.Version, 80), strings.Join(fixes(f), " / ")))
+		fmt.Sprintf("| %s (%s%s) | %s | %s | %s | %s |", id, f.Severity, kev, text(f.Package.Name), safe(f.Package.Type, 30), installed(f.Workloads), strings.Join(fixes(f), " / ")))
 	if f.Location != "" {
 		out = append(out, "", fmt.Sprintf("Found in %s (path in one of the images).", code(f.Location, 200)))
 	}

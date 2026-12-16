@@ -153,9 +153,16 @@ func (c Config) call(ctx context.Context, method, path string, body io.Reader, o
 	}
 	dec := json.NewDecoder(io.LimitReader(res.Body, maxAnswer))
 	if res.StatusCode >= 300 {
-		var e struct{ Error text }
+		var e struct {
+			Error text
+			Claim *claim
+		}
 		_ = dec.Decode(&e)
-		return &statusError{res.StatusCode, "paindash: " + cmp.Or(string(e.Error), res.Status)}
+		msg := "paindash: " + cmp.Or(string(e.Error), res.Status)
+		if e.Claim != nil {
+			msg += ", " + e.Claim.String()
+		}
+		return &statusError{res.StatusCode, msg}
 	}
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("%s%s: %w", c.URL, path, err)

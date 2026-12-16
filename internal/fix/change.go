@@ -82,7 +82,7 @@ func changes(d model.WorkloadDetail, work []model.Finding, chain []string) []Cha
 			ch.Revision = text(c.Origin.Revision)
 		}
 		if c.DistroEOL {
-			ch.EOL = safe(c.Distro, 60)
+			ch.EOL = distro(c.Distro)
 		}
 		var hints []candidate
 		var targeted []string // of Packages, as the advisories give them
@@ -95,7 +95,7 @@ func changes(d model.WorkloadDetail, work []model.Finding, chain []string) []Cha
 				ch.top = Priority{f.KEV, f.Severity, f.Workloads[i].Exposure}
 			}
 
-			p := Package{Name: text(f.Package.Name), Type: safe(f.Package.Type, 30), Version: safe(f.Package.Version, 60), Location: text(f.Location)}
+			p := Package{Name: text(f.Package.Name), Type: safe(f.Package.Type, 30), Version: installed(f.Workloads[i : i+1]), Location: text(f.Location)}
 			k := slices.IndexFunc(ch.Packages, func(x Package) bool {
 				return x.Name == p.Name && x.Version == p.Version && x.Type == p.Type && x.Location == p.Location
 			})
