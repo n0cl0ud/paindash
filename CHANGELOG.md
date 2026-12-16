@@ -8,6 +8,8 @@
   third-party one. Each has a stable ID, a priority, and a prompt.
 - **`paindash-agent`**, a small program that gives the fix tasks to a coding agent over MCP: "fix the most
   urgent task of prod" ([docs/fixing.md](docs/fixing.md)). Signed binaries for Linux, macOS and Windows.
+- Documentation: [fixing with coding agents](docs/fixing.md) (where a fix goes, the labels to put on your
+  images), an [operations runbook](docs/operations.md), and the [threats](SECURITY.md#threats) considered.
 - **API tokens** for scripts and agents, in every authentication mode: made and revoked in the UI
   (**API tokens**) or with `paindash token`, 90 days at most, stored as a hash. They only read `/api/v1/`.
   Behind Pomerium, that path needs [a route of its own](deploy/README.md#scripts-behind-pomerium).

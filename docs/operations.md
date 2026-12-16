@@ -1,0 +1,140 @@
+# Operating paindash
+
+What to look at when something is off, and what each sign means. Installation and upgrades:
+[Deploying paindash](../deploy/README.md).
+
+**Contents:** [Is it healthy?](#is-it-healthy) · [Restarting](#restarting) · [Backups](#backups) ·
+[Situations](#situations)
+
+Commands assume the namespace and the release are both named `paindash`.
+
+## Is it healthy?
+
+| Check | Healthy |
+|---|---|
+| `kubectl -n paindash get pods` | one pod, `1/1` |
+| `/healthz`, on port 9090 | the process answers |
+| `/readyz`, on port 9090 | the database answers too |
+| `paindash_inventory_last_sync_timestamp_seconds` | less than a minute old |
+| `paindash_vulndb_built_timestamp_seconds` | less than two days old |
+| `paindash_images{status="failed"}` | 0: a failed image is a blind spot |
+
+```sh
+kubectl -n paindash port-forward svc/paindash-metrics 9090 &
+curl -s localhost:9090/readyz
+curl -s localhost:9090/metrics | grep '^paindash_' | grep -v workload
+kubectl -n paindash logs deploy/paindash | grep -E '"level":"(WARN|ERROR)"'
+```
+
+[Alerting rules](guide.md#prometheus-metrics) cover the last three. Logs are JSON, one line per event;
+`PAINDASH_LOG_LEVEL=debug` (through `extraEnv`) says more.
+
+## Restarting
+
+```sh
+kubectl -n paindash rollout restart deploy/paindash
+```
+
+Always safe. The UI is away for a few seconds: there is one replica, and the old pod stops first. Scans
+in progress start again, failed ones are tried again, sessions go on, and the vulnerability database is
+still on its volume. Without one (`persistence.enabled=false`), it is downloaded again, and nothing is
+scanned until then.
+
+## Backups
+
+Only PostgreSQL matters. Losing it costs the exceptions, the history and the tokens; the rest comes
+back by itself: the inventory within a minute, the findings once every image has been scanned again. A
+backup holds everything that you run and its vulnerabilities, and, unless
+[the session key is in a file](../deploy/README.md#sessions), what it takes to sign in as anybody.
+
+## Situations
+
+### The pod restarts in a loop
+
+Its last line says why: `kubectl -n paindash logs deploy/paindash --previous | tail -1`.
+
+- `database: …`: PostgreSQL is unreachable, or refuses the credentials. paindash does not start without
+  it.
+- `database: migrate: …`: a migration failed, and was undone. The previous version still runs on that
+  database: go back to it, and open an issue with the message.
+- `PAINDASH_…: …`: that setting is not valid.
+- No such line, and `OOMKilled` in `kubectl describe pod`: raise `resources.limits.memory`. Scanning a
+  very large image is what takes the most.
+
+### The database is down
+
+`/readyz` answers 503 and the pod leaves the Service: the proxy in front shows an error. It comes back by
+itself with the database. Nothing is lost: the inventory and the scans resume where they were.
+
+### An environment shows nothing, or lost workloads
+
+A cluster whose series disappear keeps its workloads for 15 minutes, then they are removed, with
+"Removed" events in the live feed. When the series come back, so do the workloads, with their findings:
+nothing is scanned again within `PAINDASH_RETENTION`.
+
+1. See what paindash sees: `kubectl -n paindash exec deploy/paindash -- paindash snapshot`.
+2. Nothing for that environment? The label changed (`PAINDASH_ENV_LABEL`), its value is not in
+   `PAINDASH_ENVS`, or kube-state-metrics is not scraped there anymore. In your Prometheus:
+   `count by (env, cluster) (kube_pod_container_info)`.
+
+### One workload is missing
+
+In this order: is it in `paindash snapshot`? Does `paindash_inventory_skipped_containers` count it?
+
+| `reason` | |
+|---|---|
+| `no_digest` | the image was loaded on the node, not pulled from a registry: there is nothing to scan |
+| `registry` | its registry is not in `PAINDASH_REGISTRY_ALLOW` |
+| `invalid` | the image reference is malformed |
+
+A container that never started has no digest either, and shows up once it runs.
+
+### The inventory is frozen
+
+Deployments no longer show up, and `paindash_inventory_last_sync_timestamp_seconds` gets old. The log says
+`inventory sync failed` with the cause: the Prometheus API is unreachable, refuses the token, or answers
+partially (Thanos with a store down, which paindash refuses so as not to take its workloads for removed).
+What is shown stays what ran at the last sync.
+
+### A scan failed
+
+The **Images scanned** tile lists the images and the error of the scanner. They are tried again every 6
+hours and at each restart.
+
+| The error mentions | |
+|---|---|
+| `401`, `403`, `unauthorized`, `denied` | [registry credentials](../deploy/README.md#registry-credentials) |
+| `timeout`, `no such host`, `connection refused` | [egress](../deploy/README.md#network-egress), or a registry that is down |
+| `manifest unknown`, `404` | the image was deleted from the registry while it still runs: redeploy one that exists |
+| `no space left on device` | raise `scratch` and the ephemeral storage of `resources` |
+| `signal: killed` | memory: raise `resources.limits.memory` |
+
+### The "CVE DB" badge is a warning
+
+- **Built more than two days ago:** the feed is not published anymore, or your mirror does not follow it.
+  Known vulnerabilities are still there; those of the last days are missing.
+- **Not checked for 3 hours:** look for `vulnerability DB refresh failed` in the log. Usually the egress to
+  the database, or a full volume (it takes about 3 GB).
+
+### The live feed is "Offline"
+
+The browser cannot keep `/api/stream` open. The rest works, and refreshes on reload. A proxy in front
+buffers the stream, or closes it: give that path no response timeout (with Pomerium, `timeout: 0s`). If it
+reconnects every minute, that is the idle timeout of the proxy: paindash sends something every 15 seconds.
+
+### "Session expired, reload the page"
+
+The session ended and the page could not renew it by itself. Reload. If it comes back at once:
+
+- `oidc`: the provider refuses the user, and the log says why (`sign-in refused …`);
+- `PAINDASH_PUBLIC_URL` is not the address in the browser: the cookie is not sent back;
+- several replicas: there must be exactly one.
+
+### Someone left, or a token leaked
+
+[Who loses access, and when](../deploy/README.md#sessions). Revoke their API tokens:
+`kubectl -n paindash exec deploy/paindash -- paindash token revoke alice@example.com`.
+
+### No exposure badges
+
+Or "not configured": [what the exposure needs](guide.md#why-is-exposure-not-configured-or-my-app-not-exposed).

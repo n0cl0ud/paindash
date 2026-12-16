@@ -16,7 +16,7 @@ a redeploy.
 | Document | For |
 |---|---|
 | [**User guide**](guide.md) | Concepts, a tour of the UI, fix prompts, workflows, Prometheus metrics, API, FAQ |
-| [**Fixing with coding agents**](fixing.md) | `paindash-agent`, its installation, and what to watch for |
+| [**Fixing with coding agents**](fixing.md) | Where a fix goes, what your repositories need for it, `paindash-agent`, and what to watch for |
 | [**API**](api.md) | `/api/v1` for scripts: contract, tokens, fix tasks, examples |
 
 ## Run
@@ -25,7 +25,8 @@ a redeploy.
 |---|---|
 | [**Deploying paindash**](../deploy/README.md) | Prerequisites, Helm and kubectl installation, authentication, exposure, upgrades |
 | [**Configuration**](configuration.md) | Every `PAINDASH_*` environment variable, its default and its Helm value |
-| [**Security**](../SECURITY.md) | Trust model, reporting a vulnerability |
+| [**Operations**](operations.md) | Health checks, restarts, backups, and what to do in each common situation |
+| [**Security**](../SECURITY.md) | Trust model, threats, reporting a vulnerability |
 
 ## Understand and contribute
 

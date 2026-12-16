@@ -4,7 +4,9 @@ paindash knows what to fix, in which repository, and what "fixed" means. This pa
 that work to a coding agent, which opens the pull requests for you to review. paindash itself changes
 nothing: it has no access to your repositories.
 
-**Contents:** [Three ways](#three-ways) · [paindash-agent](#paindash-agent) · [Safety](#safety)
+**Contents:** [Three ways](#three-ways) · [Where a fix goes](#where-a-fix-goes) ·
+[What your repositories need](#what-your-repositories-need) · [paindash-agent](#paindash-agent) ·
+[Safety](#safety)
 
 ## Three ways
 
@@ -13,6 +15,72 @@ nothing: it has no access to your repositories.
 | [**Fix prompt**](guide.md#fix-prompts-experimental) | a text to paste, for one workload or one vulnerability | trying it, a one-off |
 | [**paindash-agent**](#paindash-agent) | the list of tasks, and their instructions, through MCP | an agent on your computer: "fix the most urgent task of prod", or "what does paindash want fixed in this repository?" |
 | [**`/api/v1`**](api.md) | the same, over HTTP | your own scripts and CI |
+
+## Where a fix goes
+
+For each container with something to fix:
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEF2FF", "primaryBorderColor": "#6366F1", "primaryTextColor": "#1E1B4B", "secondaryColor": "#ECFEFF", "secondaryBorderColor": "#06B6D4", "tertiaryColor": "#F8FAFC", "tertiaryBorderColor": "#94A3B8", "lineColor": "#06B6D4", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F3FF", "clusterBorder": "#A78BFA", "titleColor": "#7C3AED", "actorBkg": "#EEF2FF", "actorBorder": "#6366F1", "actorTextColor": "#1E1B4B", "actorLineColor": "#A5B4FC", "signalColor": "#06B6D4", "signalTextColor": "#64748B", "labelBoxBkgColor": "#EEF2FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#1E1B4B", "loopTextColor": "#64748B", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#F59E0B", "noteTextColor": "#451A03", "activationBkgColor": "#E0E7FF", "activationBorderColor": "#6366F1", "sequenceNumberColor": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F8FAFC"}}}%%
+flowchart TD
+    C["A container with<br/>something to fix"] --> P{"Does an earlier environment<br/>run the same image repository<br/>without any of it?"}
+    P -->|yes| PIN["<b>pin</b><br/>GitOps repository: deploy that image"]
+    P -->|no| O{"Is the image yours?<br/>PAINDASH_GITHUB_OWNERS"}
+    O -->|yes| SRC["<b>source</b><br/>source repository: code or Dockerfile"]
+    O -->|no| BUMP["<b>bump</b><br/>GitOps repository: closest release that fixes it"]
+    SRC -.->|"you release it, it reaches<br/>an earlier environment"| P
+```
+
+- **Pin first:** when test already runs a fixed image, the work in prod is to deploy it, not to fix the
+  code again. If it only fixes a part, it is not a pin: the prompt mentions it as a lead.
+- **A source fix takes two tasks:** the pull request in the source repository, then, once the image is
+  released and runs in an earlier environment, the pin in the next one.
+- **Past its end of life,** a distribution gets no more fixes: the task asks for a supported base image.
+
+## What your repositories need
+
+Nothing is required: without any of this, prompts still work, and say what they could not tell. Each line
+makes them more precise.
+
+**Images that you build**
+
+| | Why |
+|---|---|
+| Push them as `<registry>/<owner>/<name>`, with the owner in `PAINDASH_GITHUB_OWNERS` and the registry in `PAINDASH_FIRST_PARTY_REGISTRIES` | that is what makes an image yours. A label does not: anybody can write one |
+| Set `org.opencontainers.image.source` to `https://github.com/<owner>/<repo>`, on the **final** stage | the repository to fix. Without it, it is guessed from the name of the image, and flagged |
+| Set `org.opencontainers.image.revision` to the commit, on the final stage too | the agent compares it with the default branch, which may already have the fix |
+
+With GitHub Actions, [docker/metadata-action](https://github.com/docker/metadata-action) sets both. In a
+Dockerfile:
+
+```dockerfile
+FROM gcr.io/distroless/static
+ARG REVISION
+LABEL org.opencontainers.image.source=https://github.com/acme/checkout \
+      org.opencontainers.image.revision=$REVISION
+```
+
+The labels of the base image are inherited. If you do not set yours, `source` names the project of the base
+image: as it is not one of your owners, paindash ignores it and guesses.
+
+To check an image:
+
+```sh
+docker buildx imagetools inspect ghcr.io/acme/checkout-api:2.4.0 --format '{{json .Image}}' |
+  jq '[.. | .Labels? // empty][0] | with_entries(select(.key | test("source|revision")))'
+```
+
+**Environments**
+
+Keep the same namespace, kind, workload name and container name from one environment to the next, and the
+same image repository: that is how "already fixed in test" is found. Set the order of the chain in
+`PAINDASH_PROMOTION`.
+
+**The GitOps repository**
+
+Name it in `PAINDASH_GITOPS_REPO`. Any layout works: prompts tell the agent to search it for the image. If
+yours is `<cluster>/<namespace>/`, with the names that paindash shows, `changes[].gitopsPath` in the
+[API](api.md#fix-tasks) is the directory to change.
 
 ## paindash-agent
 

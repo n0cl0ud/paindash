@@ -607,5 +607,7 @@ helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.2.0 \
 > migrations: back up the database before upgrading, and restore it to roll back across a schema
 > change.
 
+When something looks wrong afterwards: [Operating paindash](../docs/operations.md).
+
 One replica, `Recreate` strategy: the old pod stops before the new one starts, so the UI is
 unavailable for a few seconds. The grype DB on the PersistentVolumeClaim is kept.

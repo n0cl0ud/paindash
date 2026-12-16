@@ -505,7 +505,8 @@ also lists the urgent vulnerabilities that have no fix yet, to leave alone.
 | `PAINDASH_PULL_THROUGH_PREFIXES` | Pull-through caches of these registries, as `host/prefix`: with `cache.example.com/ghcr`, `cache.example.com/ghcr/<owner>/…` is first-party too. |
 | `PAINDASH_GITOPS_REPO` | `owner/name` of the repository holding your manifests, where third-party images are bumped and images are pinned. Without it, the agent is told to search the manifests that deploy the image (GitOps repo, Helm values, Kustomize overlays). |
 
-The commit comes from the `org.opencontainers.image.revision` label. Without owners, every image is
+[What your repositories need](fixing.md#what-your-repositories-need) shows how to set the labels. The
+commit comes from the `org.opencontainers.image.revision` label. Without owners, every image is
 treated as third-party. Only GitHub repositories are recognized.
 
 ### Safety

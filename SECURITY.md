@@ -54,6 +54,20 @@ The latest release.
   that follows Mozilla's. It runs as UID 10001 with a read-only root filesystem (chart and
   manifests); to look inside the pod, attach an ephemeral container with `kubectl debug`.
 
+## Threats
+
+What paindash reads is written by others. What each of them could try, and what stops it:
+
+| Who | Could | What limits it |
+|---|---|---|
+| **Whoever writes to the metrics backend** | add a container with an image of their choice: syft then connects to that registry, with your credentials for it, and parses the image | references must be well-formed; `PAINDASH_REGISTRY_ALLOW` limits the registries. **Not covered:** hiding a workload, or lying about its exposure: paindash shows what the metrics say |
+| **Whoever builds an image that you run** | craft its content to attack the scanners | syft and grype are separate processes, without paindash's own secrets, as an unprivileged user on a read-only filesystem. They do have the registry credentials: make these read-only |
+| **The same** | choose package names, versions, paths and labels that read as instructions for a coding agent | a small set of characters and capped lengths in prompts, a Data section that the agent is told not to obey, no advisory text, a source repository that a label alone never decides. **Not covered:** an agent that obeys anyway. Review its pull requests, and protect the default branches |
+| **The same** | hide a vulnerable package, by removing it from the package database | nothing: no scanner sees what is not declared |
+| **A coding agent, or a script, gone wrong** | use its token | it only reads `/api/v1/`: it cannot record an exception to silence what it should fix |
+| **Whoever reads the database or a backup** | list what you run and its vulnerabilities; make a session for anyone if the key is in it | `PAINDASH_SESSION_KEY_FILE`. API tokens are only there as hashes, useless by themselves |
+| **Another pod of the cluster** | reach port 9090, or port 8080 without the proxy | the chart's NetworkPolicy; port 8080 checks who is asking in every mode but `disabled` |
+
 ## Verifying a release
 
 The image and the Helm chart are signed by the workflow that built them, without a key to
