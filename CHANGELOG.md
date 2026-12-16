@@ -1,46 +1,61 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
+
+A maintenance and hardening release: patched dependencies, stricter sign-in, and a build that is
+scanned and signed before it is tagged. No schema change.
+
+Check these three before upgrading:
+
+- **Metrics port:** 9090 moves to a Service of its own, `<name>-metrics`, always `ClusterIP`, so that
+  publishing the UI no longer publishes the metrics. A scrape configuration that names the Service
+  must follow; the chart's ServiceMonitor does.
+- **OpenID Connect names:** users are named by their email only when the provider says that it is
+  verified, else by their username. With a provider that never says so (Entra ID), set
+  `PAINDASH_OIDC_TRUST_EMAIL` (`auth.oidc.trustEmail`).
+- **Local accounts behind a reverse proxy:** set `PAINDASH_TRUSTED_PROXIES` (`auth.trustedProxies`),
+  or the sign-in limits below take all its users for one client.
+
+Security:
 
 - Dependencies: Go 1.27.5 (fixes in `net/http`), go-jose 4.1.9 (denial of service while parsing
   keys), syft 1.57.2 and grype 0.122.1 with patched decompressors and HTTP/2, react-router 8.5.4,
   Node 26 for the build, and every base image.
-- Local accounts, sign-in limits: an attempt now counts before its password is compared, so parallel
-  guesses no longer slip past the limit. Limits apply per client address, with a higher ceiling per
-  account: one address can no longer lock an account for everyone, nor every account at once.
-  Behind a reverse proxy, set `PAINDASH_TRUSTED_PROXIES` (`auth.trustedProxies`).
+- Sign-in limits of local accounts: an attempt now counts before its password is compared, so
+  parallel guesses no longer slip past the limit. They apply per client address, with a higher
+  ceiling per account: one address can no longer lock an account for everyone, nor every account at
+  once.
 - syft and grype run with a reduced environment: the database URL and the other secrets of paindash
   no longer reach them.
-- Fix: an image whose scan results could not be saved stayed "scanning", without findings, until the
-  next restart. It is now a failed attempt, retried like the others.
-- Fix: an image whose rematch failed kept the findings of the previous vulnerability DB until the
-  next build. Every hourly check now picks up the images left behind, the ones that run again after a
-  while included.
-- OpenID Connect: users are named by their email only when the provider says that it is verified,
-  else by their username. With a provider that never says so (Entra ID), set
-  `PAINDASH_OIDC_TRUST_EMAIL` (`auth.oidc.trustEmail`). An identity without any name is refused, also
-  from Pomerium, instead of signing exceptions as "anonymous".
-- Exceptions: every field is trimmed, bounded and checked (vulnerability ID, control characters).
 - Scanner errors shown in the UI no longer carry passwords in URLs, bearer or basic tokens, or values
   named as secrets, on top of URL query strings.
+- An identity without any name, from OpenID Connect or Pomerium, is refused instead of signing
+  exceptions as "anonymous". Pomerium: a warning at startup when the issuer is not checked
+  (`PAINDASH_POMERIUM_ISSUER`).
+- Exceptions: every field is trimmed, bounded and checked (vulnerability ID, control characters).
 - HTTP: read, write and idle timeouts, 64 KB of headers at most, a tighter Content-Security-Policy,
   and HSTS when the public URL is https.
 - API: an unknown environment or exposure gets a 400, and the views kept in memory are bounded
   whatever the query strings.
-- Fix: `PAINDASH_ENVS` accepts spaces around its names, like the other lists.
-- Pomerium: a warning at startup when the issuer is not checked (`PAINDASH_POMERIUM_ISSUER`).
-- **Chart and manifests:** the metrics port (9090) moves to a Service of its own,
-  `<name>-metrics`, always `ClusterIP`, so that publishing the UI no longer publishes the metrics. A
-  scrape configuration that names the Service must follow; the chart's ServiceMonitor does.
-- Chart: optional NetworkPolicy (`networkPolicy`), and a schema that refuses unknown or mistyped
-  values.
-- **Releases:** the image is built once for both platforms, scanned on each as pushed (arm64 was not),
-  signed with cosign, and only then tagged. The Helm chart is published and signed too
-  (`oci://ghcr.io/n0cl0ud/charts/paindash`), and pulls the image by digest.
-- CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy, and every
-  month opens a pull request that re-pins the images republished under the same tag.
-- CI also runs CodeQL, staticcheck and OpenSSF Scorecard, and tests the store and the pipeline on a
-  real PostgreSQL.
+
+Fixes:
+
+- An image whose scan results could not be saved stayed "scanning", without findings, until the next
+  restart. It is now a failed attempt, retried like the others.
+- An image whose rematch failed kept the findings of the previous vulnerability DB until the next
+  build. Every hourly check now picks up the images left behind, the ones that run again after a
+  while included.
+- `PAINDASH_ENVS` accepts spaces around its names, like the other lists.
+
+Packaging:
+
+- The image is built once for both platforms, scanned on each as pushed (arm64 was not), signed with
+  cosign, and only then tagged ([how to verify](SECURITY.md#verifying-a-release)).
+- The Helm chart is published and signed too (`oci://ghcr.io/n0cl0ud/charts/paindash`), and pulls the
+  image by digest. New in it: an optional NetworkPolicy (`networkPolicy`), and a schema that refuses
+  unknown or mistyped values.
+- CI audits the functions that the built syft and grype link (govulncheck), runs CodeQL, staticcheck
+  and OpenSSF Scorecard, tests the chart, and tests the store and the pipeline on a real PostgreSQL.
 
 ## 0.1.2
 
