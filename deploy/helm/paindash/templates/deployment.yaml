@@ -24,6 +24,7 @@
   "PAINDASH_AUTH" .Values.auth.mode
   "PAINDASH_PUBLIC_URL" .Values.auth.publicUrl
   "PAINDASH_SESSION_TTL" .Values.auth.sessionTtl
+  "PAINDASH_TRUSTED_PROXIES" (join "," .Values.auth.trustedProxies)
   "PAINDASH_OIDC_ISSUER" .Values.auth.oidc.issuer
   "PAINDASH_OIDC_CLIENT_ID" .Values.auth.oidc.clientId
   "PAINDASH_OIDC_SCOPES" (join "," .Values.auth.oidc.scopes)

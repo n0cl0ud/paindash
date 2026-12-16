@@ -5,6 +5,10 @@
 - Dependencies: Go 1.27.5 (fixes in `net/http`), go-jose 4.1.9 (denial of service while parsing
   keys), syft 1.57.2 and grype 0.122.1 with patched decompressors and HTTP/2, react-router 8.5.4,
   Node 26 for the build, and every base image.
+- Local accounts, sign-in limits: an attempt now counts before its password is compared, so parallel
+  guesses no longer slip past the limit. Limits apply per client address, with a higher ceiling per
+  account: one address can no longer lock an account for everyone, nor every account at once.
+  Behind a reverse proxy, set `PAINDASH_TRUSTED_PROXIES` (`auth.trustedProxies`).
 - CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy.
 
 ## 0.1.2

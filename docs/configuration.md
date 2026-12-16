@@ -92,6 +92,7 @@ that platform, so amd64 and arm64 nodes can be mixed.
 | `PAINDASH_OIDC_SCOPES`<br><sub>`auth.oidc.scopes`</sub> | `openid,email,profile` | `oidc`: scopes requested |
 | `PAINDASH_OIDC_GROUPS_CLAIM`<br><sub>`auth.oidc.groupsClaim`</sub> | `groups` | `oidc`: ID token claim holding the groups; a dotted path such as `realm_access.roles` reaches into objects |
 | `PAINDASH_USERS_FILE`<br><sub>`auth.local.existingSecret`</sub> | | `local` (required): the accounts, `name:bcrypt-hash[:group,…]` lines (`paindash hash-password`), read again when the file changes; `*` in front of a hash locks the account |
+| `PAINDASH_TRUSTED_PROXIES`<br><sub>`auth.trustedProxies`</sub> | | `local`: addresses or CIDRs of the reverse proxies in front of paindash, e.g. the pods' range `10.42.0.0/16`. Their `X-Forwarded-For` then names the client for the sign-in rate limits; without it, everyone behind a proxy counts as one client |
 | `PAINDASH_SESSION_TTL`<br><sub>`auth.sessionTtl`</sub> | `12h` | `oidc` and `local`: session lifetime |
 | `PAINDASH_ALLOWED_GROUPS`<br><sub>`auth.allowedGroups`</sub> | | groups allowed in; empty allows any authenticated user |
 | `PAINDASH_EDITOR_GROUPS`<br><sub>`auth.editorGroups`</sub> | | groups that may record and revoke exceptions, the others are read-only; empty: everyone allowed in |

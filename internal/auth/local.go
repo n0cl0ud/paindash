@@ -3,13 +3,14 @@ package auth
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,9 @@ type localLogin struct {
 	path    string
 	limiter *limiter
 	sem     chan struct{} // bcrypt is slow on purpose: bounds the CPU spent on attempts
+	compare func(hash, password []byte) error
+	sleep   func(ctx context.Context, d time.Duration) error
+	proxied sync.Once // warning about an unlisted proxy
 
 	mu       sync.Mutex
 	accounts map[string]account // by lowercase name
@@ -71,7 +75,10 @@ func NewLocal(usersFile string, sc SessionConfig) (*Sessions, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localLogin{path: usersFile, limiter: newLimiter(), sem: make(chan struct{}, 4), now: time.Now, warn: a.log.Warn}
+	l := &localLogin{
+		path: usersFile, limiter: newLimiter(), sem: make(chan struct{}, 4),
+		compare: bcrypt.CompareHashAndPassword, sleep: sleep, now: time.Now, warn: a.log.Warn,
+	}
 	if err := l.reload(); err != nil {
 		return nil, err
 	}
@@ -93,28 +100,40 @@ func (a *Sessions) loginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	name, rd := strings.TrimSpace(r.PostForm.Get("email")), localPath(r.PostForm.Get("rd"))
 	form := page{Title: "Sign in", Form: true, RD: rd, Email: name}
-	if wait := a.local.limiter.wait(name); wait > 0 {
-		form.Error = fmt.Sprintf("Too many failed attempts. Try again in %d minute(s).", int(math.Ceil(wait.Minutes())))
+	client := clientAddr(r, a.proxies)
+	if len(a.proxies) == 0 && r.Header.Get("X-Forwarded-For") != "" {
+		a.local.proxied.Do(func() {
+			a.log.Warn("sign-in through a proxy: every user counts as one client for the rate limits until PAINDASH_TRUSTED_PROXIES lists it", "peer", r.RemoteAddr)
+		})
+	}
+	at, refused := a.local.limiter.reserve(client, name)
+	if refused != nil {
+		form.Error = refused.msg
+		w.Header().Set("Retry-After", strconv.Itoa(int(refused.wait/time.Second)+1))
 		a.render(w, http.StatusTooManyRequests, form)
 		return
 	}
-	acc, found, ok := a.local.check(name, r.PostForm.Get("password"))
+	acc, found, ok, err := a.local.check(r.Context(), at, name, r.PostForm.Get("password"))
+	if err != nil {
+		a.local.limiter.dropped(at)
+		return // the browser went away: nothing compared, nobody to answer
+	}
 	if !ok {
-		a.local.limiter.fail(name)
+		a.local.limiter.failed(at)
 		switch {
 		case !found:
 			// Not logged: often a password typed in the wrong field.
-			a.log.Warn("sign-in failed: unknown account")
+			a.log.Warn("sign-in failed: unknown account", "client", client)
 		case acc.locked():
-			a.log.Warn("sign-in refused: account locked", "user", acc.name)
+			a.log.Warn("sign-in refused: account locked", "user", acc.name, "client", client)
 		default:
-			a.log.Warn("sign-in failed: wrong password", "user", acc.name)
+			a.log.Warn("sign-in failed: wrong password", "user", acc.name, "client", client)
 		}
 		form.Error = "Wrong email or password."
 		a.render(w, http.StatusUnauthorized, form)
 		return
 	}
-	a.local.limiter.reset(name)
+	a.local.limiter.succeeded(at)
 	a.signIn(w, r, session{Email: acc.name, Groups: acc.groups, Check: fingerprint(acc.hash), Method: methodPassword}, rd)
 }
 
@@ -128,16 +147,39 @@ var dummy = sync.OnceValue(func() []byte {
 
 const dummyPassword = "paindash: no such account"
 
-func (l *localLogin) check(name, password string) (acc account, found, ok bool) {
+// check compares the password of a reserved attempt, after its delay and once
+// a comparison slot is free. It gives up, with an error, when the request ends
+// before.
+func (l *localLogin) check(ctx context.Context, at *attempt, name, password string) (acc account, found, ok bool, err error) {
+	if err := l.sleep(ctx, at.delay); err != nil {
+		return account{}, false, false, err
+	}
+	select {
+	case l.sem <- struct{}{}:
+		defer func() { <-l.sem }()
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		return account{}, false, false, err
+	}
 	acc, found = l.account(name)
 	hash := acc.hash
 	if !found || acc.locked() {
 		hash = dummy()
 	}
-	l.sem <- struct{}{}
-	err := bcrypt.CompareHashAndPassword(hash, []byte(password))
-	<-l.sem
-	return acc, found, found && !acc.locked() && err == nil
+	match := l.compare(hash, []byte(password)) == nil
+	return acc, found, found && !acc.locked() && match, nil
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // account looks a name up, after reading the file again if it changed (at
@@ -223,76 +265,4 @@ func parseAccounts(b []byte) (map[string]account, error) {
 func fingerprint(hash []byte) string {
 	sum := sha256.Sum256(hash)
 	return hex.EncodeToString(sum[:8])
-}
-
-// limiter slows password guessing: after 5 failures within 15 minutes, an
-// account is refused until the oldest failure is 15 minutes old; after 30
-// failures within a minute, across all accounts (password spraying), every
-// account is refused for that minute. Kept in memory: one replica.
-type limiter struct {
-	mu    sync.Mutex
-	fails map[string][]time.Time
-	all   []time.Time
-	now   func() time.Time
-}
-
-const (
-	accountFails  = 5
-	accountWindow = 15 * time.Minute
-	globalFails   = 30
-	globalWindow  = time.Minute
-)
-
-func newLimiter() *limiter {
-	return &limiter{fails: map[string][]time.Time{}, now: time.Now}
-}
-
-// wait returns how long sign-ins of name are refused, 0 if they are not.
-func (l *limiter) wait(name string) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	l.all = recent(l.all, now, globalWindow)
-	if len(l.all) >= globalFails {
-		return l.all[0].Add(globalWindow).Sub(now)
-	}
-	key := strings.ToLower(name)
-	f := recent(l.fails[key], now, accountWindow)
-	if len(f) >= accountFails {
-		return f[0].Add(accountWindow).Sub(now)
-	}
-	return 0
-}
-
-func (l *limiter) fail(name string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	key := strings.ToLower(name)
-	l.fails[key] = append(recent(l.fails[key], now, accountWindow), now)
-	l.all = append(l.all, now)
-	// Names are chosen by whoever tries: drop the ones without recent
-	// failures (the global limit caps how many can be recent).
-	if len(l.fails) > 1000 {
-		for k, f := range l.fails {
-			if len(recent(f, now, accountWindow)) == 0 {
-				delete(l.fails, k)
-			}
-		}
-	}
-}
-
-func (l *limiter) reset(name string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.fails, strings.ToLower(name))
-}
-
-// recent keeps the times of ts within window before now (ts is sorted).
-func recent(ts []time.Time, now time.Time, window time.Duration) []time.Time {
-	i := 0
-	for i < len(ts) && now.Sub(ts[i]) >= window {
-		i++
-	}
-	return ts[i:]
 }

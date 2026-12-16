@@ -93,6 +93,9 @@ auth:
     existingSecret: ""
     # Key of the accounts file in existingSecret.
     existingSecretKey: users
+  # Addresses or CIDRs of the reverse proxies in front of paindash (Ingress controller pods), e.g. 10.42.0.0/16:
+  # their X-Forwarded-For names the client for the sign-in rate limits of local mode.
+  trustedProxies: []
   pomerium:
     # Pomerium JWKS, e.g. https://authenticate.example.com/.well-known/pomerium/jwks.json; required in pomerium mode.
     jwksUrl: ""

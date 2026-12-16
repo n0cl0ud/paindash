@@ -25,6 +25,10 @@ Users sign in at {{ .Values.auth.publicUrl }} with the accounts of the Secret {{
 (name:bcrypt-hash[:group,...] lines). Hash a password with:
   kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ $fullname }} -- paindash hash-password
 An updated Secret applies within a couple of minutes, without a restart.
+{{- if not .Values.auth.trustedProxies }}
+Behind a reverse proxy, list its addresses in auth.trustedProxies: until then, the sign-in rate limits
+take all its users for one client.
+{{- end }}
 {{- else }}
 
 Access goes through Pomerium: route https://<host> to http://{{ $fullname }}.{{ .Release.Namespace }}.svc:8080

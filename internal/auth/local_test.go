@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -139,37 +141,38 @@ func TestLocalCrossSite(t *testing.T) {
 }
 
 func TestLocalLimiter(t *testing.T) {
-	accounts := "alice:" + hash(t, "correct horse battery") + "\n"
-	for i := range globalFails {
-		accounts += fmt.Sprintf("user%d:%s\n", i, hash(t, "unguessable passphrase"))
-	}
-	a, clk, _ := localSite(t, accounts, Policy{})
-	b := newBrowser(a.Middleware(echo), site)
-	for i := range accountFails {
-		if res := signIn(b, "alice", fmt.Sprint("guess ", i), "/"); res.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("attempt %d: %d", i, res.StatusCode)
+	a, clk, _ := localSite(t, "alice:"+hash(t, "correct horse battery")+"\n", Policy{})
+	h := a.Middleware(echo)
+	for i := range clientFails {
+		if code, _ := postFrom(h, "192.0.2.1", "alice", fmt.Sprint("guess ", i)); code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: %d", i, code)
 		}
 	}
-	// Blocked, even with the right password, until the first failure is 15 minutes old.
-	res := signIn(b, "ALICE", "correct horse battery", "/")
-	if s := body(res); res.StatusCode != http.StatusTooManyRequests || !strings.Contains(s, "Try again in 15 minute") {
-		t.Fatalf("blocked: %d", res.StatusCode)
+	// Refused, even with the right password, until the first failure is 15
+	// minutes old; Alice signs in from elsewhere meanwhile.
+	if code, s := postFrom(h, "192.0.2.1", "ALICE", "correct horse battery"); code != http.StatusTooManyRequests || !strings.Contains(s, "Try again in 15 minute") {
+		t.Fatalf("refused: %d", code)
 	}
-	clk.t = clk.t.Add(accountWindow)
-	if res := signIn(b, "alice", "correct horse battery", "/"); res.StatusCode != http.StatusSeeOther {
-		t.Fatalf("after the window: %d", res.StatusCode)
+	if code, _ := postFrom(h, "192.0.2.2", "alice", "correct horse battery"); code != http.StatusSeeOther {
+		t.Errorf("from another address: %d", code)
 	}
+	clk.t = clk.t.Add(attemptWindow)
+	if code, _ := postFrom(h, "192.0.2.1", "alice", "correct horse battery"); code != http.StatusSeeOther {
+		t.Errorf("after the window: %d", code)
+	}
+}
 
-	// Password spraying: failures across accounts block everyone for a minute.
-	for i := range globalFails {
-		signIn(newBrowser(a.Middleware(echo), site), fmt.Sprint("user", i), "guess", "/")
+// Behind a proxy that is not listed, its address is everyone's: said once.
+func TestLocalUnlistedProxy(t *testing.T) {
+	a, _, _ := localSite(t, "alice:"+hash(t, "correct horse battery")+"\n", Policy{})
+	var log bytes.Buffer
+	a.log = slog.New(slog.NewTextHandler(&log, nil))
+	b := newBrowser(a.Middleware(echo), site)
+	for range 2 {
+		b.post("/auth/login", url.Values{"email": {"alice"}, "password": {"guess"}}, map[string]string{"Origin": site, "X-Forwarded-For": "203.0.113.9"})
 	}
-	if res := signIn(newBrowser(a.Middleware(echo), site), "alice", "correct horse battery", "/"); res.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("global limit: %d", res.StatusCode)
-	}
-	clk.t = clk.t.Add(globalWindow)
-	if res := signIn(newBrowser(a.Middleware(echo), site), "alice", "correct horse battery", "/"); res.StatusCode != http.StatusSeeOther {
-		t.Errorf("after the global window: %d", res.StatusCode)
+	if n := strings.Count(log.String(), "PAINDASH_TRUSTED_PROXIES"); n != 1 {
+		t.Errorf("%d warnings, want 1", n)
 	}
 }
 

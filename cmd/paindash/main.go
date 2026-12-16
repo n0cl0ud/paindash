@@ -166,9 +166,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("session key: %w", err)
 		}
+		proxies, err := auth.ParseProxies(list(os.Getenv("PAINDASH_TRUSTED_PROXIES")))
+		if err != nil {
+			return fmt.Errorf("PAINDASH_TRUSTED_PROXIES: %w", err)
+		}
 		sc := auth.SessionConfig{
 			Key: key, PublicURL: os.Getenv("PAINDASH_PUBLIC_URL"),
-			TTL: duration("PAINDASH_SESSION_TTL", 12*time.Hour), Policy: policy, Log: log,
+			TTL: duration("PAINDASH_SESSION_TTL", 12*time.Hour), Proxies: proxies, Policy: policy, Log: log,
 		}
 		var sessions *auth.Sessions
 		if mode == "oidc" {

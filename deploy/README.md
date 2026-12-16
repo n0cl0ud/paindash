@@ -451,9 +451,15 @@ out. A file with a malformed line is ignored: the previous accounts stay and a w
   accounts (see the [roadmap](../ROADMAP.md)) and locks the account until then.
 - Putting a line back as it was revives its sessions that have not expired; a new password ends
   them for good.
-- **Rate limits:** after 5 wrong passwords in 15 minutes an account is refused until the first one
-  is 15 minutes old, and 30 failures within a minute, across accounts, refuse every sign-in for
-  that minute.
+- **Rate limits:** after 5 wrong passwords in 15 minutes from one address, an account is refused to
+  that address until the first one is 15 minutes old; after 20 from all addresses, to everyone. No
+  number of failures locks every account: above 10 attempts a minute from one address, or 30 from
+  several, each one only waits longer (3 seconds at most). Attempts also queue for their check, 64 at
+  most and 16 per address; the next ones get a 429.
+- **Behind a reverse proxy** (an Ingress), list its addresses in `auth.trustedProxies`, e.g. the
+  pods' range `[10.42.0.0/16]`, so that the limits see the client named by `X-Forwarded-For`.
+  Without it, everyone shares the proxy's address (a warning says so at the first sign-in), and
+  anyone can lock an account with 5 wrong passwords.
 
 ### Sessions
 

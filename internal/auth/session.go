@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -34,25 +35,29 @@ type SessionConfig struct {
 	// and Secure cookies when it is https.
 	PublicURL string
 	TTL       time.Duration // session lifetime, from sign-in (default 12h)
-	Policy    Policy
-	Log       *slog.Logger
+	// Proxies are the reverse proxies whose X-Forwarded-For names the client,
+	// for the rate limits of the local sign-in (ParseProxies).
+	Proxies []netip.Prefix
+	Policy  Policy
+	Log     *slog.Logger
 }
 
 // Sessions signs users in and keeps them in an encrypted cookie: no
 // server-side store, nothing to clean up. A session ends at its expiry or on
 // sign-out; local accounts are checked again on every request.
 type Sessions struct {
-	ttl    time.Duration
-	policy Policy
-	log    *slog.Logger
-	aead   cipher.AEAD
-	origin string // scheme://host[:port] of PublicURL
-	secure bool
-	public string // PublicURL without trailing slash
-	kind   string // "oidc" or "local": a session of one mode is worthless in the other
-	oidc   *oidcLogin
-	local  *localLogin
-	now    func() time.Time
+	ttl     time.Duration
+	policy  Policy
+	log     *slog.Logger
+	aead    cipher.AEAD
+	origin  string // scheme://host[:port] of PublicURL
+	secure  bool
+	public  string // PublicURL without trailing slash
+	proxies []netip.Prefix
+	kind    string // "oidc" or "local": a session of one mode is worthless in the other
+	oidc    *oidcLogin
+	local   *localLogin
+	now     func() time.Time
 }
 
 type session struct {
@@ -97,7 +102,7 @@ func newSessions(c SessionConfig) (*Sessions, error) {
 	return &Sessions{
 		ttl: c.TTL, policy: c.Policy, log: c.Log, aead: aead,
 		origin: u.Scheme + "://" + u.Host, secure: u.Scheme == "https", public: u.String(),
-		now: time.Now,
+		proxies: c.Proxies, now: time.Now,
 	}, nil
 }
 
