@@ -51,8 +51,9 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 - **English everywhere**: code, comments, UI, docs, commit messages.
 - **Match the surrounding code**: comment density, naming, idioms. Comments explain why, briefly.
 - **Commits**: one short line in the imperative ("Fix nav scrollbar"). No trailers (no Co-Authored-By).
-- **Tests next to the code** (`*_test.go`, table-driven; `storetest.Open` for a real database). The UI has no test runner: verify UI changes
-  in the demo (and with headless Chrome screenshots, light and dark, desktop and 390 px wide).
+- **Tests next to the code** (`*_test.go`, table-driven; `storetest.Open` for a real database). The UI
+  has no test runner: verify UI changes in the demo (and with headless Chrome screenshots, light and
+  dark, desktop and 390 px wide).
 - **Pin everything**: Go and npm versions, GitHub Actions by commit SHA, base images by digest.
   syft and grype only move to releases at least two weeks old (`tools/README.md`).
 - **Never commit** credentials, internal hostnames, real cluster names or real scan results.
@@ -99,6 +100,6 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 ## Before you open a PR
 
 `make test-db`, `cd web && npm run build`, and for deploy changes `contribs/check-chart` (a new value
-goes to `values.yaml` and `values.schema.json`). CI also runs govulncheck, `npm audit`, gitleaks,
-Trivy and actionlint. Update `docs/` (variables: `docs/configuration.md`, with `values.yaml`) when
-behavior or variables change, and `CHANGELOG.md`.
+goes to `values.yaml` and `values.schema.json`). CI also runs gofmt, staticcheck, govulncheck,
+`npm audit`, gitleaks, Trivy, actionlint and CodeQL. Update `docs/` (variables:
+`docs/configuration.md`, with `values.yaml`) when behavior or variables change, and `CHANGELOG.md`.

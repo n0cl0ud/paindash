@@ -231,16 +231,22 @@ func (a *Sessions) sameOrigin(r *http.Request) bool {
 	return o == "" || o == a.origin
 }
 
-// localPath keeps a post-login redirect on this site: a path such as
-// /vulns?env=prod, never //host, /\host or a URL, which browsers would follow
-// elsewhere.
+// localPath returns where to go after the sign-in: rd when it is on this site.
 func localPath(rd string) string {
-	u, err := url.Parse(rd)
-	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || !strings.HasPrefix(rd, "/") ||
-		strings.HasPrefix(rd, "//") || strings.HasPrefix(rd, "/auth/") || strings.ContainsFunc(rd, func(c rune) bool { return c == '\\' || c <= ' ' || c == 0x7f }) {
-		return "/"
+	if isLocalURL(rd) {
+		return rd
 	}
-	return rd
+	return "/"
+}
+
+// isLocalURL accepts a path on this site such as /vulns?env=prod, never a URL,
+// //host or /\host, which browsers would follow elsewhere, nor the sign-in
+// pages.
+func isLocalURL(rd string) bool {
+	u, err := url.Parse(rd)
+	return err == nil && u.Scheme == "" && u.Host == "" && u.User == nil &&
+		strings.HasPrefix(rd, "/") && !strings.HasPrefix(rd, "//") && !strings.HasPrefix(rd, "/\\") && !strings.HasPrefix(rd, "/auth/") &&
+		!strings.ContainsFunc(rd, func(c rune) bool { return c == '\\' || c <= ' ' || c == 0x7f })
 }
 
 // loopback: hosts browsers treat as a secure context over plain http.

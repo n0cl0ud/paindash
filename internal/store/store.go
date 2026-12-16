@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"slices"
 	"sort"
 	"sync/atomic"
@@ -50,13 +51,13 @@ type Store struct {
 // variables (PGHOST, PGUSER, PGPASSWORD, PGDATABASE, PGSSLMODE...), which
 // keeps the password out of a URL where special characters would need
 // escaping. maxConns caps the pool: the database server may be shared.
-func Open(ctx context.Context, url string, maxConns int32) (*Store, error) {
+func Open(ctx context.Context, url string, maxConns int) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
 	}
-	if maxConns > 0 {
-		cfg.MaxConns = maxConns
+	if maxConns > 0 && maxConns <= math.MaxInt32 {
+		cfg.MaxConns = int32(maxConns)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

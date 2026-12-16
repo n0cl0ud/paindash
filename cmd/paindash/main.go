@@ -77,7 +77,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if dbURL == "" && os.Getenv("PGHOST") == "" {
 		return errors.New("set PAINDASH_DATABASE_URL or the PG* variables (PGHOST, PGUSER, PGPASSWORD, PGDATABASE)")
 	}
-	st, err := store.Open(ctx, dbURL, int32(intEnv("PAINDASH_DB_MAX_CONNS", 4)))
+	st, err := store.Open(ctx, dbURL, intEnv("PAINDASH_DB_MAX_CONNS", 4))
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}

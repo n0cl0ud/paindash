@@ -39,6 +39,8 @@
   (`oci://ghcr.io/n0cl0ud/charts/paindash`), and pulls the image by digest.
 - CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy, and every
   month opens a pull request that re-pins the images republished under the same tag.
+- CI also runs CodeQL, staticcheck and OpenSSF Scorecard, and tests the store and the pipeline on a
+  real PostgreSQL.
 
 ## 0.1.2
 
