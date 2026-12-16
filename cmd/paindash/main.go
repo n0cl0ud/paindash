@@ -148,6 +148,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		GitOpsRepo: os.Getenv("PAINDASH_GITOPS_REPO"),
 		Promotion:  list(env("PAINDASH_PROMOTION", "dev,test,prod")),
 	}
+	if p, ok := source.(*inventory.Prometheus); ok {
+		srv.Skipped = p.Skipped
+	}
 	if err := srv.FirstParty.Validate(); err != nil {
 		return fmt.Errorf("PAINDASH_FIRST_PARTY_REGISTRIES, PAINDASH_PULL_THROUGH_PREFIXES: %w", err)
 	}
@@ -274,6 +277,10 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("PAINDASH_LOAD_BALANCERS: %w", err)
 	}
+	registries := list(os.Getenv("PAINDASH_REGISTRY_ALLOW"))
+	if err := inventory.ValidateRegistries(registries); err != nil {
+		return nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
+	}
 	headers := map[string]string{}
 	for _, kv := range list(os.Getenv("PAINDASH_PROMETHEUS_HEADERS")) {
 		name, value, _ := strings.Cut(kv, "=")
@@ -306,6 +313,7 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 		PublicEntrypoints: list(os.Getenv("PAINDASH_PUBLIC_ENTRYPOINTS")),
 		IngressClasses:    classes,
 		LoadBalancers:     balancers,
+		Registries:        registries,
 		BearerTokenFile:   token,
 		Headers:           headers,
 		Client:            client,

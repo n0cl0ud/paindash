@@ -14,7 +14,10 @@ auth:
   pomerium:
     jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
     audience: paindash.example.com
-registry: {pullSecret: regcred, ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]}
+registry:
+  pullSecret: regcred
+  ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+  allow: [ghcr.io/acme, "*.dkr.ecr.us-east-1.amazonaws.com"]
 scanner:
   concurrency: 4
   grypeDbUrl: "https://mirror.example.com/listing.json"

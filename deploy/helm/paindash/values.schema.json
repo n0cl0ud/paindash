@@ -106,7 +106,8 @@
       "additionalProperties": false,
       "properties": {
         "pullSecret": {"type": "string"},
-        "ecrRegistries": {"type": "array", "items": {"type": "string"}}
+        "ecrRegistries": {"type": "array", "items": {"type": "string"}},
+        "allow": {"type": "array", "items": {"type": "string", "minLength": 1}}
       }
     },
     "scanner": {

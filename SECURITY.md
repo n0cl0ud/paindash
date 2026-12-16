@@ -17,7 +17,8 @@ The latest release.
 
 - **Cluster metadata, read-only.** paindash queries a Prometheus-compatible API for
   kube-state-metrics series. It has no Kubernetes API access (its ServiceAccount token is not even
-  mounted).
+  mounted). Whoever can write to that backend can name an image for paindash to pull: if it is shared,
+  list your registries in `PAINDASH_REGISTRY_ALLOW`.
 - **Registry credentials.** syft pulls the images that run to build their SBOM, with the pull
   secret (and, on AWS, the ECR credential helper) you configure. They are never logged.
 - **Scanners.** syft and grype parse the content of images nobody vetted. They run as separate

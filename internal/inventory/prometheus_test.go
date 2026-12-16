@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -17,16 +18,16 @@ func TestResolveOwners(t *testing.T) {
 	const cl = "prod-1"
 	containers := []map[string]string{
 		{"env": "prod", "cluster": cl, "namespace": "orders", "pod": "api-7d9f-abcde", "container": "api",
-			"image_spec": "ghcr.io/acme/api:v1.2.0", "image_id": "ghcr.io/acme/api@sha256:aaa"},
+			"image_spec": "ghcr.io/acme/api:v1.2.0", "image_id": "ghcr.io/acme/api@" + digest("a")},
 		// Second replica, same digest: deduplicated.
 		{"env": "prod", "cluster": cl, "namespace": "orders", "pod": "api-7d9f-fghij", "container": "api",
-			"image_spec": "ghcr.io/acme/api:v1.2.0", "image_id": "docker-pullable://ghcr.io/acme/api@sha256:aaa"},
+			"image_spec": "ghcr.io/acme/api:v1.2.0", "image_id": "docker-pullable://ghcr.io/acme/api@" + digest("a")},
 		{"env": "prod", "cluster": cl, "namespace": "orders", "pod": "report-28800-xyz", "container": "report",
-			"image_spec": "ghcr.io/acme/report@sha256:bbb", "image_id": "sha256:configid"},
+			"image_spec": "ghcr.io/acme/report@" + digest("b"), "image_id": "sha256:" + strings.Repeat("0", 64)},
 		{"env": "prod", "cluster": cl, "namespace": "orders", "pod": "pending-pod", "container": "c",
 			"image_spec": "busybox:1", "image_id": ""},
 		{"env": "prod", "cluster": cl, "namespace": "kube-system", "pod": "standalone", "container": "c",
-			"image_spec": "busybox:1", "image_id": "docker.io/library/busybox@sha256:ccc"},
+			"image_spec": "busybox:1", "image_id": "docker.io/library/busybox@" + digest("c")},
 	}
 	podOwners := []map[string]string{
 		{"cluster": cl, "namespace": "orders", "pod": "api-7d9f-abcde", "owner_kind": "ReplicaSet", "owner_name": "api-7d9f", "owner_is_controller": "true"},
@@ -41,14 +42,14 @@ func TestResolveOwners(t *testing.T) {
 		{"cluster": cl, "namespace": "orders", "job_name": "report-28800", "owner_kind": "CronJob", "owner_name": "report", "owner_is_controller": "true"},
 	}
 
-	got, _ := resolve(containers, podOwners, rsOwners, jobOwners, "env", "cluster")
+	got := resolve(containers, podOwners, rsOwners, jobOwners, "env", "cluster").containers
 	if len(got) != 3 {
 		t.Fatalf("got %d containers: %+v", len(got), got)
 	}
 	want := []struct{ kind, name, digest, ref string }{
-		{"Deployment", "api", "sha256:aaa", "ghcr.io/acme/api@sha256:aaa"},
-		{"CronJob", "report", "sha256:bbb", "ghcr.io/acme/report@sha256:bbb"},
-		{"Pod", "standalone", "sha256:ccc", "docker.io/library/busybox@sha256:ccc"},
+		{"Deployment", "api", digest("a"), "ghcr.io/acme/api@" + digest("a")},
+		{"CronJob", "report", digest("b"), "ghcr.io/acme/report@" + digest("b")},
+		{"Pod", "standalone", digest("c"), "docker.io/library/busybox@" + digest("c")},
 	}
 	for i, w := range want {
 		c := got[i]
@@ -70,10 +71,10 @@ func TestResolveMissingOwners(t *testing.T) {
 		return map[string]string{"cluster": cl, "namespace": "default", "pod": pod, "owner_kind": kind, "owner_name": name, "owner_is_controller": "true"}
 	}
 	containers := []map[string]string{
-		ctr("web-5c8d7b9f4d-x7k2p", "sha256:a"),
-		ctr("cache-6b7c9-abcde", "sha256:b"),
-		ctr("report-29312345-q9z8w", "sha256:c"),
-		ctr("manual-rs-4f8kd", "sha256:d"),
+		ctr("web-5c8d7b9f4d-x7k2p", digest("a")),
+		ctr("cache-6b7c9-abcde", digest("b")),
+		ctr("report-29312345-q9z8w", digest("c")),
+		ctr("manual-rs-4f8kd", digest("d")),
 	}
 	podOwners := []map[string]string{
 		owned("web-5c8d7b9f4d-x7k2p", "ReplicaSet", "web-5c8d7b9f4d"), // RS already deleted
@@ -85,7 +86,7 @@ func TestResolveMissingOwners(t *testing.T) {
 	rsOwners := []map[string]string{
 		{"cluster": cl, "namespace": "default", "replicaset": "manual-rs", "owner_kind": "<none>", "owner_name": "<none>"},
 	}
-	got, _ := resolve(containers, podOwners, rsOwners, nil, "env", "cluster")
+	got := resolve(containers, podOwners, rsOwners, nil, "env", "cluster").containers
 	want := []string{"Deployment/web", "ReplicaSet/cache-6b7c9", "CronJob/report", "ReplicaSet/manual-rs"}
 	if len(got) != len(want) {
 		t.Fatalf("got %d containers: %+v", len(got), got)

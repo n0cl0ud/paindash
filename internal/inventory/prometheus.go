@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -57,6 +58,10 @@ type Prometheus struct {
 	// internal when their IP is private, or their hostname one that a provider
 	// keeps for internal load balancers, internet-facing otherwise.
 	LoadBalancers map[string]string
+	// Registries, when set, are the only ones to scan images from (hosts, with
+	// wildcards, and maybe the start of a path): the containers of the others
+	// are left out. Whoever can write metrics chooses where syft connects.
+	Registries []string
 	// BearerTokenFile holds a token sent as "Authorization: Bearer", read at
 	// each query so that rotated tokens (projected ServiceAccount tokens) are
 	// picked up.
@@ -71,6 +76,7 @@ type Prometheus struct {
 	cronJobs          map[model.WorkloadRef]bool
 	cronPods          map[model.WorkloadRef]map[string]bool // containers of the pods they have
 	warned            map[string]bool                       // warnings already logged
+	skipped           atomic.Pointer[map[string]int]
 }
 
 // BetweenRuns reports whether c, absent from the last snapshot, belongs to a
@@ -116,8 +122,22 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cs []resolved
-	cs, t.cronPods = resolve(append(series[0], series[1]...), series[2], series[3], series[4], t.envLabel(), t.clusterLabel())
+	res := resolve(append(series[0], series[1]...), series[2], series[3], series[4], t.envLabel(), t.clusterLabel())
+	cs := res.containers[:0]
+	for _, c := range res.containers {
+		if allowed(t.Registries, c.Ref) {
+			cs = append(cs, c)
+			continue
+		}
+		res.skipped[SkippedRegistry] += len(c.pods)
+		repo, _, _ := strings.Cut(c.Ref, "@")
+		t.warnOnce("registry/"+repo, "image left out: its registry is not in PAINDASH_REGISTRY_ALLOW", "image", repo)
+	}
+	if n := res.skipped[SkippedInvalid]; n > 0 {
+		t.warnOnce("invalid", "containers left out: their image is not an OCI reference", "containers", n)
+	}
+	t.skipped.Store(&res.skipped)
+	t.cronPods = res.cronPods
 	t.cronJobs = map[model.WorkloadRef]bool{}
 	for _, s := range series[5] {
 		t.cronJobs[model.WorkloadRef{Cluster: s[t.clusterLabel()], Namespace: s["namespace"], Kind: "CronJob", Name: s["cronjob"]}] = true
@@ -464,7 +484,7 @@ func (t *Prometheus) warnOnce(key, msg string, args ...any) {
 	if t.warned == nil {
 		t.warned = map[string]bool{}
 	}
-	if !t.warned[key] && t.Log != nil {
+	if !t.warned[key] && t.Log != nil && len(t.warned) < 200 { // the keys come from the metrics
 		t.warned[key] = true
 		t.Log.Warn(msg, args...)
 	}
@@ -530,10 +550,16 @@ func exported(series []map[string]string, clusterLabel, nameLabel string) map[ob
 	return m
 }
 
+// resolution is what the series of kube-state-metrics say.
+type resolution struct {
+	containers []resolved
+	cronPods   map[model.WorkloadRef]map[string]bool // containers of the CronJobs that have pods, started or not
+	skipped    map[string]int
+}
+
 // resolve turns kube-state-metrics series into containers attributed to their
 // top-level workload: Pod -> ReplicaSet -> Deployment, Pod -> Job -> CronJob.
-// cronPods names the containers of the CronJobs that have pods, started or not.
-func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, envLabel, clusterLabel string) (out []resolved, cronPods map[model.WorkloadRef]map[string]bool) {
+func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, envLabel, clusterLabel string) resolution {
 	pods := ownerMap(podOwners, clusterLabel, "pod")
 	rss := ownerMap(rsOwners, clusterLabel, "replicaset")
 	jobs := ownerMap(jobOwners, clusterLabel, "job_name")
@@ -541,9 +567,10 @@ func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, env
 	jobSeen := exported(jobOwners, clusterLabel, "job_name")
 
 	seen := map[string]int{}
-	cronPods = map[model.WorkloadRef]map[string]bool{}
+	var out []resolved
+	cronPods, skipped := map[model.WorkloadRef]map[string]bool{}, map[string]int{SkippedNoDigest: 0, SkippedInvalid: 0, SkippedRegistry: 0}
 	for _, s := range containers {
-		digest, ref := parseImageID(s["image_id"], s["image_spec"])
+		digest, ref, why := parseImageID(s["image_id"], s["image_spec"])
 		c := model.Container{
 			Env:       s[envLabel],
 			Container: s["container"],
@@ -582,8 +609,11 @@ func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, env
 			}
 			cronPods[c.WorkloadRef][c.Container] = true
 		}
+		if why != "" {
+			skipped[why]++
+		}
 		if digest == "" {
-			continue // container not started yet, or runtime without digest
+			continue // container not started yet, or left out
 		}
 		if i, ok := seen[c.Key()]; ok {
 			out[i].pods = append(out[i].pods, pk)
@@ -592,7 +622,7 @@ func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, env
 			out = append(out, resolved{Container: c, pods: []objKey{pk}})
 		}
 	}
-	return out, cronPods
+	return resolution{out, cronPods, skipped}
 }
 
 // resolved is a container with the pods running it, to attach exposure.
@@ -607,21 +637,6 @@ func stripPodKeys(rs []resolved) []model.Container {
 		out[i] = r.Container
 	}
 	return out
-}
-
-// parseImageID extracts the manifest digest and a pullable reference from
-// kube-state-metrics' image_id ("repo@sha256:...", possibly prefixed with
-// docker-pullable://). A bare "sha256:..." is an image config ID on some
-// runtimes, not a manifest digest, so we only trust it via image_spec.
-func parseImageID(imageID, imageSpec string) (digest, ref string) {
-	id := strings.TrimPrefix(imageID, "docker-pullable://")
-	if i := strings.LastIndex(id, "@sha256:"); i > 0 {
-		return id[i+1:], id
-	}
-	if i := strings.LastIndex(imageSpec, "@sha256:"); i > 0 {
-		return imageSpec[i+1:], imageSpec
-	}
-	return "", ""
 }
 
 // Tag returns a short human label for an image reference: its tag, or a

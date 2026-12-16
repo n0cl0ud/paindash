@@ -41,6 +41,8 @@ var (
 		"Build time of the vulnerability database in use.", nil, nil)
 	descSync = prometheus.NewDesc("paindash_inventory_last_sync_timestamp_seconds",
 		"Last successful inventory sync.", nil, nil)
+	descSkipped = prometheus.NewDesc("paindash_inventory_skipped_containers",
+		"Running containers left out of the inventory at the last sync: without a manifest digest, not an OCI reference, or of a registry that is not allowed.", []string{"reason"}, nil)
 	descClients = prometheus.NewDesc("paindash_stream_clients",
 		"Browsers connected to the live stream.", nil, nil)
 	descComputed = prometheus.NewDesc("paindash_metrics_computed_timestamp_seconds",
@@ -61,7 +63,7 @@ type collector struct {
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descDBBuilt, descSync, descClients, descComputed} {
+	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descDBBuilt, descSync, descSkipped, descClients, descComputed} {
 		ch <- d
 	}
 }
@@ -101,6 +103,11 @@ func (c *collector) refresh(ctx context.Context) error {
 	}
 	if t, err := c.s.Store.StateTime(ctx, store.StateInventorySync); err == nil && !t.IsZero() {
 		add(descSync, float64(t.Unix())) // live: no-op syncs do not reload ds
+	}
+	if c.s.Skipped != nil {
+		for reason, n := range c.s.Skipped() {
+			add(descSkipped, float64(n), reason)
+		}
 	}
 	now := time.Now()
 	pending := map[string]bool{}

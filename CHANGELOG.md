@@ -33,6 +33,9 @@
   (`nginx-internal`). **The others count as internet-facing until you list them**, in
   `PAINDASH_INGRESS_CLASSES` or the new `PAINDASH_LOAD_BALANCERS` (`exposure.loadBalancers`), which also
   marks private addresses that a NAT exposes; the log names them.
+- **Image references** read from the metrics are checked: a malformed one no longer reaches syft nor the
+  database. `PAINDASH_REGISTRY_ALLOW` (`registry.allow`) limits the registries to scan from, and the new
+  metric `paindash_inventory_skipped_containers` counts what is left out of the inventory.
 - **First-party images:** an image is yours when it is pulled from `<registry>/<owner>/...`, for one of
   `PAINDASH_GITHUB_OWNERS` on one of `PAINDASH_FIRST_PARTY_REGISTRIES` (default `ghcr.io`). The owner's
   name anywhere else in a path used to be enough: a fix prompt could send an agent to a repository

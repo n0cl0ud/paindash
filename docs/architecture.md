@@ -136,7 +136,11 @@ Every sync runs instant queries (`/api/v1/query`) against the Prometheus-compati
   both parameters.
 - **Digest.** From `image_id` (`repo@sha256:…`, with any `docker-pullable://` prefix removed). A
   bare `sha256:…` is an image config ID on some runtimes, not a manifest digest: the digest is then
-  taken from `image_spec` if it has one. Containers without a digest (not started yet) are skipped.
+  taken from `image_spec` if it has one. Containers without an ID (not started yet) are skipped.
+- **Checks.** Only a reference that follows the OCI grammar, with a whole sha256 digest, enters the
+  inventory, and only from `PAINDASH_REGISTRY_ALLOW` when it is set: whoever can write series decides
+  which hosts syft connects to. What is left out is counted by reason
+  (`paindash_inventory_skipped_containers`).
 - **Workload.** Pod → ReplicaSet → Deployment and Pod → Job → CronJob, from the owner series,
   preferring the controller owner. Other owners (StatefulSet, DaemonSet...) are used as is; a pod
   without owner is its own workload (kind `Pod`).
@@ -705,6 +709,9 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 
 - **Read-only on clusters.** The inventory comes from a Prometheus-compatible API. There is no
   Kubernetes API access; the provided manifests do not even mount a ServiceAccount token.
+- **Metrics are an input.** Whoever can write to the metrics backend can add containers to the
+  inventory. Their image references must be well-formed, and `PAINDASH_REGISTRY_ALLOW` limits the
+  registries that syft connects to with your credentials.
 - **Prometheus API credentials** (in the URL or a token file) are never logged; HTTP client errors
   print the URL without its password.
 - **Registry credentials** are used by syft to pull the running images. They are never logged, and

@@ -61,6 +61,7 @@ How each workload gets its exposure:
 |---|---|---|
 | `PAINDASH_PULL_SECRET`<br><sub>`registry.pullSecret`</sub> | | a `.dockerconfigjson` file with the registry credentials (the chart mounts the Secret) |
 | `PAINDASH_ECR_REGISTRIES`<br><sub>`registry.ecrRegistries`</sub> | | Amazon ECR registries pulled with the pod's IAM role, through the ECR credential helper |
+| `PAINDASH_REGISTRY_ALLOW`<br><sub>`registry.allow`</sub> | | the only registries to scan images from: hosts, with wildcards, and maybe the start of a path (`ghcr.io/acme,docker.io/library,*.dkr.ecr.us-east-1.amazonaws.com`). The containers of the others are left out of the inventory, logged once, and counted in `paindash_inventory_skipped_containers`. Empty: every registry |
 | `PAINDASH_GRYPE_DB_URL`<br><sub>`scanner.grypeDbUrl`</sub> | grype's | vulnerability database listing, e.g. a mirror for air-gapped clusters |
 | `PAINDASH_UPSTREAM_PACKAGES`<br><sub>`scanner.upstreamPackages`</sub> | | more [packages built by their project](guide.md#packages-built-by-their-project), as JSON: `[{"name": "grafana", "marker": "grafana.com", "cpes": ["grafana:grafana"]}]`. `name` is a regular expression; `marker`, a part of the maintainer, vendor or version of these builds, can be left out when the name is enough; `cpes` are `vendor:product` in the NVD |
 | `PAINDASH_REMATCH_INTERVAL`<br><sub>`extraEnv`</sub> | `1h` | vulnerability database check; a new database rematches every running image |

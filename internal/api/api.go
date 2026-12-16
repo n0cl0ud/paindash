@@ -50,6 +50,10 @@ type Server struct {
 	// told to never do otherwise (HSTS).
 	HTTPS bool
 
+	// Skipped counts the containers left out of the inventory, by reason (nil:
+	// not known).
+	Skipped func() map[string]int
+
 	// HistoryEvery coalesces history points (default 5 min).
 	HistoryEvery time.Duration
 	// HistoryBackfill, when set, invents the past of an env without history

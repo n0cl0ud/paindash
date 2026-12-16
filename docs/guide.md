@@ -576,6 +576,7 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 | `paindash_workload_eol` | `environment`, `cluster`, `namespace`, `kind`, `workload`, `distro` (`debian 10.13`) | 1 for each distribution past its end of life that the workload runs |
 | `paindash_vulndb_built_timestamp_seconds` | | build time of the vulnerability database in use |
 | `paindash_inventory_last_sync_timestamp_seconds` | | last successful inventory sync |
+| `paindash_inventory_skipped_containers` | `reason` (`no_digest`, `invalid`, `registry`) | running containers left out at the last sync: image ID without a manifest digest (an image loaded on the node), not an image reference, or a registry that is not in `PAINDASH_REGISTRY_ALLOW` |
 | `paindash_metrics_computed_timestamp_seconds` | | when the metrics above were computed |
 | `paindash_stream_clients` | | browsers connected to the live stream |
 

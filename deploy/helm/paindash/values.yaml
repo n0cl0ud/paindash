@@ -120,6 +120,10 @@ registry:
   pullSecret: ""
   # ECR registries pulled with the pod's IAM role (e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com).
   ecrRegistries: []
+  # The only registries to scan images from: hosts, with wildcards, and maybe the start of a path, e.g.
+  # [ghcr.io/acme, docker.io/library, "*.dkr.ecr.us-east-1.amazonaws.com"]. Containers of the others
+  # are left out of the inventory, and counted in paindash_inventory_skipped_containers. Empty: all.
+  allow: []
 
 scanner:
   # Images scanned in parallel (binary default 2).

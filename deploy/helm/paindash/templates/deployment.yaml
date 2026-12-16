@@ -41,6 +41,7 @@
   "PAINDASH_POMERIUM_ISSUER" .Values.auth.pomerium.issuer
   "PAINDASH_ALLOWED_GROUPS" (join "," .Values.auth.allowedGroups)
   "PAINDASH_ECR_REGISTRIES" (join "," .Values.registry.ecrRegistries)
+  "PAINDASH_REGISTRY_ALLOW" (join "," .Values.registry.allow)
   "PAINDASH_SCAN_CONCURRENCY" .Values.scanner.concurrency
   "PAINDASH_GRYPE_DB_URL" .Values.scanner.grypeDbUrl
   "PAINDASH_UPSTREAM_PACKAGES" (empty .Values.scanner.upstreamPackages | ternary "" (toJson .Values.scanner.upstreamPackages))

@@ -3,7 +3,9 @@ package inventory
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -38,8 +40,11 @@ func lbl(kv ...string) map[string]string {
 }
 
 func podContainer(ns, pod, name string) map[string]string {
-	return lbl("namespace", ns, "pod", pod, "container", name, "image_spec", name+":1", "image_id", "r/"+name+"@sha256:"+name)
+	return lbl("namespace", ns, "pod", pod, "container", name, "image_spec", name+":1", "image_id", "r/"+name+"@"+digest(name))
 }
+
+// digest is the one of a made-up image.
+func digest(name string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(name))) }
 
 // sliceEndpoint is a kube_endpointslice_endpoints series of a pod.
 func sliceEndpoint(ns, slice, pod, address string) map[string]string {
@@ -379,7 +384,7 @@ func TestExposureAvailable(t *testing.T) {
 func TestSingleCluster(t *testing.T) {
 	srv := fakePrometheus(t, map[string][]map[string]string{
 		"kube_pod_container_info": {{"namespace": "web", "pod": "front-1", "container": "front",
-			"image_spec": "front:1", "image_id": "r/front@sha256:aa"}},
+			"image_spec": "front:1", "image_id": "r/front@" + digest("front")}},
 	})
 	defer srv.Close()
 	p := &Prometheus{URL: srv.URL, Envs: []string{"prod", "test"}, DefaultEnv: "prod"}
