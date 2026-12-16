@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Dependencies: Go 1.27.5 (fixes in `net/http`), go-jose 4.1.9 (denial of service while parsing
+  keys), syft 1.57.2 and grype 0.122.1 with patched decompressors and HTTP/2, react-router 8.5.4,
+  Node 26 for the build, and every base image.
+- CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy.
+
 ## 0.1.2
 
 The history follows the scope filters, and the suspect flag no longer depends on the scope.

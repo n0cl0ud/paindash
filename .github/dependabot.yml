@@ -1,12 +1,13 @@
 # Dependabot: Go modules, npm (web/), GitHub Actions, Docker base image tags.
 # Monday 05:00 Europe/Paris. Minor and patch bumps are grouped per ecosystem;
-# every PR goes through pr-verify.yml and is merged by a human.
+# every PR goes through pr-verify.yml and is merged by a human (weekly, see
+# CONTRIBUTING.md).
 # Docker digest pins are not tracked by Dependabot: see audit-docker-digests.yml.
 version: 2
 updates:
 
 - package-ecosystem: gomod
-  directories: [/, /tools/syft, /tools/grype]
+  directory: /
   schedule:
     interval: weekly
     day: monday
@@ -20,6 +21,41 @@ updates:
     go-deps:
       patterns: ["*"]
       update-types: ["minor", "patch"]
+
+# The scanners. Go marks `tool` dependencies as indirect, which Dependabot skips
+# unless allowed by name; what they pull along moves with them. The cooldown is
+# our two-week rule (tools/README.md); security updates ignore it.
+- package-ecosystem: gomod
+  directory: /tools/syft
+  schedule:
+    interval: weekly
+    day: monday
+    time: "05:00"
+    timezone: Europe/Paris
+  allow:
+    - dependency-name: "github.com/anchore/syft"
+      dependency-type: all
+  cooldown:
+    default-days: 14
+  labels: [dependencies]
+  commit-message:
+    prefix: "chore(deps)"
+
+- package-ecosystem: gomod
+  directory: /tools/grype
+  schedule:
+    interval: weekly
+    day: monday
+    time: "05:00"
+    timezone: Europe/Paris
+  allow:
+    - dependency-name: "github.com/anchore/grype"
+      dependency-type: all
+  cooldown:
+    default-days: 14
+  labels: [dependencies]
+  commit-message:
+    prefix: "chore(deps)"
 
 - package-ecosystem: npm
   directory: /web

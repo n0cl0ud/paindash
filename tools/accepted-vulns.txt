@@ -1,0 +1,10 @@
+# Vulnerabilities linked in syft or grype that contribs/audit-scanners accepts:
+# no fixed version exists, and paindash never runs the vulnerable code.
+# One ID per line, then why. Remove a line as soon as a fix is released.
+
+# github.com/blakesmith/ar, a panic on a crafted .deb file: only syft's
+# deb-archive-cataloger uses it, which is tagged for directory scans. Image
+# scans never select it (syft cataloger list --override-default-catalogers image),
+# and grype only reads SBOMs.
+GO-2026-6905
+GO-2026-7043

@@ -5,14 +5,14 @@
 # Multi-arch: the build stages run on the build platform and Go cross-compiles
 # for the target one (no emulation).
 
-FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 ARG TARGETOS TARGETARCH
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src
@@ -29,7 +29,7 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/paindash ./cmd/paindash
 
 # syft and grype built from their pinned sources with our patched Go toolchain
 # and dependency overrides (tools/*/go.mod), instead of the release binaries.
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS scanners
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS scanners
 ARG TARGETOS TARGETARCH
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src/tools
@@ -46,7 +46,7 @@ RUN for t in syft grype; do \
 # zones and /tmp, enough for the four binaries, all static (CGO_ENABLED=0).
 # Nothing is fetched or run at build time. The free image only comes as
 # "latest": the digest audit re-pins it, which keeps the CA bundle current.
-FROM cgr.dev/chainguard/static:latest@sha256:c12f0107f8afb0bbc1b0eff96ff8675e85a10c6083d039b777c51fef5c27420f
+FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 COPY --from=scanners /out/syft /out/grype /usr/local/bin/
 COPY --from=build /out/docker-credential-ecr-login /usr/local/bin/
 COPY --from=build /out/paindash /usr/local/bin/paindash

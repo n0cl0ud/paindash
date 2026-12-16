@@ -15,7 +15,10 @@ permissions:
   contents: read
 
 env:
-  TRIVY: aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+  TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  # v1.10.0 and v1.11.0 cannot load the standard library of Go 1.27 ("generic
+  # method requires go1.27 or later"): check the next one before bumping.
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
 jobs:
 
@@ -33,7 +36,7 @@ jobs:
       timeout-minutes: 2
 
     - name: Setup Go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
         cache: false
@@ -55,7 +58,7 @@ jobs:
     # Version pinned, module checksum verified by the Go checksum database.
     - name: Vulnerability audit (govulncheck)
       run: |
-        go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+        go install "${GOVULNCHECK}"
         govulncheck ./...
       timeout-minutes: 5
 
@@ -76,9 +79,9 @@ jobs:
       timeout-minutes: 2
 
     - name: Setup Node
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
-        node-version: 24.22.1 # the Node of the Dockerfile's node image: bump both together
+        node-version: 26.15.0 # the Node of the Dockerfile's node image: bump both together
       timeout-minutes: 3
 
     - name: Install (lockfile only, no install scripts)
@@ -113,8 +116,8 @@ jobs:
     #   curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v<NEW>/gitleaks_<NEW>_checksums.txt | grep linux_x64
     - name: install gitleaks CLI (SHA256-verified)
       run: |
-        GL_VERSION=8.21.4
-        GL_SHA256=3e169b49f7c519a269b8ff653c5248a8c82e8c74baaf035286915047200386a9
+        GL_VERSION=8.30.1
+        GL_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         GL_TARBALL=gitleaks_${GL_VERSION}_linux_x64.tar.gz
         curl -sSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GL_VERSION}/${GL_TARBALL}"
         echo "${GL_SHA256}  ${GL_TARBALL}" | sha256sum -c -
@@ -161,7 +164,7 @@ jobs:
       timeout-minutes: 2
 
     - name: Setup Go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
         cache: false
@@ -193,11 +196,11 @@ jobs:
     - name: Setup docker buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
-        driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+        driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       timeout-minutes: 2
 
     - name: Expose GitHub Runtime env vars
-      uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       timeout-minutes: 2
 
     - name: Build docker image (no push)
@@ -215,3 +218,18 @@ jobs:
           --scanners vuln,secret --severity CRITICAL,HIGH --ignore-unfixed \
           --exit-code 1 paindash:verify
       timeout-minutes: 10
+
+    - name: Setup Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+      timeout-minutes: 3
+
+    # Trivy compares versions; this looks at the functions syft and grype link,
+    # and also reports what has no fix yet.
+    - name: Vulnerability audit (govulncheck on syft and grype)
+      run: |
+        go install "${GOVULNCHECK}"
+        contribs/audit-scanners paindash:verify
+      timeout-minutes: 5

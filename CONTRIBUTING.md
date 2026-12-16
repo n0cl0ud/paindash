@@ -5,7 +5,7 @@ agree on the approach.
 
 ## Development
 
-You need Go (see `go.mod`), Node 24 and Docker.
+You need Go (see `go.mod`), Node 26 and Docker.
 
 ```sh
 make demo               # the database in docker compose, then the server in demo mode → http://localhost:8080
@@ -30,6 +30,13 @@ and pitfalls.
   only move to releases at least two weeks old (see `tools/README.md`).
 - Never commit credentials, internal hostnames or real scan results: demo and test data use the
   fictitious `acme` org.
+
+## Dependency updates
+
+Dependabot opens its pull requests on Monday; a maintainer goes through them every week. A pull
+request that fixes a published advisory never stays open more than 14 days: merge it, replace it with
+a newer bump, or say in it why the advisory does not apply. Then release: the fix only reaches users
+in a new image.
 
 By contributing, you agree that your contributions are licensed under the [Apache-2.0](LICENSE)
 license.
