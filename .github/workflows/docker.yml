@@ -112,15 +112,17 @@ jobs:
     - name: Build and push, without a tag
       id: build
       run: |
-        docker buildx build . \
+        # A release is built from its sources only, not from the cache that the
+        # builds of main leave.
+        cache=(--cache-from "type=gha,scope=paindash" --cache-to "type=gha,mode=max,scope=paindash")
+        if [[ ${GITHUB_REF} == refs/tags/* ]]; then cache=(--no-cache); fi
+        docker buildx build . "${cache[@]}" \
           --platform linux/amd64,linux/arm64 \
           --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
           --label org.opencontainers.image.version="${TAG}" \
           --label org.opencontainers.image.revision="${GITHUB_SHA}" \
           --label org.opencontainers.image.created="${IMAGE_CREATED}" \
           --label org.opencontainers.image.licenses=Apache-2.0 \
-          --cache-from type=gha,scope=paindash \
-          --cache-to type=gha,mode=max,scope=paindash \
           --attest type=provenance,mode=max \
           --attest type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 \
           --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
