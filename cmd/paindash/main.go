@@ -139,7 +139,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	srv := &api.Server{Store: st, Hub: hub, Envs: envs, Source: source.Name(), Demo: demoMode, Log: log,
-		HTTPS: strings.HasPrefix(os.Getenv("PAINDASH_PUBLIC_URL"), "https://"),
+		PublicURL: os.Getenv("PAINDASH_PUBLIC_URL"),
 		FirstParty: view.FirstParty{
 			Owners:     list(os.Getenv("PAINDASH_GITHUB_OWNERS")),
 			Registries: list(env("PAINDASH_FIRST_PARTY_REGISTRIES", "ghcr.io")),

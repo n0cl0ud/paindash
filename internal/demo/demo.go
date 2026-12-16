@@ -305,6 +305,14 @@ type image struct {
 	release int
 }
 
+// source is what the OCI labels of the image say, if it has some.
+func (img image) source() (repo, revision string) {
+	if img.wl.source == "" {
+		return "", ""
+	}
+	return img.wl.source, fmt.Sprintf("%016x", hash(fmt.Sprintf("%s/%d", img.wl.name, img.release)))
+}
+
 // Scanner fakes syft and grype. Every DBEvery its DB "publishes" new CVEs.
 type Scanner struct {
 	DBEvery time.Duration
@@ -359,11 +367,8 @@ func (s *Scanner) SBOM(ctx context.Context, ref string) ([]byte, error) {
 func sbomOf(ref string, img image) sbomDoc {
 	doc := sbomDoc{Image: ref}
 	doc.Distro, doc.EOL = distroOf(img)
-	if img.wl.source != "" {
-		doc.Source.Metadata.Labels = map[string]string{
-			"org.opencontainers.image.source":   img.wl.source,
-			"org.opencontainers.image.revision": fmt.Sprintf("%016x", hash(fmt.Sprintf("%s/%d", img.wl.name, img.release))),
-		}
+	if source, revision := img.source(); source != "" {
+		doc.Source.Metadata.Labels = map[string]string{"org.opencontainers.image.source": source, "org.opencontainers.image.revision": revision}
 	}
 	for _, p := range img.wl.pkgs {
 		v := fmt.Sprintf("1.%d.0", pkgVersion(img.wl, p, img.release))
@@ -486,10 +491,13 @@ func demoLocation(p model.Package) string {
 	return "/usr/lib/python3/site-packages/" + p.Name
 }
 
+// lastGen is the last update of the vulnerability DB that publishes something.
+const lastGen = 12
+
 func (s *Scanner) UpdateDB(ctx context.Context) (time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if time.Since(s.built) >= s.DBEvery && s.gen < 12 {
+	if time.Since(s.built) >= s.DBEvery && s.gen < lastGen {
 		s.gen++
 		s.built = time.Now().UTC().Truncate(time.Second)
 	}

@@ -29,6 +29,16 @@ func parseScope(q url.Values) (scope, error) {
 
 func (sc scope) empty() bool { return len(sc.ns)+len(sc.wl)+len(sc.exp) == 0 }
 
+// query adds the scope to the parameters of a page.
+func (sc scope) query(q url.Values) url.Values {
+	for k, v := range map[string][]string{"ns": sc.ns, "wl": sc.wl, "exp": sc.exp} {
+		if len(v) > 0 {
+			q.Set(k, strings.Join(v, ","))
+		}
+	}
+	return q
+}
+
 func (sc scope) apply(ds *model.Dataset) *model.Dataset { return view.Scope(ds, sc.ns, sc.wl, sc.exp) }
 
 // set splits a comma-separated list, sorted and without duplicates.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix prompts are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`. The text is
+  the same. `GET /api/origins`, which the UI no longer needs, is gone.
+
 ## 0.2.0
 
 Numbers to rely on: each vulnerability is rated for the package it is in, Go binaries by the functions

@@ -46,9 +46,9 @@ type Server struct {
 	// SignOut: Auth keeps its own session cookie (oidc, local), ended by
 	// POST /auth/logout.
 	SignOut bool
-	// HTTPS: browsers reach paindash over https (PAINDASH_PUBLIC_URL), and are
-	// told to never do otherwise (HSTS).
-	HTTPS bool
+	// PublicURL is the one browsers use, for the links in prompts ("": the one
+	// of the request). Over https, they are told to never do otherwise (HSTS).
+	PublicURL string
 
 	// Skipped counts the containers left out of the inventory, by reason (nil:
 	// not known).
@@ -100,7 +100,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/workloads", s.workloads)
 	api.HandleFunc("GET /api/workloads/{cluster}/{namespace}/{kind}/{name}", s.workload)
 	api.HandleFunc("GET /api/images", s.images)
-	api.HandleFunc("GET /api/origins", s.origins)
+	api.HandleFunc("GET /api/workloads/{cluster}/{namespace}/{kind}/{name}/prompt", s.workloadPrompt)
+	api.HandleFunc("GET /api/prompt", s.vulnPrompt)
 	api.HandleFunc("GET /api/exceptions", s.exceptions)
 	api.HandleFunc("GET /api/exceptions/openvex", s.openVEX)
 	api.HandleFunc("POST /api/exceptions", s.addException)
@@ -276,67 +277,35 @@ func (s *Server) workloads(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workload(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
-	if !ok {
-		return
+	if ds, env, ref, ok := s.runningWorkload(w, r); ok {
+		writeJSON(w, http.StatusOK, s.workloadDetail(ds, env, ref))
 	}
-	ref := model.WorkloadRef{
+}
+
+// runningWorkload finds the workload of the path and its env. ok is false once
+// it has answered: 404 for one that does not run.
+func (s *Server) runningWorkload(w http.ResponseWriter, r *http.Request) (ds *model.Dataset, env string, ref model.WorkloadRef, ok bool) {
+	if ds, ok = s.load(w, r); !ok {
+		return nil, "", ref, false
+	}
+	ref = model.WorkloadRef{
 		Cluster: r.PathValue("cluster"), Namespace: r.PathValue("namespace"),
 		Kind: r.PathValue("kind"), Name: r.PathValue("name"),
 	}
-	env := ""
 	for _, c := range ds.Containers {
 		if c.WorkloadRef == ref {
-			env = c.Env
-			break
+			return ds, c.Env, ref, true
 		}
 	}
-	if env == "" {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workload not running"})
-		return
-	}
-	var detail model.WorkloadDetail
-	// Scoped to the workload: package versions and locations are its own, not
-	// merged with the other workloads of the env.
-	ev := s.envView(ds, env, scope{wl: []string{ref.Namespace + "/" + ref.Name}})
-	for _, wl := range ev.workloads {
-		if wl.WorkloadRef == ref {
-			detail.Workload = wl
-		}
-	}
-	detail.Workload.Containers = slices.Clone(detail.Workload.Containers) // the cached view is shared
-	for i, wc := range detail.Workload.Containers {
-		for _, c := range ds.Containers {
-			if c.WorkloadRef == ref && c.Container == wc.Name && c.Digest == wc.Digest {
-				o := view.Origin(c.Image, c.Source, c.Revision, s.FirstParty)
-				detail.Workload.Containers[i].Origin = &o
-				break
-			}
-		}
-	}
-	detail.Findings = []model.Finding{}
-	for _, f := range ev.findings {
-		if (view.Filter{}).Match(f) && slices.ContainsFunc(f.Workloads, func(a model.AffectedContainer) bool { return a.WorkloadRef == ref }) {
-			detail.Findings = append(detail.Findings, f)
-		}
-	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "workload not running"})
+	return nil, "", ref, false
 }
 
-// origins tells where every running image comes from, by digest: the fix
-// prompt of a vulnerability routes each affected image with it.
-func (s *Server) origins(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
-	if !ok {
-		return
-	}
-	out := map[string]model.ImageOrigin{}
-	for _, c := range ds.Containers {
-		if _, ok := out[c.Digest]; !ok {
-			out[c.Digest] = view.Origin(c.Image, c.Source, c.Revision, s.FirstParty)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+// workloadDetail is scoped to the workload: package versions and locations are
+// its own, not merged with the other workloads of the env.
+func (s *Server) workloadDetail(ds *model.Dataset, env string, ref model.WorkloadRef) model.WorkloadDetail {
+	ev := s.envView(ds, env, scope{wl: []string{ref.Namespace + "/" + ref.Name}})
+	return view.Detail(ds, ref, ev.findings, ev.workloads, s.FirstParty)
 }
 
 // images lists the failed (default) or pending images of an env, so that a

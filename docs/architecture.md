@@ -84,6 +84,7 @@ flowchart LR
 | `internal/enrich` | CISA KEV and FIRST EPSS clients |
 | `internal/store` | PostgreSQL: migrations, writes, the read dataset, events, history, exceptions |
 | `internal/view` | Read models: scope, findings, summary, workloads, promotion hints, image origin |
+| `internal/fix` | Fix prompts: which findings, where to fix each image, the Markdown for the agent |
 | `internal/api` | HTTP API, SSE stream, Prometheus metrics, history recording, exceptions and OpenVEX |
 | `internal/live` | Fan-out of events and invalidations to connected browsers |
 | `internal/auth` | Who is calling: Pomerium assertions, or paindash's own sessions (OpenID Connect, local accounts) |

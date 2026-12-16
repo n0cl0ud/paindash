@@ -1,31 +1,28 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { queries } from "../api/client";
-import type { WorkloadDetail } from "../api/types";
+import type { FixScope, WorkloadDetail } from "../api/types";
 import { cx } from "../lib/cx";
-import { FIX_SCOPES, fixPrompt, fixRepos, scoped, type FixScope } from "../lib/fixPrompt";
+import { fixable, toFix } from "../lib/findings";
 import { int } from "../lib/format";
 import { COPY_BLOCKED, CopyButton, RepoChips, useCopy } from "./CopyButton";
 import { Drawer } from "./Drawer";
 import { ExperimentalBadge } from "./Badges";
 import { Icon } from "./Icon";
+import { ErrorState, Skeleton } from "./States";
+
+const SCOPES: Record<FixScope, { label: string; hint: string }> = {
+  todo: { label: "To fix", hint: '"To fix": KEV, or Critical/High with a fix' },
+  fixable: { label: "All fixable", hint: "every vulnerability with a fix" },
+};
 
 /** The fix prompt of a workload, to paste into Claude Code or any coding agent. */
 export function FixPromptDrawer({ detail, onClose }: { detail: WorkloadDetail; onClose: () => void }) {
-  const meta = useQuery(queries.meta()).data;
-  const gitopsRepo = meta?.gitopsRepo ?? "";
-  const promotion = meta?.promotion;
-  const todo = useMemo(() => scoped(detail.findings, "todo").work.length, [detail]);
-  const fixable = useMemo(() => scoped(detail.findings, "fixable").work.length, [detail]);
-  const [scope, setScope] = useState<FixScope>(todo > 0 ? "todo" : "fixable");
+  const counts = useMemo(() => ({ todo: toFix(detail.findings).length, fixable: fixable(detail.findings).length }), [detail]);
+  const [scope, setScope] = useState<FixScope>(counts.todo > 0 ? "todo" : "fixable");
+  const { data, error, refetch } = useQuery(queries.workloadPrompt(detail.workload.env, detail.workload, scope));
   const preRef = useRef<HTMLPreElement>(null);
   const { state, copy } = useCopy(preRef);
-
-  const text = useMemo(
-    () => fixPrompt({ detail, scope, gitopsRepo, promotion: promotion ?? [], pageUrl: window.location.href, date: new Date() }),
-    [detail, scope, gitopsRepo, promotion],
-  );
-  const repos = useMemo(() => fixRepos(detail, scope, gitopsRepo), [detail, scope, gitopsRepo]);
   const guessed = detail.workload.containers.filter((c) => c.origin?.firstParty && c.origin.guessed);
   const w = detail.workload;
 
@@ -52,7 +49,7 @@ export function FixPromptDrawer({ detail, onClose }: { detail: WorkloadDetail; o
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex rounded-lg border border-line bg-page p-0.5 text-sm" role="group" aria-label="Scope">
             {(["todo", "fixable"] as const).map((s) => {
-              const n = s === "todo" ? todo : fixable;
+              const n = counts[s];
               return (
                 <button
                   key={s}
@@ -60,21 +57,21 @@ export function FixPromptDrawer({ detail, onClose }: { detail: WorkloadDetail; o
                   disabled={n === 0}
                   aria-pressed={scope === s}
                   onClick={() => setScope(s)}
-                  title={FIX_SCOPES[s].hint}
+                  title={SCOPES[s].hint}
                   className={cx(
                     "rounded-md px-3 py-0.5 font-medium disabled:opacity-40",
                     scope === s ? "bg-ink text-page" : "text-ink-2 hover:text-ink",
                   )}
                 >
-                  {FIX_SCOPES[s].label} ({int(n)})
+                  {SCOPES[s].label} ({int(n)})
                 </button>
               );
             })}
           </div>
-          <CopyButton state={state} onClick={() => void copy(text)} className="ml-auto" />
+          <CopyButton state={state} disabled={!data} onClick={() => data && void copy(data.prompt)} className="ml-auto" />
         </div>
 
-        <RepoChips repos={repos} />
+        <RepoChips repos={data?.repos} />
 
         {guessed.length > 0 && (
           <p className="flex gap-2 rounded-lg border border-warn/50 bg-warn/15 px-3 py-2 text-sm text-warn-text">
@@ -90,17 +87,29 @@ export function FixPromptDrawer({ detail, onClose }: { detail: WorkloadDetail; o
         )}
       </div>
 
-      <pre
-        ref={preRef}
-        tabIndex={0}
-        aria-label="Prompt"
-        className="max-h-[60vh] overflow-auto rounded-lg border border-line bg-page p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]"
-      >
-        {text}
-      </pre>
-      <p className="-mt-4 text-xs text-muted">
-        Scanner data only, advisory texts left out. {int(text.split("\n").length)} lines.
-      </p>
+      {data ? (
+        <>
+          <pre
+            ref={preRef}
+            tabIndex={0}
+            aria-label="Prompt"
+            className="max-h-[60vh] overflow-auto rounded-lg border border-line bg-page p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]"
+          >
+            {data.prompt}
+          </pre>
+          <p className="-mt-4 text-xs text-muted">
+            Scanner data only, advisory texts left out. {int(data.prompt.split("\n").length)} lines.
+          </p>
+        </>
+      ) : error ? (
+        <ErrorState error={error} onRetry={() => void refetch()} />
+      ) : (
+        <div className="h-[60vh] space-y-3 rounded-lg border border-line bg-page p-4" role="status" aria-label="Loading…">
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-3/4" />
+        </div>
+      )}
     </Drawer>
   );
 }

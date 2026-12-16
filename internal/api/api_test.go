@@ -99,7 +99,7 @@ func TestUnknownEnvAndExposure(t *testing.T) {
 func TestSecurityHeaders(t *testing.T) {
 	s := testServer(testDataset())
 	for _, https := range []bool{false, true} {
-		s.HTTPS = https
+		s.PublicURL = map[bool]string{false: "http://paindash.example", true: "https://paindash.example"}[https]
 		for _, path := range []string{"/", "/api/summary", "/api/nope"} {
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

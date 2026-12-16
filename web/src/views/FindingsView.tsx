@@ -21,10 +21,9 @@ import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States
 import { Toggle } from "../components/Toggle";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
-import { byPriority, findingKey, promotionEnvs, uniqueWorkloads } from "../lib/findings";
+import { byPriority, findingKey, promotionEnvs, uniqueWorkloads, versionsByTarget } from "../lib/findings";
 import { absDate, compact, int, pct, plural, relTime, scoredBy, SEV_BG, SEV_LABEL, useNow } from "../lib/format";
 import { isScoped } from "../lib/scope";
-import { versionsByTarget } from "../lib/versions";
 
 const LIMIT = 1000;
 

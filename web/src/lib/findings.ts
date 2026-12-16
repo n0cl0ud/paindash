@@ -38,6 +38,23 @@ export const isPriority = (f: Finding) =>
   !f.exception &&
   (f.kev || ((f.severity === "Critical" || f.severity === "High") && f.fixedIn.length > 0));
 
+/** Findings to work on, in the list of a workload (neither suspect nor excepted). */
+export const toFix = (fs: Finding[]) => fs.filter((f) => isPriority(f) && f.fixedIn.length > 0);
+export const fixable = (fs: Finding[]) => fs.filter((f) => !f.suspect && !f.exception && f.fixedIn.length > 0);
+
+/**
+ * The installed versions by where they go: [["1.5.0", "1.6.0"], "1.10.0"], and
+ * [["2.0.0"], ""] for those without a fix above them. In version order.
+ */
+export function versionsByTarget(f: Pick<Finding, "package" | "fixTargets">): [string[], string][] {
+  const out = new Map<string, string[]>();
+  for (const v of f.package.version.split(", ")) {
+    const t = f.fixTargets[v] ?? "";
+    out.set(t, [...(out.get(t) ?? []), v]);
+  }
+  return [...out].map(([target, versions]) => [versions, target]);
+}
+
 export const workloadKey = (w: WorkloadRef) => `${w.cluster}/${w.namespace}/${w.kind}/${w.name}`;
 
 /** Affected containers collapsed to distinct workloads. */

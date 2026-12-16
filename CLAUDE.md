@@ -37,6 +37,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `internal/scan` | syft/grype CLIs, SBOM pruning and match rules (`RulesVersion`), registry auth, OCI provenance labels |
 | `internal/store` | PostgreSQL (pgx), embedded migrations `migrations/NNN_*.sql` run at startup; `Dataset` loads the read model |
 | `internal/view` | pure read model: findings, summary, workloads, scope, promotion hints, image origin |
+| `internal/fix` | fix prompts for coding agents; their text is compared with `testdata/*.md` (`go test ./internal/fix -update`, then read the diff) |
 | `internal/api` | HTTP API, SSE stream, exceptions (OpenVEX), history, `/metrics` |
 | `internal/demo` | simulated clusters, scanner and DB (`CVE-2099-*`), history backfill |
 | `internal/auth` | who is calling: Pomerium JWT assertions, or paindash's own sessions (OpenID Connect, local accounts) and their `/auth/` pages |

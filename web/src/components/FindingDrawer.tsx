@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { queries } from "../api/client";
 import type { Exception, Finding } from "../api/types";
 import { useEnv } from "../lib/env";
 import { exceptionScope, JUSTIFICATION_LABEL, SOURCE_LABEL } from "../lib/exceptions";
 import { findingKey, workloadPath } from "../lib/findings";
-import { cvePrompt, cveRepos } from "../lib/fixPrompt";
+import type { Scope } from "../lib/scope";
 import { absDate, day, ordinal, pct, relTime, scoredBy, scorer, shortDigest } from "../lib/format";
 import { EolBadge, ExperimentalBadge, ExposureBadge, IdentificationBadges, KevBadge, SeverityBadge, SUSPECT_HINT } from "./Badges";
 import { Drawer } from "./Drawer";
@@ -66,23 +66,13 @@ function ExceptionInfo({ e, onClose }: { e: Exception; onClose: () => void }) {
 }
 
 /** The fix prompt of this vulnerability: every image of the env that has it. */
-function FixPrompt({ f }: { f: Finding }) {
-  const { env, href } = useEnv();
-  const meta = useQuery(queries.meta()).data;
-  const gitopsRepo = meta?.gitopsRepo ?? "";
-  const promotion = meta?.promotion;
-  const origins = useQuery(queries.origins()).data;
+function FixPrompt({ f, scope }: { f: Finding; scope: Scope }) {
+  const { env } = useEnv();
+  // Loaded with the drawer: a browser only lets a click write to the clipboard at once.
+  const { data, error } = useQuery(queries.vulnPrompt(env, f, scope));
   const [open, setOpen] = useState(false);
   const preRef = useRef<HTMLPreElement>(null);
   const { state, copy } = useCopy(preRef);
-
-  const text = useMemo(() => {
-    if (!origins) return "";
-    const page = new URL(href("/vulns"), window.location.origin);
-    page.searchParams.set("q", f.vulnId);
-    return cvePrompt({ finding: f, env, origins, gitopsRepo, promotion: promotion ?? [], pageUrl: page.toString(), date: new Date() });
-  }, [f, env, origins, gitopsRepo, promotion, href]);
-  const repos = useMemo(() => (origins ? cveRepos(f, origins, gitopsRepo) : []), [f, origins, gitopsRepo]);
   const images = new Set(f.workloads.map((w) => w.digest)).size;
 
   return (
@@ -99,10 +89,14 @@ function FixPrompt({ f }: { f: Finding }) {
             {images === 1 ? "has" : "have"} it and opens the pull requests.
           </p>
         </div>
-        <CopyButton state={state} onClick={() => text && void copy(text)} />
+        <CopyButton state={state} disabled={!data} onClick={() => data && void copy(data.prompt)} />
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <RepoChips repos={repos} />
+        {error ? (
+          <p className="text-xs text-bad-text">The prompt could not be loaded ({error.message}).</p>
+        ) : (
+          <RepoChips repos={data?.repos} />
+        )}
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
@@ -121,7 +115,7 @@ function FixPrompt({ f }: { f: Finding }) {
           aria-label="Prompt"
           className="mt-3 max-h-80 overflow-auto rounded-lg border border-line bg-page p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]"
         >
-          {text}
+          {data?.prompt}
         </pre>
       )}
     </section>
@@ -140,13 +134,16 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 export function FindingDrawer({
   finding: f,
   gone,
+  scope,
   onClose,
 }: {
   finding: Finding;
   gone: boolean;
+  /** What the finding was listed for, when not the scope of the page. */
+  scope?: Scope;
   onClose: () => void;
 }) {
-  const { href, canEdit } = useEnv();
+  const { href, canEdit, scope: pageScope } = useEnv();
   const aliases = f.aliases.filter((a) => a !== f.vulnId);
   const several = f.package.version.includes(", "); // then each container says its own
   const [form, setForm] = useState(false);
@@ -210,7 +207,7 @@ export function FindingDrawer({
         </section>
       )}
 
-      {!gone && !created && !f.exception && f.fixedIn.length > 0 && <FixPrompt f={f} />}
+      {!gone && !created && !f.exception && f.fixedIn.length > 0 && <FixPrompt f={f} scope={scope ?? pageScope} />}
 
       {created ? (
         <p className="flex gap-2 rounded-lg border border-line-strong bg-page px-3 py-2 text-sm text-ink-2">

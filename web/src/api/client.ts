@@ -9,10 +9,11 @@ import {
   type ExceptionsResponse,
   type Finding,
   type FindingsResponse,
+  type FixScope,
   type HistoryResponse,
   type ImagesResponse,
-  type OriginsResponse,
   type Meta,
+  type PromptResponse,
   type Severity,
   type Summary,
   type Workload,
@@ -243,8 +244,16 @@ export const api = {
     getJson<ImagesResponse>(`/api/images?${qs({ env, status, ...scopeParams(scope) })}`, signal).then((r) => ({
       items: arr(r.items).map((i) => ({ ...i, workloads: arr(i.workloads).map(container) })),
     })),
-  origins: (signal?: AbortSignal) =>
-    getJson<OriginsResponse>("/api/origins", signal).then((r) => r.items ?? {}),
+  workloadPrompt: (w: WorkloadRef, scope: FixScope, signal?: AbortSignal) =>
+    getJson<PromptResponse>(
+      `/api/workloads/${enc(w.cluster)}/${enc(w.namespace)}/${enc(w.kind)}/${enc(w.name)}/prompt?${qs({ scope })}`,
+      signal,
+    ),
+  vulnPrompt: (env: string, f: Finding, scope: Scope, signal?: AbortSignal) =>
+    getJson<PromptResponse>(
+      `/api/prompt?${qs({ env, vuln: f.vulnId, pkg: f.package.name, type: f.package.type, ...scopeParams(scope) })}`,
+      signal,
+    ),
   exceptions: (signal?: AbortSignal) =>
     getJson<ExceptionsResponse>("/api/exceptions", signal).then((r) => ({ items: arr(r.items) })),
   /** The author is taken from the Pomerium identity server-side, never sent. */
@@ -312,12 +321,16 @@ export const queries = {
       queryKey: ["images", env, status, scope],
       queryFn: ({ signal }) => api.images(env, status, scope, signal),
     }),
-  /** Not env-scoped: digest -> origin over all envs, for the fix prompts. */
-  origins: () =>
+  // The fix prompts follow the findings: same family, refreshed with them.
+  workloadPrompt: (env: string, w: WorkloadRef, scope: FixScope) =>
     queryOptions({
-      queryKey: ["origins"],
-      queryFn: ({ signal }) => api.origins(signal),
-      staleTime: 5 * 60_000,
+      queryKey: ["findings", env, "prompt", w.cluster, w.namespace, w.kind, w.name, scope],
+      queryFn: ({ signal }) => api.workloadPrompt(w, scope, signal),
+    }),
+  vulnPrompt: (env: string, f: Finding, scope: Scope) =>
+    queryOptions({
+      queryKey: ["findings", env, "prompt", f.vulnId, f.package.name, f.package.type, scope],
+      queryFn: ({ signal }) => api.vulnPrompt(env, f, scope, signal),
     }),
   /** Not env-scoped: exceptions apply to every env. */
   exceptions: () =>

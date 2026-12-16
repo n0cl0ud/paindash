@@ -12,8 +12,7 @@ import { SeverityBar, SeverityLegend } from "../components/SeverityBar";
 import { Card, EmptyState, ErrorState, Skeleton, SkeletonRows } from "../components/States";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
-import { byPriority, isPriority } from "../lib/findings";
-import { scoped } from "../lib/fixPrompt";
+import { byPriority, fixable, isPriority } from "../lib/findings";
 import { absDate, int, relTime, shortDigest, useNow } from "../lib/format";
 
 /** Where the image is built from (first-party) or comes from (upstream). */
@@ -59,7 +58,7 @@ export function WorkloadDetailView() {
   const all = showAll || priority.length === 0;
   const visible = all ? findings : priority;
   const sel = useFindingSelection(data ? findings : undefined);
-  const fixable = useMemo(() => (data ? scoped(data.findings, "fixable").work.length : 0), [data]);
+  const canFix = useMemo(() => fixable(data?.findings ?? []).length > 0, [data]);
   const [fixOpen, setFixOpen] = useState(false);
   const closeFix = useCallback(() => setFixOpen(false), []);
 
@@ -180,7 +179,7 @@ export function WorkloadDetailView() {
                 ))}
               </div>
             )}
-            {fixable > 0 && (
+            {canFix && (
               <button
                 type="button"
                 onClick={() => setFixOpen(true)}
@@ -207,7 +206,7 @@ export function WorkloadDetailView() {
       </div>
 
       {fixOpen && <FixPromptDrawer detail={data} onClose={closeFix} />}
-      {sel.finding && <FindingDrawer finding={sel.finding} gone={sel.gone} onClose={sel.close} />}
+      {sel.finding && <FindingDrawer finding={sel.finding} gone={sel.gone} scope={{ ns: [], wl: [`${w.namespace}/${w.name}`], exp: [] }} onClose={sel.close} />}
     </div>
   );
 }

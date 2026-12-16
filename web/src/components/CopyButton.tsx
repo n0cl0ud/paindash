@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { cx } from "../lib/cx";
 import { Icon } from "./Icon";
+import { Skeleton } from "./States";
 
 type CopyState = "ok" | "failed" | null;
 
@@ -35,13 +36,24 @@ export function useCopy(target: RefObject<HTMLElement | null>) {
 
 export const COPY_BLOCKED = "The browser blocked the clipboard: the prompt is selected, copy it with ⌘C / Ctrl+C.";
 
-export function CopyButton({ state, onClick, className }: { state: CopyState; onClick: () => void; className?: string }) {
+export function CopyButton({
+  state,
+  onClick,
+  disabled,
+  className,
+}: {
+  state: CopyState;
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={cx(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors",
+        "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors disabled:opacity-40",
         state === "ok" ? "bg-good text-white" : "bg-ink text-page hover:opacity-90",
         className,
       )}
@@ -52,12 +64,13 @@ export function CopyButton({ state, onClick, className }: { state: CopyState; on
   );
 }
 
-/** The repos a prompt opens pull requests on. */
-export function RepoChips({ repos }: { repos: string[] }) {
+/** The repos a prompt opens pull requests on; undefined while it loads. */
+export function RepoChips({ repos }: { repos: string[] | undefined }) {
   return (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
       <span>Pull requests on</span>
-      {repos.map((r) => (
+      {!repos && <Skeleton className="h-5 w-28" />}
+      {repos?.map((r) => (
         <span key={r} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-px font-mono text-ink-2">
           <Icon name="github" className="size-3" />
           {r}

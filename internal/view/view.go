@@ -563,6 +563,33 @@ func Workloads(ds *model.Dataset, env string) []model.Workload {
 	return WorkloadsFrom(ds, env, Findings(ds, env))
 }
 
+// Detail is a workload with its findings (neither suspect nor excepted) and
+// where its images come from, out of the views of its env.
+func Detail(ds *model.Dataset, ref model.WorkloadRef, findings []model.Finding, workloads []model.Workload, fp FirstParty) model.WorkloadDetail {
+	d := model.WorkloadDetail{Findings: []model.Finding{}}
+	for _, w := range workloads {
+		if w.WorkloadRef == ref {
+			d.Workload = w
+		}
+	}
+	d.Workload.Containers = slices.Clone(d.Workload.Containers) // the views are shared
+	for i, wc := range d.Workload.Containers {
+		for _, c := range ds.Containers {
+			if c.WorkloadRef == ref && c.Container == wc.Name && c.Digest == wc.Digest {
+				o := Origin(c.Image, c.Source, c.Revision, fp)
+				d.Workload.Containers[i].Origin = &o
+				break
+			}
+		}
+	}
+	for _, f := range findings {
+		if (Filter{}).Match(f) && slices.ContainsFunc(f.Workloads, func(a model.AffectedContainer) bool { return a.WorkloadRef == ref }) {
+			d.Findings = append(d.Findings, f)
+		}
+	}
+	return d
+}
+
 // WorkloadsFrom is Workloads with the findings of env already computed.
 func WorkloadsFrom(ds *model.Dataset, env string, findings []model.Finding) []model.Workload {
 	byKey := map[string]*model.Workload{}

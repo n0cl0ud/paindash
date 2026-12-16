@@ -628,8 +628,9 @@ the Prometheus metrics and the OpenVEX export.
 | GET | `/api/findings` | the findings of an environment, most urgent first: `severity=Critical,High`, `kev=1`, `fixable=1`, `q=…`, `include=suspect,excepted`, `limit` (default 500, max 5000); returns `items` and `total` |
 | GET | `/api/workloads` | the workloads of an environment with their counts |
 | GET | `/api/workloads/{cluster}/{namespace}/{kind}/{name}` | one running workload: containers with image origin, and its findings; 404 when it no longer runs |
+| GET | `/api/workloads/{cluster}/{namespace}/{kind}/{name}/prompt` | the fix prompt of the workload, for `scope=todo` (default) or `fixable`: `prompt` (Markdown) and `repos` |
+| GET | `/api/prompt` | the fix prompt of a vulnerability in a package, for the images of an environment that have it: `env`, `vuln`, `pkg`, `type`, and the scope filters |
 | GET | `/api/images` | failed images (default) or `status=pending` (pending and being scanned), with error, attempts and workloads |
-| GET | `/api/origins` | where every running image comes from (first-party, repo, commit), by digest |
 | GET | `/api/exceptions` | every exception, active first |
 | GET | `/api/exceptions/openvex` | the active exceptions as an OpenVEX document (download) |
 | POST | `/api/exceptions` | record an exception |

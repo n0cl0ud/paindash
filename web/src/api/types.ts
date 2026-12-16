@@ -217,10 +217,15 @@ export interface ImagesResponse {
   items: ImageScan[]; // failed first, then by image
 }
 
-// GET /api/origins: where every running image comes from (all envs), by digest.
-export interface OriginsResponse {
-  items: Record<string, ImageOrigin>;
+// GET /api/workloads/{cluster}/{namespace}/{kind}/{name}/prompt?scope=todo|fixable
+// GET /api/prompt?env=&vuln=&pkg=&type= (with the scope of the views: &ns=, &wl=, &exp=)
+export interface PromptResponse {
+  prompt: string; // Markdown, for a coding agent
+  repos: string[]; // where it opens pull requests
 }
+
+/** What a fix prompt works on: the "To fix" list, or everything with a fix. */
+export type FixScope = "todo" | "fixable";
 
 // ---- Exceptions (OpenVEX "not_affected" statements) ----------------------------
 
