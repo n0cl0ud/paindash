@@ -94,7 +94,7 @@ From the [releases](https://github.com/n0cl0ud/paindash/releases), for Linux, ma
 Windows, on `amd64` and `arm64`:
 
 ```sh
-VERSION=0.3.0
+VERSION=0.4.0
 file=paindash-agent-$VERSION-linux-amd64
 url=https://github.com/n0cl0ud/paindash/releases/download/v$VERSION
 curl -fLO "$url/$file" -O "$url/paindash-agent-$VERSION.sha256" -O "$url/paindash-agent-$VERSION.sha256.sigstore.json"

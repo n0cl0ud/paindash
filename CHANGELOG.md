@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Work that is shared: who fixes what, alerts that are ready to use, and exceptions as narrow as their reason.
+
+Before upgrading, back up the database (the schema changes), and expect this:
+
+- **Everyone signs in again once** (`oidc` and `local`).
+- **Metrics:** the ServiceMonitor of the chart now honors the labels of paindash. On the workload metrics,
+  `namespace` is the one of the workload, as documented, and no longer `exported_namespace`: adapt your
+  dashboards and rules if they use the latter.
+- **Images of registries local to the pod** (`localhost`, loopback, link-local) are left out, unless
+  `PAINDASH_REGISTRY_ALLOW` lists them.
+
+New:
 
 - **Who works on what:** "To fix" can be grouped into the pull requests to open, and a person or an agent can
   take one ("I'm on it", `claim_task` in `paindash-agent`, `POST /api/v1/fix-tasks/{id}/claim`) and tell its
@@ -9,14 +22,21 @@
 - **Alerting rules** in the chart (`prometheusRule.enabled`): an exploited vulnerability on an
   internet-facing workload, scans failing, a stale vulnerability database, a stale inventory, paindash
   gone. The new metric `paindash_workload_exposure` gives the exposure of each workload.
-
-- **The ServiceMonitor** of the chart honors the labels of paindash: on the workload metrics, `namespace` is
-  the one of the workload, as documented, and no longer `exported_namespace`. Adapt your dashboards and
-  rules if they use the latter.
 - **Exceptions** can stop at one container of a workload, and at the version that runs now: the finding
   comes back when a newer one is deployed.
 - **The OpenVEX export** names real packages and images instead of `pkg:generic/<name>`, so that grype and
   other scanners can apply it. An image that also runs where the exception does not apply is not excused.
+
+After a security review:
+
+- **An image that stops the pod** while it is scanned (out of memory) is no longer scanned again at each
+  restart: after three times, it is left alone for 6 hours and listed as failed. The output of the scanners and
+  the answers of Prometheus are bounded.
+- **Local accounts:** failed sign-ins from a few addresses can no longer keep the owner of an account out of a
+  browser that already signed in to it.
+- **API tokens** belong to the identity of their owner at the provider, not to a name that could be chosen.
+  Those made with 0.3.0 in `oidc` and `pomerium` modes are revoked by the upgrade: make them again.
+- **Prompts and agents:** the names, versions and paths that come from images are reduced to single words.
 
 ## 0.3.0
 
