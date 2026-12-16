@@ -214,7 +214,12 @@ export function FindingDrawer({
           <Icon name="shieldOff" className="mt-0.5 size-4 shrink-0" />
           <span>
             Exception recorded for{" "}
-            {created.namespace ? <span className="font-mono">{exceptionScope(created)}</span> : "all workloads"} until{" "}
+            {created.namespace || created.maxVersion ? (
+              <span className="font-mono">{exceptionScope(created)}</span>
+            ) : (
+              "all workloads"
+            )}{" "}
+            until{" "}
             {day(created.expiresAt)}.{" "}
             <Link to={href("/exceptions")} onClick={onClose} className="font-medium text-accent hover:underline">
               See exceptions

@@ -9,6 +9,10 @@
 - **The ServiceMonitor** of the chart honors the labels of paindash: on the workload metrics, `namespace` is
   the one of the workload, as documented, and no longer `exported_namespace`. Adapt your dashboards and
   rules if they use the latter.
+- **Exceptions** can stop at one container of a workload, and at the version that runs now: the finding
+  comes back when a newer one is deployed.
+- **The OpenVEX export** names real packages and images instead of `pkg:generic/<name>`, so that grype and
+  other scanners can apply it. An image that also runs where the exception does not apply is not excused.
 
 ## 0.3.0
 

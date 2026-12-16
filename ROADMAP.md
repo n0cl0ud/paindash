@@ -24,12 +24,8 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
   but the two concerns are coupled.
 - **Stopped images are not rematched**: if a digest comes back within the retention period, its
   findings date from the last DB it was matched against until the next DB check (an hour at most).
-- **Exceptions match by package name** in any version and every env: precise enough for VEX
-  "not affected" statements, but broad.
 - **IRSA with `automountServiceAccountToken: false`**: the EKS webhook projects its own token, so
   ECR pulls should work, but this has not been tested yet with the chart.
-- **OpenVEX products** are generic purls (`pkg:generic/<name>`), as exceptions are not tied to an
-  ecosystem.
 
 ## Maintenance
 

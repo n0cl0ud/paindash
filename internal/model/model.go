@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/n0cl0ud/paindash/internal/versions"
 )
 
 type Severity string
@@ -396,13 +398,16 @@ var VexJustifications = []string{
 }
 
 // Exception is an OpenVEX "not_affected" statement for a vuln in a package,
-// optionally limited to a namespace or a workload, that always expires.
+// optionally limited to a namespace, a workload or one of its containers, and to
+// the versions known when it was made, that always expires.
 type Exception struct {
 	ID            int64      `json:"id"`
 	VulnID        string     `json:"vulnId"`
 	Package       string     `json:"package"`
 	Namespace     string     `json:"namespace"`
 	Workload      string     `json:"workload"`
+	Container     string     `json:"container"`
+	MaxVersion    string     `json:"maxVersion"` // up to this one, included
 	Justification string     `json:"justification"`
 	Statement     string     `json:"statement"`
 	Author        string     `json:"author"`
@@ -429,12 +434,36 @@ func (e Exception) StateAt(now time.Time) string {
 	return "active"
 }
 
+// Scope says in a few words where the exception applies, "" everywhere, to add
+// after what it is about.
+func (e Exception) Scope() string {
+	var parts []string
+	switch {
+	case e.Workload != "":
+		parts = append(parts, e.Namespace+"/"+e.Workload)
+	case e.Namespace != "":
+		parts = append(parts, "namespace "+e.Namespace)
+	}
+	if e.Container != "" {
+		parts = append(parts, "container "+e.Container)
+	}
+	if e.MaxVersion != "" {
+		parts = append(parts, "up to "+e.MaxVersion)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
 // Covers reports whether the exception applies to a vuln in a package of a
-// running container.
+// running container: to every version that it has.
 func (e Exception) Covers(vulnID, pkg string, c AffectedContainer) bool {
 	return e.VulnID == vulnID && e.Package == pkg &&
 		(e.Namespace == "" || e.Namespace == c.Namespace) &&
-		(e.Workload == "" || e.Workload == c.Name)
+		(e.Workload == "" || e.Workload == c.Name) &&
+		(e.Container == "" || e.Container == c.Container) &&
+		(e.MaxVersion == "" || len(c.Versions) > 0 && !slices.ContainsFunc(c.Versions, func(v string) bool { return versions.Compare(v, e.MaxVersion) > 0 }))
 }
 
 type WorkloadContainer struct {

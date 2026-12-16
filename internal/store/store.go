@@ -852,23 +852,24 @@ func (s *Store) EventsSince(ctx context.Context, env string, since time.Time, li
 // ExceptionEnvs lists the envs where an exception covers a running container
 // (whatever its state): where adding, revoking or expiring it moves the numbers.
 func (s *Store) ExceptionEnvs(ctx context.Context, e model.Exception) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+containerCols+` FROM containers c JOIN images i USING (digest)
-		WHERE c.digest IN (SELECT digest FROM findings WHERE vuln_id = $1 AND pkg_name = $2)`, e.VulnID, e.Package)
-	if err != nil {
-		return nil, err
-	}
-	cs, err := scanContainers(rows)
+	// One row per type of package, as in the findings.
+	rows, err := s.pool.Query(ctx, `SELECT c.env, c.cluster, c.namespace, c.kind, c.name, c.container, f.versions
+		FROM containers c JOIN (SELECT digest, array_agg(pkg_version) AS versions FROM findings
+			WHERE vuln_id = $1 AND pkg_name = $2 GROUP BY digest, pkg_type) f USING (digest)`, e.VulnID, e.Package)
 	if err != nil {
 		return nil, err
 	}
 	var envs []string
-	for _, c := range cs {
-		if e.Covers(e.VulnID, e.Package, model.AffectedContainer{WorkloadRef: c.WorkloadRef}) && !slices.Contains(envs, c.Env) {
-			envs = append(envs, c.Env)
+	var env string
+	var a model.AffectedContainer
+	_, err = pgx.ForEachRow(rows, []any{&env, &a.Cluster, &a.Namespace, &a.Kind, &a.Name, &a.Container, &a.Versions}, func() error {
+		if e.Covers(e.VulnID, e.Package, a) && !slices.Contains(envs, env) {
+			envs = append(envs, env)
 		}
-	}
+		return nil
+	})
 	sort.Strings(envs)
-	return envs, nil
+	return envs, err
 }
 
 // ---- history ----------------------------------------------------------------
@@ -1380,14 +1381,14 @@ func nullTime(t time.Time) *time.Time {
 
 // ---- exceptions -------------------------------------------------------------
 
-const exceptionCols = `id, vuln_id, pkg_name, namespace, workload, justification, statement, author,
+const exceptionCols = `id, vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author,
 	created_at, expires_at, revoked_at, revoked_by`
 
 func scanExceptions(rows pgx.Rows) ([]model.Exception, error) {
 	now := time.Now()
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Exception, error) {
 		var e model.Exception
-		err := row.Scan(&e.ID, &e.VulnID, &e.Package, &e.Namespace, &e.Workload, &e.Justification, &e.Statement,
+		err := row.Scan(&e.ID, &e.VulnID, &e.Package, &e.Namespace, &e.Workload, &e.Container, &e.MaxVersion, &e.Justification, &e.Statement,
 			&e.Author, &e.CreatedAt, &e.ExpiresAt, &e.RevokedAt, &e.RevokedBy)
 		e.State = e.StateAt(now)
 		return e, err
@@ -1408,9 +1409,9 @@ func (s *Store) Exceptions(ctx context.Context) ([]model.Exception, error) {
 }
 
 func (s *Store) AddException(ctx context.Context, e model.Exception) (model.Exception, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO exceptions (vuln_id, pkg_name, namespace, workload, justification, statement, author, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+exceptionCols,
-		e.VulnID, e.Package, e.Namespace, e.Workload, e.Justification, e.Statement, e.Author, e.ExpiresAt)
+	rows, err := s.pool.Query(ctx, `INSERT INTO exceptions (vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+exceptionCols,
+		e.VulnID, e.Package, e.Namespace, e.Workload, e.Container, e.MaxVersion, e.Justification, e.Statement, e.Author, e.ExpiresAt)
 	if err != nil {
 		return e, err
 	}

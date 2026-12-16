@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/inventory"
@@ -66,10 +65,6 @@ func (s *Syncer) expireExceptions(ctx context.Context) {
 		return
 	}
 	for _, e := range expired {
-		where := ""
-		if e.Namespace != "" {
-			where = " (" + strings.TrimSuffix(e.Namespace+"/"+e.Workload, "/") + ")"
-		}
 		// In the feed (and history) of the envs it covered, or of every env if none.
 		envs, err := s.Store.ExceptionEnvs(ctx, e)
 		if err != nil {
@@ -81,7 +76,7 @@ func (s *Syncer) expireExceptions(ctx context.Context) {
 		for _, env := range envs {
 			s.Emit.Emit(ctx, model.LiveEvent{
 				Env: env, Type: model.EventExceptionExp,
-				Title: fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, where),
+				Title: fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, e.Scope()),
 			})
 		}
 	}

@@ -234,16 +234,17 @@ An exception records that a vulnerability does not affect you, as an
 
 | Field | |
 |---|---|
-| Vulnerability and package | The vulnerability ID and the package name (any version of it). |
-| Scope | All workloads, one namespace, or one workload (`namespace/name`). It applies in **every environment and cluster**. |
+| Vulnerability and package | The vulnerability ID and the package name. |
+| Versions | Any version, or **up to the one that runs now**: the finding then comes back by itself when a newer one is deployed. Choose it when the reason depends on the code of that version. |
+| Scope | All workloads, one namespace, one workload (`namespace/name`), or one container of it. It applies in **every environment and cluster**. |
 | Justification | One of the five OpenVEX justifications: component not present, vulnerable code not present, vulnerable code not in execute path, vulnerable code cannot be controlled by an adversary, inline mitigations already exist. |
 | Statement | Why, in plain words (10 characters at least). |
 | Expiry | Mandatory, at most 180 days ahead. |
 | Author | The signed-in user, by verified email or username (`anonymous` when authentication is disabled). |
 
-While active, an exception removes the workloads it covers from the finding. When it covers all of
+While active, an exception removes the containers it covers from the finding. When it covers all of
 them, the finding is **excepted**: out of the lists and counts, shown again with **Show excepted**.
-When it covers only some, the finding stays, with the other workloads.
+When it covers only some, the finding stays, with the others.
 
 An exception is **expiring** in its last 14 days, then **expired**: the finding comes back on its
 own, with an event. It can also be **revoked** at any time. Exceptions are never deleted: expired and
@@ -390,8 +391,16 @@ environment".
 Every exception of every environment: vulnerability (links to the finding), package, scope,
 justification, statement, author, created, expires and state. Expiring ones come first and are
 highlighted, then active, expired and revoked ones. **Revoke** asks for confirmation; the finding
-comes back in the lists. **Download OpenVEX** exports the active exceptions as one OpenVEX document
-for auditors.
+comes back in the lists.
+
+**Download OpenVEX** exports the active exceptions as one OpenVEX document, for auditors and for other
+scanners: `grype <image> --vex paindash.openvex.json` leaves out what you excepted here.
+
+- An exception for all workloads names the package (`pkg:deb/debian/openssl`): it applies to any image.
+- A narrower one names the images that it covers, by digest, with the package in them.
+- An image that also runs where the exception does not apply is not excused: scanners only see images, not
+  where they run. The statement is in the document for the reader, with the scope as qualifiers
+  (`?k8s-namespace=shop`).
 
 ### History panel
 
@@ -555,8 +564,8 @@ untrusted:
 ### Recording an exception, and its expiry
 
 1. In the finding drawer, **Mark as not affected…**.
-2. Choose the scope (all workloads, the namespace, or the workload; it defaults to the narrowest
-   that covers every affected workload), the justification, a statement, and an expiry (90 days by
+2. Choose the scope (all workloads, the namespace, the workload or one of its containers; it defaults to
+   the narrowest that covers every affected workload), the versions, the justification, a statement, and an expiry (90 days by
    default, 180 at most; it ends at the end of the chosen day).
 3. **Record exception**: what it covers leaves the lists and counts, in every environment; an
    "Exception added" event is recorded, and the exception is listed under **Exceptions**.

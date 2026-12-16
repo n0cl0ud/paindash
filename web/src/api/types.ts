@@ -274,6 +274,8 @@ export interface Exception {
   package: string; // package name
   namespace: string; // "" = any namespace
   workload: string; // "" = any workload of the namespace (or anywhere)
+  container: string; // "" = any container of the workload
+  maxVersion: string; // up to this one, included; "" = any version
   justification: VexJustification;
   statement: string; // why, in plain words
   author: string; // email from the Pomerium identity
@@ -294,6 +296,8 @@ export interface ExceptionInput {
   package: string;
   namespace?: string;
   workload?: string; // requires namespace
+  container?: string; // requires workload
+  maxVersion?: string;
   justification: VexJustification;
   statement: string; // >= 10 characters
   expiresAt: string; // RFC 3339, in the future, <= 180 days

@@ -79,7 +79,7 @@ function Row({ e, now }: { e: Exception; now: number }) {
       </td>
       <td className={cx("px-4 py-2.5 font-mono text-[13px] text-ink", inactive && "opacity-60")}>{e.package}</td>
       <td className={cx("px-4 py-2.5", inactive && "opacity-60")}>
-        {e.namespace ? (
+        {e.namespace || e.maxVersion ? (
           <span className="font-mono text-xs text-ink-2">{exceptionScope(e)}</span>
         ) : (
           <span className="text-ink-2">All workloads</span>

@@ -442,3 +442,42 @@ func TestTokenStore(t *testing.T) {
 		t.Errorf("%+v %v", left, err)
 	}
 }
+
+func TestExceptionReach(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	at := func(env, container, digest string) model.Container {
+		return model.Container{Env: env, Container: container, Image: digest, Ref: digest + "@" + digest, Digest: digest,
+			WorkloadRef: model.WorkloadRef{Cluster: env, Namespace: "shop", Kind: "Deployment", Name: "api"}}
+	}
+	if err := st.ApplyInventory(ctx, store.InventoryChange{Added: []model.Container{at("prod", "app", "old"), at("test", "app", "new"), at("test", "proxy", "old")}}); err != nil {
+		t.Fatal(err)
+	}
+	for digest, versions := range map[string][]string{"old": {"1.0"}, "new": {"1.0", "2.0"}} {
+		var res model.ScanResult
+		for _, v := range versions {
+			res.Matches = append(res.Matches, model.Match{Vuln: model.Vuln{ID: "CVE-1", Severity: model.High}, Pkg: model.Package{Name: "openssl", Version: v, Type: "deb", PURL: "pkg:deb/openssl@" + v}})
+		}
+		if _, err := st.SaveMatches(ctx, digest, nil, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		e    model.Exception
+		want []string
+	}{
+		{model.Exception{}, []string{"prod", "test"}},
+		{model.Exception{Namespace: "shop", Workload: "api", Container: "proxy"}, []string{"test"}},
+		{model.Exception{Namespace: "shop", Workload: "api", Container: "app", MaxVersion: "1.5"}, []string{"prod"}},
+		{model.Exception{MaxVersion: "0.9"}, nil},
+	} {
+		tc.e.VulnID, tc.e.Package, tc.e.Justification, tc.e.Statement, tc.e.Author = "CVE-1", "openssl", "component_not_present", "Not shipped.", "alice"
+		tc.e.ExpiresAt = time.Now().Add(time.Hour)
+		got, err := st.AddException(ctx, tc.e)
+		if err != nil || got.Container != tc.e.Container || got.MaxVersion != tc.e.MaxVersion {
+			t.Errorf("%+v %v", got, err)
+		}
+		if envs, err := st.ExceptionEnvs(ctx, got); err != nil || !slices.Equal(envs, tc.want) {
+			t.Errorf("%s: %v %v, want %v", tc.e.Scope(), envs, err, tc.want)
+		}
+	}
+}

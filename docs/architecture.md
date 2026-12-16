@@ -531,6 +531,8 @@ erDiagram
         text pkg_name
         text namespace "empty for any"
         text workload "empty for any"
+        text container "empty for any"
+        text max_version "empty for any"
         text justification "OpenVEX justification"
         text statement
         text author

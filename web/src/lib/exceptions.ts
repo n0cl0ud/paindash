@@ -1,4 +1,4 @@
-import type { Exception, FindingSource, VexJustification } from "../api/types";
+import type { Exception, Finding, FindingSource, VexJustification } from "../api/types";
 
 const DAY = 86_400_000;
 
@@ -19,10 +19,36 @@ export const JUSTIFICATION_LABEL: Record<VexJustification, string> = {
   inline_mitigations_already_exist: "Inline mitigations already exist",
 };
 
-/** Where an exception applies: "All workloads", "checkout", "checkout/checkout-api". */
-export function exceptionScope(e: Pick<Exception, "namespace" | "workload">): string {
-  if (!e.namespace) return "All workloads";
-  return e.workload ? `${e.namespace}/${e.workload}` : e.namespace;
+/**
+ * Where an exception applies: "All workloads", "checkout", "checkout/checkout-api",
+ * "checkout/checkout-api (proxy), up to 1.5.0".
+ */
+export function exceptionScope(e: Pick<Exception, "namespace" | "workload" | "container" | "maxVersion">): string {
+  let where = "All workloads";
+  if (e.namespace) where = e.workload ? `${e.namespace}/${e.workload}` : e.namespace;
+  if (e.container) where += ` (${e.container})`;
+  return e.maxVersion ? `${where}, up to ${e.maxVersion}` : where;
+}
+
+/**
+ * The highest version of the package among the containers that an exception
+ * would cover. f.package.version is in version order.
+ */
+export function highestVersion(
+  f: Pick<Finding, "package" | "workloads">,
+  reach: { namespace?: string; workload?: string; container?: string },
+): string {
+  const installed = new Set(
+    f.workloads
+      .filter(
+        (w) =>
+          (!reach.namespace || w.namespace === reach.namespace) &&
+          (!reach.workload || w.name === reach.workload) &&
+          (!reach.container || w.container === reach.container),
+      )
+      .flatMap((w) => w.versions ?? []),
+  );
+  return f.package.version.split(", ").filter((v) => installed.has(v)).at(-1) ?? "";
 }
 
 /** Whole days left before `iso`, rounded up (0 once past). */

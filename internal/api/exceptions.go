@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/view"
 )
 
 // MaxExceptionLifetime caps how long an exception can hide a finding.
@@ -36,6 +36,8 @@ type exceptionInput struct {
 	Package       string    `json:"package"`
 	Namespace     string    `json:"namespace"`
 	Workload      string    `json:"workload"`
+	Container     string    `json:"container"`
+	MaxVersion    string    `json:"maxVersion"`
 	Justification string    `json:"justification"`
 	Statement     string    `json:"statement"`
 	ExpiresAt     time.Time `json:"expiresAt"`
@@ -47,7 +49,7 @@ var vulnIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{2,99}$`)
 // trim removes the spaces around every field: a pasted one would make an
 // exception that matches nothing.
 func (in *exceptionInput) trim() {
-	for _, f := range []*string{&in.VulnID, &in.Package, &in.Namespace, &in.Workload, &in.Justification, &in.Statement} {
+	for _, f := range []*string{&in.VulnID, &in.Package, &in.Namespace, &in.Workload, &in.Container, &in.MaxVersion, &in.Justification, &in.Statement} {
 		*f = strings.TrimSpace(*f)
 	}
 }
@@ -56,7 +58,7 @@ func (in exceptionInput) validate(now time.Time) error {
 	for _, f := range []struct {
 		name, value string
 		max         int
-	}{{"package", in.Package, 300}, {"namespace", in.Namespace, 63}, {"workload", in.Workload, 253}, {"statement", in.Statement, 4000}} {
+	}{{"package", in.Package, 300}, {"namespace", in.Namespace, 63}, {"workload", in.Workload, 253}, {"container", in.Container, 63}, {"maxVersion", in.MaxVersion, 200}, {"statement", in.Statement, 4000}} {
 		if len(f.value) > f.max {
 			return fmt.Errorf("%s is longer than %d characters", f.name, f.max)
 		}
@@ -73,6 +75,10 @@ func (in exceptionInput) validate(now time.Time) error {
 		return fmt.Errorf("vulnId is not a vulnerability ID")
 	case in.Workload != "" && in.Namespace == "":
 		return fmt.Errorf("a workload exception needs its namespace")
+	case in.Container != "" && in.Workload == "":
+		return fmt.Errorf("a container exception needs its workload")
+	case in.MaxVersion != "" && !strings.ContainsAny(in.MaxVersion, "0123456789"):
+		return fmt.Errorf("maxVersion is not a version")
 	case !slices.Contains(model.VexJustifications, in.Justification):
 		return fmt.Errorf("unknown justification %q", in.Justification)
 	case len(in.Statement) < 10:
@@ -99,7 +105,7 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, err := s.Store.AddException(r.Context(), model.Exception{
-		VulnID: in.VulnID, Package: in.Package, Namespace: in.Namespace, Workload: in.Workload,
+		VulnID: in.VulnID, Package: in.Package, Namespace: in.Namespace, Workload: in.Workload, Container: in.Container, MaxVersion: in.MaxVersion,
 		Justification: in.Justification, Statement: in.Statement, Author: s.author(r), ExpiresAt: in.ExpiresAt,
 	})
 	if err != nil {
@@ -107,7 +113,7 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.announce(r, e, model.EventExceptionAdd, fmt.Sprintf("Exception added: %s in %s%s, until %s (%s)",
-		e.VulnID, e.Package, scopeLabel(e), e.ExpiresAt.UTC().Format("Jan 2, 2006"), e.Author))
+		e.VulnID, e.Package, e.Scope(), e.ExpiresAt.UTC().Format("Jan 2, 2006"), e.Author))
 	writeJSON(w, http.StatusCreated, e)
 }
 
@@ -129,19 +135,22 @@ func (s *Server) revokeException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active exception with this id"})
 		return
 	}
-	s.announce(r, e, model.EventExceptionRev, fmt.Sprintf("Exception revoked: %s in %s%s (%s)", e.VulnID, e.Package, scopeLabel(e), s.author(r)))
+	s.announce(r, e, model.EventExceptionRev, fmt.Sprintf("Exception revoked: %s in %s%s (%s)", e.VulnID, e.Package, e.Scope(), s.author(r)))
 	writeJSON(w, http.StatusOK, e)
 }
 
 // openVEX exports the active exceptions as an OpenVEX document, for auditors.
 func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.Exceptions(r.Context())
-	if err != nil {
-		s.fail(w, err)
+	ds, ok := s.load(w, r)
+	if !ok {
 		return
 	}
-	type product struct {
+	type component struct {
 		ID string `json:"@id"`
+	}
+	type product struct {
+		ID            string      `json:"@id"`
+		Subcomponents []component `json:"subcomponents,omitempty"`
 	}
 	type statement struct {
 		Vulnerability   map[string]string `json:"vulnerability"`
@@ -160,23 +169,22 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 		"version":   1,
 	}
 	stmts := []statement{}
-	for _, e := range items {
+	for _, e := range ds.Exceptions {
 		if st := e.StateAt(now); st != "active" && st != "expiring" {
 			continue
 		}
-		// Products are named by package (a generic purl: exceptions match the
-		// package name whatever its ecosystem) and, when narrowed, k8s scope.
-		id := "pkg:generic/" + url.PathEscape(e.Package)
-		if e.Namespace != "" {
-			id += "?k8s-namespace=" + url.QueryEscape(e.Namespace)
-			if e.Workload != "" {
-				id += "&k8s-workload=" + url.QueryEscape(e.Workload)
+		var products []product
+		for _, p := range view.VEXProducts(ds, e) {
+			x := product{ID: p.ID}
+			for _, s := range p.Subcomponents {
+				x.Subcomponents = append(x.Subcomponents, component{s})
 			}
+			products = append(products, x)
 		}
 		stmts = append(stmts, statement{
-			Vulnerability: map[string]string{"name": e.VulnID}, Products: []product{{ID: id}},
+			Vulnerability: map[string]string{"name": e.VulnID}, Products: products,
 			Status: "not_affected", Justification: e.Justification,
-			ImpactStatement: fmt.Sprintf("%s (by %s, expires %s)", e.Statement, e.Author, e.ExpiresAt.UTC().Format(time.RFC3339)),
+			ImpactStatement: fmt.Sprintf("%s%s (by %s, expires %s)", e.Statement, e.Scope(), e.Author, e.ExpiresAt.UTC().Format(time.RFC3339)),
 			Timestamp:       e.CreatedAt.UTC(),
 		})
 	}
@@ -256,14 +264,4 @@ func (s *Server) announce(r *http.Request, e model.Exception, typ model.EventTyp
 		s.Hub.Publish(&ev)
 	}
 	s.Hub.Invalidate(model.AllEnvs)
-}
-
-func scopeLabel(e model.Exception) string {
-	switch {
-	case e.Workload != "":
-		return " (" + e.Namespace + "/" + e.Workload + ")"
-	case e.Namespace != "":
-		return " (namespace " + e.Namespace + ")"
-	}
-	return ""
 }

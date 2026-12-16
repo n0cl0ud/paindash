@@ -110,7 +110,7 @@ func TestCountFactsMatchesSummary(t *testing.T) {
 		{wl: []string{"nope/nothing"}},
 	}
 	var seen [4]bool
-	for _, env := range []string{"prod", "test"} {
+	compare := func(ds *model.Dataset, env string) {
 		facts := HistoryFacts(ds, env)
 		for _, sc := range scopes {
 			sds := Scope(ds, sc.ns, sc.wl, sc.exp)
@@ -132,6 +132,8 @@ func TestCountFactsMatchesSummary(t *testing.T) {
 			}
 		}
 	}
+	compare(ds, "prod")
+	compare(ds, "test")
 	if seen != [4]bool{true, true, true, true} {
 		t.Errorf("every number should be non-zero for some scope: %v", seen)
 	}
@@ -153,6 +155,26 @@ func TestCountFactsMatchesSummary(t *testing.T) {
 	if _, crit, high, _ := CountFacts(in("edge", "ops")); high != 0 || crit != 2 {
 		t.Errorf("edge and ops: high with fix, internet = %d, want none, not CVE-T; critical with fix = %d, want CVE-B and CVE-K", high, crit)
 	}
+
+	// Exceptions for a container, and for a version: what is left decides alone.
+	far := time.Now().Add(time.Hour)
+	ds.Exceptions = append(ds.Exceptions,
+		model.Exception{ID: 6, VulnID: "CVE-K", Package: "curl", Namespace: "edge", Workload: "proxy", Container: "traefik", ExpiresAt: far},
+		model.Exception{ID: 7, VulnID: "CVE-A", Package: "openssl", MaxVersion: "3.0.1", ExpiresAt: far},
+		model.Exception{ID: 8, VulnID: "CVE-C", Package: "busybox", MaxVersion: "1.35", ExpiresAt: far})
+	// Two packages of the same name: each has its own versions.
+	ds.Findings["web"] = append(ds.Findings["web"], model.FindingRow{VulnID: "CVE-A", Pkg: model.Package{Name: "openssl", Version: "9.0", Type: "npm"}, FixedIn: []string{"9.1"}})
+	compare(ds, "prod")
+	compare(ds, "test")
+	if _, crit, _, _ := CountFacts(in("edge")); crit != 1 {
+		t.Errorf("edge: critical with fix = %d, want CVE-B: CVE-K is only critical where it is covered", crit)
+	}
+	// The other way round: the covered container comes first.
+	rated(ds, "proxy", "CVE-K", model.Critical)
+	rated(ds, "traefik3", "CVE-K", model.Low)
+	ds.Exceptions[5].Container = "proxy"
+	compare(ds, "prod")
+	compare(ds, "test")
 }
 
 func TestHistoryFacts(t *testing.T) {

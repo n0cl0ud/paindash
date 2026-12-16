@@ -20,6 +20,20 @@ func HistoryFacts(ds *model.Dataset, env string) []model.HistoryFact {
 	type group struct{ vuln, pkg, typ string }
 	facts := map[key]*model.HistoryFact{}
 	counts := map[group]bool{}
+	// An exception can cover some containers of a workload only: the others then
+	// decide alone of its severity and exposure, as in applyExceptions.
+	covered := func(c model.Container, rows []model.FindingRow, r *model.FindingRow) bool {
+		if len(ds.Exceptions) == 0 {
+			return false
+		}
+		a := model.AffectedContainer{WorkloadRef: c.WorkloadRef, Container: c.Container}
+		for i := range rows {
+			if x := &rows[i]; x.VulnID == r.VulnID && x.Pkg.Name == r.Pkg.Name && x.Pkg.Type == r.Pkg.Type {
+				a.Versions = append(a.Versions, x.Pkg.Version)
+			}
+		}
+		return slices.ContainsFunc(ds.Exceptions, func(e model.Exception) bool { return e.Covers(r.VulnID, r.Pkg.Name, a) })
+	}
 	for _, c := range ds.Containers {
 		if c.Env != env {
 			continue
@@ -28,25 +42,27 @@ func HistoryFacts(ds *model.Dataset, env string) []model.HistoryFact {
 		for i := range rows {
 			r := &rows[i]
 			k := key{r.VulnID, r.Pkg.Name, r.Pkg.Type, c.WorkloadRef}
-			sev := rowSeverity(ds, r)
+			sev, isCovered := rowSeverity(ds, r), covered(c, rows, r)
 			f, ok := facts[k]
 			if !ok {
 				v := ds.Vulns[r.VulnID]
 				f = &model.HistoryFact{
 					Env: env, WorkloadRef: c.WorkloadRef, VulnID: r.VulnID, PkgName: r.Pkg.Name, PkgType: r.Pkg.Type,
-					Severity: sev, KEV: v.KEV != nil && *v.KEV, Exposure: model.ExposureNone,
-					Covered: slices.ContainsFunc(ds.Exceptions, func(e model.Exception) bool {
-						return e.Covers(r.VulnID, r.Pkg.Name, model.AffectedContainer{WorkloadRef: c.WorkloadRef})
-					}),
+					Severity: sev, KEV: v.KEV != nil && *v.KEV, Exposure: model.ExposureNone, Covered: isCovered,
 				}
 				facts[k] = f
 			}
-			if sev.Rank() > f.Severity.Rank() {
-				f.Severity = sev // the worst of the workload's rows
+			if f.Covered && !isCovered {
+				f.Covered, f.Severity, f.Exposure = false, sev, model.ExposureNone
+			}
+			if f.Covered == isCovered {
+				if sev.Rank() > f.Severity.Rank() {
+					f.Severity = sev // the worst of the workload's rows
+				}
+				f.Exposure = model.WiderExposure(f.Exposure, c.Exposure)
 			}
 			f.HasFix = f.HasFix || len(r.FixedIn) > 0
 			f.Suspect = f.Suspect || Suspect(r.Pkg.Name, r.Pkg.Version, c.Image)
-			f.Exposure = model.WiderExposure(f.Exposure, c.Exposure)
 			g := group{r.VulnID, r.Pkg.Name, r.Pkg.Type}
 			counts[g] = counts[g] || f.KEV || f.Severity == model.Critical || f.Severity == model.High || f.Covered
 		}

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, holdReload, invalidateExceptionViews, queries } from "../api/client";
 import { VEX_JUSTIFICATIONS, type Exception, type Finding, type VexJustification } from "../api/types";
-import { dateInput, JUSTIFICATION_LABEL } from "../lib/exceptions";
+import { dateInput, highestVersion, JUSTIFICATION_LABEL } from "../lib/exceptions";
 import { uniqueWorkloads } from "../lib/findings";
 import { day } from "../lib/format";
 import { componentId, namespaceOf } from "../lib/scope";
@@ -19,11 +19,13 @@ const FIELD =
   "rounded-lg border border-line bg-page px-2.5 py-1.5 text-sm text-ink placeholder:text-muted focus:border-accent-fill focus:outline-none disabled:opacity-50";
 
 function Choice({
+  name,
   checked,
   onSelect,
   label,
   children,
 }: {
+  name: string;
   checked: boolean;
   onSelect: () => void;
   label: string;
@@ -31,7 +33,7 @@ function Choice({
 }) {
   return (
     <label className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink">
-      <input type="radio" name="reach" checked={checked} onChange={onSelect} className="size-3.5 accent-accent-fill" />
+      <input type="radio" name={name} checked={checked} onChange={onSelect} className="size-3.5 accent-accent-fill" />
       {label}
       {children}
     </label>
@@ -40,7 +42,8 @@ function Choice({
 
 /**
  * Records an OpenVEX "not_affected" statement for this vuln + package, in all
- * workloads, one namespace or one workload (across every env). The server
+ * workloads, one namespace, one workload or one of its containers (across every
+ * env), for any version or up to the one that runs. The server
  * takes the author from the login; every exception expires.
  */
 export function ExceptionForm({
@@ -67,6 +70,8 @@ export function ExceptionForm({
   );
   const [ns, setNs] = useState(namespaces[0] ?? "");
   const [wl, setWl] = useState(workloads[0] ?? "");
+  const [ctr, setCtr] = useState(""); // any
+  const [capped, setCapped] = useState(false);
   const [justification, setJustification] = useState<VexJustification | "">("");
   const [statement, setStatement] = useState("");
   const [expires, setExpires] = useState(() => dateInput(DEFAULT_DAYS));
@@ -89,15 +94,23 @@ export function ExceptionForm({
     (reach !== "namespace" || ns !== "") &&
     (reach !== "workload" || wl !== "");
 
+  const wlNs = namespaceOf(wl);
+  const where = {
+    namespace: reach === "namespace" ? ns : reach === "workload" ? wlNs : undefined,
+    workload: reach === "workload" ? wl.slice(wlNs.length + 1) : undefined, // the name, as in namespace/name
+    container: (reach === "workload" && ctr) || undefined,
+  };
+  const containers = [...new Set(f.workloads.filter((w) => componentId(w) === wl).map((w) => w.container))].sort();
+  const highest = highestVersion(f, where);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid || create.isPending) return;
-    const wlNs = namespaceOf(wl);
     create.mutate({
       vulnId: f.vulnId,
       package: f.package.name,
-      namespace: reach === "namespace" ? ns : reach === "workload" ? wlNs : undefined,
-      workload: reach === "workload" ? wl.slice(wlNs.length + 1) : undefined, // the name, as in namespace/name
+      ...where,
+      maxVersion: (capped && highest) || undefined,
       justification: justification as VexJustification,
       statement: statement.trim(),
       // End of the chosen day (local), never past the server's 180-day limit.
@@ -129,9 +142,9 @@ export function ExceptionForm({
 
       <fieldset className="space-y-1">
         <legend className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">Applies to</legend>
-        <Choice checked={reach === "all"} onSelect={() => setReach("all")} label="All workloads" />
+        <Choice name="reach" checked={reach === "all"} onSelect={() => setReach("all")} label="All workloads" />
         {namespaces.length > 0 && (
-          <Choice checked={reach === "namespace"} onSelect={() => setReach("namespace")} label="Only in namespace">
+          <Choice name="reach" checked={reach === "namespace"} onSelect={() => setReach("namespace")} label="Only in namespace">
             {namespaces.length > 1 ? (
               <select
                 aria-label="Namespace"
@@ -152,13 +165,14 @@ export function ExceptionForm({
           </Choice>
         )}
         {workloads.length > 0 && (
-          <Choice checked={reach === "workload"} onSelect={() => setReach("workload")} label="Only in this workload">
+          <Choice name="reach" checked={reach === "workload"} onSelect={() => setReach("workload")} label="Only in this workload">
             {workloads.length > 1 ? (
               <select
                 aria-label="Workload"
                 value={wl}
                 onChange={(e) => {
                   setWl(e.target.value);
+                  setCtr("");
                   setReach("workload");
                 }}
                 className={`${FIELD} max-w-full py-1 font-mono`}
@@ -170,9 +184,35 @@ export function ExceptionForm({
             ) : (
               <span className="font-mono">{wl}</span>
             )}
+            {reach === "workload" && (
+              <select
+                aria-label="Container"
+                value={ctr}
+                onChange={(e) => setCtr(e.target.value)}
+                className={`${FIELD} max-w-full py-1`}
+              >
+                <option value="">every container</option>
+                {containers.map((c) => (
+                  <option key={c} value={c}>
+                    container {c}
+                  </option>
+                ))}
+              </select>
+            )}
           </Choice>
         )}
       </fieldset>
+
+      {highest && (
+        <fieldset className="space-y-1">
+          <legend className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">Versions</legend>
+          <Choice name="versions" checked={!capped} onSelect={() => setCapped(false)} label="Any version" />
+          <Choice name="versions" checked={capped} onSelect={() => setCapped(true)} label="Up to what runs now,">
+            <span className="font-mono">{highest}</span>
+            <span className="text-xs text-muted">a newer one brings the finding back</span>
+          </Choice>
+        </fieldset>
+      )}
 
       <label className="block space-y-1">
         <span className="text-xs font-semibold tracking-wide text-muted uppercase">Justification</span>

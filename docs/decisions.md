@@ -151,11 +151,13 @@ workloads; counts per workload use their own.
 
 ### 16. Exceptions as expiring OpenVEX statements
 **Decision.** "Not affected" statements with an OpenVEX justification, a free-text statement, a
-scope (vuln + package name, optional namespace or workload) and a mandatory expiry (at most 180
-days); exported as an OpenVEX document.
+scope (vuln + package name, optional namespace, workload, container and highest version) and a mandatory
+expiry (at most 180 days); exported as an OpenVEX document.
 **Why.** A standard auditors know, and no exception lives forever.
-**Implies.** They match the package name in any version and in every env; their events (and history
-markers) go only to the envs where they cover a container.
+**Implies.** They match the package name in every env, and in any version unless told otherwise; their
+events (and history markers) go only to the envs where they cover a container. The export names real
+packages and images, so that a scanner can apply it. Scanners know nothing of workloads: an image that
+also runs out of the scope is never excused.
 
 ### 17. Authentication: Pomerium, OpenID Connect or local accounts
 **Decision.** Verify Pomerium's signed assertion (JWKS); or sign in with an OpenID Connect provider
