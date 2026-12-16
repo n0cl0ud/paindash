@@ -81,6 +81,25 @@ export function ExposureMark({ exposure }: { exposure: Exposure }) {
   );
 }
 
+/** "EOL debian 10.13": the base image gets no more fixes. */
+export function EolBadge({ distro, className }: { distro: string; className?: string }) {
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center gap-1 rounded border border-warn/50 bg-warn/15 px-1.5 py-px text-[11px] font-semibold whitespace-nowrap text-warn-text",
+        className,
+      )}
+      title={`${distro} is past its end of life: its packages get no more fixes. Move to a supported base image.`}
+    >
+      <Icon name="clock" className="size-3" />
+      <abbr title="End of life" className="no-underline">
+        EOL
+      </abbr>
+      <span className="font-medium">{distro}</span>
+    </span>
+  );
+}
+
 export const SUSPECT_HINT =
   "Package named like the image but with a different major version than the image tag: likely misidentified";
 

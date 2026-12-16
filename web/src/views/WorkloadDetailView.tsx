@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, queries } from "../api/client";
 import type { ImageOrigin, WorkloadRef } from "../api/types";
-import { ExposureBadge } from "../components/Badges";
+import { EolBadge, ExposureBadge } from "../components/Badges";
 import { FindingDrawer, useFindingSelection } from "../components/FindingDrawer";
 import { FindingList } from "../components/FindingRow";
 import { FixPromptDrawer } from "../components/FixPromptDrawer";
@@ -134,6 +134,9 @@ export function WorkloadDetailView() {
                 <div className="font-mono text-xs text-muted" title={c.digest}>
                   {c.digest ? shortDigest(c.digest) : "unknown digest"}
                 </div>
+                {c.distro && (
+                  <div className="mt-1 text-xs text-muted">{c.distroEol ? <EolBadge distro={c.distro} /> : c.distro}</div>
+                )}
                 {c.origin && <Origin o={c.origin} />}
               </li>
             ))}

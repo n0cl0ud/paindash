@@ -135,8 +135,19 @@ shown apart, `openssl 1.1.1k-1 → 1.1.1n-0 · 3.0.9-1 → 3.0.11-1`: the fix of
 distribution is never offered to a package of another.
 
 Without a fix, paindash says why: **no fix yet**, **won't fix** (the distribution does not plan one
-in this release: change the base image, remove the package, or record an exception), or **no known
-fix** (the advisory does not say).
+in this release: change the base image, remove the package, or record an exception), **end-of-life
+OS** (see below), or **no known fix** (the advisory does not say).
+
+### End-of-life OS
+
+A distribution release past its end of life publishes no more fixes: the packages it provides stay
+vulnerable until the image moves to a supported base. paindash marks its workloads with an **EOL**
+badge (`EOL debian 10.13`), and lists them with a filter of the Workloads page. The dates come from the
+vulnerability database, so the badge can appear on an image that did not change. Distributions without
+a date there (Alpine edge, Wolfi, BusyBox...) never get it.
+
+The date is the one of the last public updates, long-term support included: Debian 11 ended on
+August 31, 2026. Paid extensions (Ubuntu Pro, Debian ELTS...) are not taken into account.
 
 ### Suspect findings
 
@@ -284,9 +295,10 @@ note. The live feed sits on the right.
 
 Every workload of the environment: name and kind, namespace, cluster, exposure, a severity bar,
 KEV and fixable counts, and when its image last changed. Columns sort; the default is by risk (KEV,
-then critical, high, medium, low). The search box filters by name, namespace or cluster. Counts are
-distinct vulnerabilities per workload, at their highest severity there, without suspect and excepted
-findings.
+then critical, high, medium, low). The search box filters by name, namespace or cluster, and
+**End-of-life OS** (shown when there are some) keeps the workloads whose base image gets no more fixes
+(`?eol=1` in the URL). Counts are distinct vulnerabilities per workload, at their highest severity
+there, without suspect and excepted findings.
 
 ### Workload page
 
@@ -294,9 +306,9 @@ findings.
 
 `/workloads/<cluster>/<namespace>/<kind>/<name>`:
 
-- **Containers:** name, image as deployed, digest, and where the image comes from: the GitHub repo
-  and commit it was built from (from its OCI labels), `?` when the repo is guessed from the image
-  name, or "Third-party".
+- **Containers:** name, image as deployed, digest, distribution, and where the image comes from: the
+  GitHub repo and commit it was built from (from its OCI labels), `?` when the repo is guessed from
+  the image name, or "Third-party".
 - **Vulnerabilities:** **To fix** (KEV, or critical or high with a fix) or **All**. Suspect and
   excepted findings are not listed.
 - **Fix prompt** when at least one finding has a fix (see [Fix prompts](#fix-prompts-experimental)).
@@ -521,8 +533,8 @@ untrusted:
 ## Prometheus metrics
 
 `GET /metrics` on the internal port (`:9090` by default, never authenticated: keep it off every
-route), behind the Service `paindash-metrics`. The Helm chart can create a ServiceMonitor. Values are computed every 30 seconds in the
-background; a scrape reads the last snapshot.
+route), behind the Service `paindash-metrics`. The Helm chart can create a ServiceMonitor. Values are
+computed every 30 seconds in the background; a scrape reads the last snapshot.
 
 | Metric | Labels | Value |
 |---|---|---|
@@ -532,6 +544,7 @@ background; a scrape reads the last snapshot.
 | `paindash_images` | `environment`, `status` (`scanned`, `pending`, `failed`) | running images by scan status; `pending` includes those being scanned |
 | `paindash_workload_vulnerabilities` | `environment`, `cluster`, `namespace`, `kind`, `workload`, `severity` (`Critical`, `High`) | distinct critical and high vulnerabilities per workload |
 | `paindash_workload_kev_vulnerabilities` | `environment`, `cluster`, `namespace`, `kind`, `workload` | distinct KEV vulnerabilities per workload |
+| `paindash_workload_eol` | `environment`, `cluster`, `namespace`, `kind`, `workload`, `distro` (`debian 10.13`) | 1 for each distribution past its end of life that the workload runs |
 | `paindash_vulndb_built_timestamp_seconds` | | build time of the vulnerability database in use |
 | `paindash_inventory_last_sync_timestamp_seconds` | | last successful inventory sync |
 | `paindash_metrics_computed_timestamp_seconds` | | when the metrics above were computed |

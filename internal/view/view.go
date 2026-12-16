@@ -139,6 +139,9 @@ func (g *group) add(c model.Container, f *model.FindingRow, sev model.Severity) 
 		})
 	}
 	w := &g.workloads[i]
+	if c.DistroEOL && f.Source == model.SourceOS {
+		w.EOLDistro = c.Distro
+	}
 	w.Versions = appendUnique(w.Versions, f.Pkg.Version)
 	if sev.Rank() > w.Severity.Rank() {
 		w.Severity = sev
@@ -564,7 +567,7 @@ func WorkloadsFrom(ds *model.Dataset, env string, findings []model.Finding) []mo
 			byKey[k] = w
 		}
 		w.Exposure = model.WiderExposure(w.Exposure, c.Exposure)
-		w.Containers = append(w.Containers, model.WorkloadContainer{Name: c.Container, Image: c.Image, Digest: c.Digest})
+		w.Containers = append(w.Containers, model.WorkloadContainer{Name: c.Container, Image: c.Image, Digest: c.Digest, Distro: c.Distro, DistroEOL: c.DistroEOL})
 		if c.FirstSeen.After(w.LastChangeAt) {
 			w.LastChangeAt = c.FirstSeen
 		}

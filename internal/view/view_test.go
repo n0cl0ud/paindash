@@ -351,6 +351,33 @@ func TestFindingPerVersion(t *testing.T) {
 	}
 }
 
+// An image whose distribution reached its end of life: said on its containers,
+// and on the findings of the distribution's own packages.
+func TestEndOfLife(t *testing.T) {
+	ds := dataset()
+	ds.Containers[0].Distro, ds.Containers[0].DistroEOL = "debian 10.13", true
+	ds.Containers[1].Distro = "debian 12.4"
+	rows := ds.Findings["old"]
+	rows[0].Source, rows[2].Source = model.SourceOS, model.SourceManifest
+	ds.Findings["new"][0].Source = model.SourceOS
+	fs := Findings(ds, "prod")
+	if got := findingByID(fs, "CVE-1").Workloads[0].EOLDistro; got != "debian 10.13" {
+		t.Errorf("a package of the distribution: %q", got)
+	}
+	if got := findingByID(fs, "CVE-3").Workloads[0].EOLDistro; got != "" {
+		t.Errorf("a library, which still gets fixes: %q", got)
+	}
+	if got := findingByID(Findings(ds, "test"), "CVE-2").Workloads[0].EOLDistro; got != "" {
+		t.Errorf("a supported distribution: %q", got)
+	}
+	if c := Workloads(ds, "prod")[0].Containers[0]; !c.DistroEOL || c.Distro != "debian 10.13" {
+		t.Errorf("container: %+v", c)
+	}
+	if c := Workloads(ds, "test")[0].Containers[0]; c.DistroEOL {
+		t.Errorf("another image: %+v", c)
+	}
+}
+
 // A row stored before findings had their own severity and target.
 func TestFindingBeforeRematch(t *testing.T) {
 	f := findingByID(Findings(dataset(), "prod"), "CVE-1")

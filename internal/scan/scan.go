@@ -22,10 +22,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
-type Result struct {
-	Matches []model.Match
-	DBBuilt time.Time
-}
+type Result = model.ScanResult
 
 type Scanner interface {
 	// SBOM generates an SBOM for a pullable image reference (repo@sha256:...).
@@ -70,6 +67,10 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	distro, sbom, err := distribution(sbom)
+	if err != nil {
+		return Result{}, err
+	}
 	f, err := os.CreateTemp("", "sbom-*.json")
 	if err != nil {
 		return Result{}, err
@@ -90,7 +91,9 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return ParseGrype(out, Catalogers(sbom))
+	res, err := ParseGrype(out, Catalogers(sbom))
+	res.Distro = distro
+	return res, err
 }
 
 func (c *CLI) UpdateDB(ctx context.Context) (time.Time, error) {

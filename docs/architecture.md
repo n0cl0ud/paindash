@@ -252,6 +252,11 @@ container daemon involved.
 - **Fix, per match.** Fixed versions are kept only when grype's fix state is `fixed`, with the version
   grype suggests for the installed one (it compares by the rules of the ecosystem). `not-fixed` and
   `wont-fix` are told apart.
+- **End of life.** grype says when the distribution of the image is past its end of life, from the dates
+  of its database. It looks them up by the exact release: an image that reports a minor version
+  (Debian 11.7, from `/etc/debian_version`) finds none when the database dates major versions only.
+  paindash gives grype the major version for those (Debian, AlmaLinux, Oracle Linux): their
+  vulnerabilities are matched by major version anyway.
 - **Source.** Each finding records how its package was identified, from the syft cataloger: OS
   package database, build info, language manifest, or heuristic (binary classifier).
 - **Saving.** In one transaction: vulnerabilities upserted (EPSS and KEV kept), the image's findings
@@ -273,13 +278,13 @@ with the new rules ("Matching rules updated"), and the ones that fail are retrie
 
 ### Failures and retries
 
-A failed attempt (scan, match, or saving the results) records the error and schedules a retry after `attempts × 2 min`. After 3
-attempts the image is `failed`, with a `scan_failed` event (not during the initial scan). At
-startup and every 6 hours, failed images that still run go back to `pending` with a fresh budget,
-so that fixed causes (credentials, network policies) heal on their own. Errors keep the end of the
-scanner's stderr, without the credentials a registry client can print (`scan.Redact`): URL query
-strings (blob redirects are pre-signed) and passwords, bearer and basic tokens, values named as
-secrets.
+A failed attempt (scan, match, or saving the results) records the error and schedules a retry after
+`attempts × 2 min`. After 3 attempts the image is `failed`, with a `scan_failed` event (not during
+the initial scan). At startup and every 6 hours, failed images that still run go back to `pending`
+with a fresh budget, so that fixed causes (credentials, network policies) heal on their own. Errors
+keep the end of the scanner's stderr, without the credentials a registry client can print
+(`scan.Redact`): URL query strings (blob redirects are pre-signed) and passwords, bearer and basic
+tokens, values named as secrets.
 
 ### Vulnerability database and scanners
 
@@ -429,6 +434,8 @@ erDiagram
         timestamptz db_built_at
         text source "OCI image.source label"
         text revision "OCI image.revision label"
+        text distro "debian 11.7"
+        boolean distro_eol "past its end of life at the last match"
     }
     containers {
         text cluster PK
@@ -585,8 +592,9 @@ every committed write that changes what readers see (inventory syncs that change
    are sorted and deduplicated first, and the 200 most recently used views are kept.
 4. **Findings view.** Containers of the environment, findings grouped by (vulnerability, package
    name, package type) with versions merged (each keeps its own fixes, and each container its own
-   severity), suspect detection, exceptions applied, exposure, then promotion hints from the unscoped dataset (filtered to earlier environments of
-   `PAINDASH_PROMOTION`), sorted by KEV, severity, exposure, EPSS, then fix availability.
+   severity), suspect detection, exceptions applied, exposure, then promotion hints from the
+   unscoped dataset (filtered to earlier environments of `PAINDASH_PROMOTION`), sorted by KEV,
+   severity, exposure, EPSS, then fix availability.
 5. **Metrics.** A background loop computes the Prometheus metrics every 30 seconds from the same
    views (unscoped) and keeps a snapshot that scrapes read: computed at scrape time, they can
    exceed a 10 s scrape timeout on a large inventory.

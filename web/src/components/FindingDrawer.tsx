@@ -8,7 +8,7 @@ import { exceptionScope, JUSTIFICATION_LABEL, SOURCE_LABEL } from "../lib/except
 import { findingKey, workloadPath } from "../lib/findings";
 import { cvePrompt, cveRepos } from "../lib/fixPrompt";
 import { absDate, day, ordinal, pct, relTime, scoredBy, scorer, shortDigest } from "../lib/format";
-import { ExperimentalBadge, ExposureBadge, IdentificationBadges, KevBadge, SeverityBadge, SUSPECT_HINT } from "./Badges";
+import { EolBadge, ExperimentalBadge, ExposureBadge, IdentificationBadges, KevBadge, SeverityBadge, SUSPECT_HINT } from "./Badges";
 import { Drawer } from "./Drawer";
 import { COPY_BLOCKED, CopyButton, RepoChips, useCopy } from "./CopyButton";
 import { ExceptionForm } from "./ExceptionForm";
@@ -306,6 +306,7 @@ export function FindingDrawer({
                 {w.severity && w.severity !== f.severity && (
                   <SeverityBadge severity={w.severity} className="self-center" />
                 )}
+                {w.eolDistro && <EolBadge distro={w.eolDistro} className="self-center" />}
                 <span className="text-xs text-muted">
                   {w.kind} · {w.cluster} · container {w.container}
                 </span>

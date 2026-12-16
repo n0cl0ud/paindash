@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { queries, type FindingInclude, type FindingsFilter } from "../api/client";
 import { SEVERITIES, type Finding, type Severity } from "../api/types";
@@ -18,6 +18,7 @@ import { NoFix } from "../components/FindingRow";
 import { Icon } from "../components/Icon";
 import { OutOfScope, ScopeHint } from "../components/ScopeBar";
 import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States";
+import { Toggle } from "../components/Toggle";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
 import { byPriority, findingKey, promotionEnvs, uniqueWorkloads } from "../lib/findings";
@@ -26,22 +27,6 @@ import { isScoped } from "../lib/scope";
 import { versionsByTarget } from "../lib/versions";
 
 const LIMIT = 1000;
-
-function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cx(
-        "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm font-medium",
-        on ? "border-ink bg-ink text-page" : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
 
 function Row({ f, now, onOpen }: { f: Finding; now: number; onOpen: () => void }) {
   const workloads = uniqueWorkloads(f);

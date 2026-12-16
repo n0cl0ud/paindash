@@ -111,6 +111,8 @@ type Container struct {
 	LastSeen  time.Time
 	Source    string // OCI label org.opencontainers.image.source, "" if unknown
 	Revision  string // OCI label org.opencontainers.image.revision
+	Distro    string // e.g. "debian 11.7", "" without one
+	DistroEOL bool   // it reached its end of life
 }
 
 func (c Container) Key() string {
@@ -190,6 +192,14 @@ type Match struct {
 	FixState  string
 	Source    string
 	Location  string // file the package was found in
+}
+
+// ScanResult is what matching the SBOM of an image gives.
+type ScanResult struct {
+	Matches   []Match
+	DBBuilt   time.Time // build time of the vulnerability DB
+	Distro    string    // e.g. "debian 11.7", "" without one
+	DistroEOL bool
 }
 
 // FindingRow is a stored match for an image digest.
@@ -301,9 +311,12 @@ type AffectedContainer struct {
 	Container string `json:"container"`
 	Image     string `json:"image"`
 	Digest    string `json:"digest"`
-	// In this container: the versions of the package and the worst severity.
-	Versions []string `json:"versions,omitempty"`
-	Severity Severity `json:"severity,omitempty"`
+	// In this container: the versions of the package, the worst severity, and
+	// its distribution when it reached its end of life and the package is one
+	// of its own (no fix will come).
+	Versions  []string `json:"versions,omitempty"`
+	Severity  Severity `json:"severity,omitempty"`
+	EOLDistro string   `json:"eolDistro,omitempty"`
 }
 
 type PromotionHint struct {
@@ -397,10 +410,12 @@ func (e Exception) Covers(vulnID, pkg string, c AffectedContainer) bool {
 }
 
 type WorkloadContainer struct {
-	Name   string       `json:"name"`
-	Image  string       `json:"image"`
-	Digest string       `json:"digest"`
-	Origin *ImageOrigin `json:"origin,omitempty"` // workload detail only
+	Name      string       `json:"name"`
+	Image     string       `json:"image"`
+	Digest    string       `json:"digest"`
+	Distro    string       `json:"distro"` // e.g. "debian 11.7", "" without one
+	DistroEOL bool         `json:"distroEol"`
+	Origin    *ImageOrigin `json:"origin,omitempty"` // workload detail only
 }
 
 // ImageOrigin tells where to fix an image: in its source repo when we build

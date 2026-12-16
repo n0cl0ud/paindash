@@ -124,13 +124,13 @@ func (s *Store) migrate(ctx context.Context) error {
 // ---- inventory --------------------------------------------------------------
 
 const containerCols = `c.env, c.cluster, c.namespace, c.kind, c.name, c.container, c.image, i.ref, c.digest, c.exposure, c.first_seen, c.last_seen,
-	COALESCE(i.source, ''), COALESCE(i.revision, '')`
+	COALESCE(i.source, ''), COALESCE(i.revision, ''), i.distro, i.distro_eol`
 
 func scanContainers(rows pgx.Rows) ([]model.Container, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Container, error) {
 		var c model.Container
 		err := row.Scan(&c.Env, &c.Cluster, &c.Namespace, &c.Kind, &c.Name, &c.Container, &c.Image, &c.Ref, &c.Digest, &c.Exposure, &c.FirstSeen, &c.LastSeen,
-			&c.Source, &c.Revision)
+			&c.Source, &c.Revision, &c.Distro, &c.DistroEOL)
 		return c, err
 	})
 }
@@ -403,7 +403,7 @@ type ScanChange struct {
 
 // SaveMatches replaces the findings of an image and marks it scanned. sbom is
 // nil on a rematch (the stored SBOM is kept).
-func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, matches []model.Match, dbBuilt time.Time) (ScanChange, error) {
+func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res model.ScanResult) (ScanChange, error) {
 	var ch ScanChange
 	var gz []byte
 	if sbom != nil {
@@ -421,7 +421,7 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 	vulns := map[string]model.Vuln{} // with the worst severity on this image
 	type fkey struct{ vuln, purl string }
 	news := map[fkey]model.Match{}
-	for _, m := range matches {
+	for _, m := range res.Matches {
 		v := m.Vuln
 		if o, ok := vulns[v.ID]; ok && o.Severity.Rank() > v.Severity.Rank() {
 			v.Severity = o.Severity
@@ -496,7 +496,7 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 					kev = vulns.kev OR COALESCE($7, false), kev_added = COALESCE(vulns.kev_added, $8),
 					db_built_at = excluded.db_built_at, updated_at = now()`,
 				v.ID, nonNil(v.Aliases), string(v.Severity), v.CVSS, v.EPSS, v.EPSSPercentile, v.KEV, v.KEVAddedAt, v.Description, v.URL,
-				v.CVSSSource, v.CVSSScorer, nullTime(dbBuilt), model.Scorers)
+				v.CVSSSource, v.CVSSScorer, nullTime(res.DBBuilt), model.Scorers)
 			if v.KEV != nil && *v.KEV {
 				if was, known := wasKEV[v.ID]; known && !was {
 					ch.NewKEV = append(ch.NewKEV, v.ID)
@@ -522,8 +522,8 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 		}
 		b.Queue(`UPDATE images SET status = 'scanned', error = NULL, retry_at = NULL,
 				sbom = COALESCE($2, sbom), sbom_at = CASE WHEN $2::bytea IS NULL THEN sbom_at ELSE now() END,
-				matched_at = now(), db_built_at = $3
-			WHERE digest = $1`, digest, gz, nullTime(dbBuilt))
+				matched_at = now(), db_built_at = $3, distro = $4, distro_eol = $5
+			WHERE digest = $1`, digest, gz, nullTime(res.DBBuilt), res.Distro, res.DistroEOL)
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}

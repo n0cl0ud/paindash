@@ -194,7 +194,7 @@ func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) 
 	if err := w.Store.SetProvenance(ctx, map[string]store.Provenance{digest: {Source: src, Revision: rev}}); err != nil {
 		log.Warn("save provenance", "err", err)
 	}
-	if _, err := w.Store.SaveMatches(ctx, digest, sbom, res.Matches, res.DBBuilt); err != nil {
+	if _, err := w.Store.SaveMatches(ctx, digest, sbom, res); err != nil {
 		// The cause stays in the log: readers see this message.
 		log.Error("save scan", "err", err)
 		w.failScan(ctx, digest, ref, "the results could not be saved (see paindash's log)", quiet)
@@ -383,7 +383,8 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 				w.Log.Warn("rematch", "digest", d, "err", err)
 				return
 			}
-			ch, err := w.Store.SaveMatches(ctx, d, nil, res.Matches, built)
+			res.DBBuilt = built
+			ch, err := w.Store.SaveMatches(ctx, d, nil, res)
 			if err != nil {
 				w.Log.Warn("rematch: save", "digest", d, "err", err)
 				return

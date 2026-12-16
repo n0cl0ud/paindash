@@ -1,0 +1,64 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/n0cl0ud/paindash/internal/live"
+	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/store"
+	"github.com/n0cl0ud/paindash/internal/store/storetest"
+)
+
+// A series emitted twice fails the whole scrape: two containers of a workload
+// can have the same distribution.
+func TestMetrics(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := storetest.Open(t)
+	var cs []model.Container
+	for _, name := range []string{"app", "sidecar", "proxy"} {
+		d := "sha256:" + name
+		cs = append(cs, model.Container{Env: "prod", Container: name, Image: name + ":1", Ref: name + "@" + d, Digest: d, Exposure: model.ExposureNone,
+			WorkloadRef: model.WorkloadRef{Cluster: "prod-1", Namespace: "shop", Kind: "Deployment", Name: "api"}})
+	}
+	if err := st.ApplyInventory(ctx, store.InventoryChange{Added: cs}); err != nil {
+		t.Fatal(err)
+	}
+	for i, res := range []model.ScanResult{{Distro: "debian 10.13", DistroEOL: true}, {Distro: "debian 10.13", DistroEOL: true}, {Distro: "debian 12.4"}} {
+		v := model.Vuln{ID: "CVE-2099-0001", Severity: model.High}
+		res.Matches = []model.Match{{Vuln: v, Pkg: model.Package{Name: "openssl", Version: "1.0.0", Type: "deb"}, Source: model.SourceOS}}
+		if _, err := st.SaveMatches(ctx, cs[i].Digest, nil, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := (&Server{Store: st, Hub: live.NewHub(), Envs: []string{"prod"}, Log: testServer(nil).Log}).MetricsHandler(ctx)
+	var code int
+	var body string
+	for range 100 { // computed in the background
+		if code, body = get(h, "/metrics"); code != http.StatusOK || strings.Contains(body, "paindash_metrics_computed_timestamp_seconds ") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	const workload = `cluster="prod-1",environment="prod",kind="Deployment",namespace="shop"`
+	for _, want := range []string{
+		`paindash_images{environment="prod",status="scanned"} 3`,
+		`paindash_vulnerabilities{environment="prod",severity="High"} 1`,
+		`paindash_workload_vulnerabilities{` + workload + `,severity="High",workload="api"} 1`,
+		`paindash_workload_eol{cluster="prod-1",distro="debian 10.13",environment="prod",kind="Deployment",namespace="shop",workload="api"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if n := strings.Count(body, "\npaindash_workload_eol{"); n != 1 {
+		t.Errorf("%d end-of-life series, want 1", n)
+	}
+}

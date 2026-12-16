@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { queries } from "../api/client";
 import type { Workload } from "../api/types";
-import { ExposureBadge } from "../components/Badges";
+import { EolBadge, ExposureBadge } from "../components/Badges";
 import { Icon } from "../components/Icon";
 import { OutOfScope, ScopeHint } from "../components/ScopeBar";
 import { SeverityBar, SeverityLegend } from "../components/SeverityBar";
 import { Card, EmptyState, ErrorState, Skeleton } from "../components/States";
+import { Toggle } from "../components/Toggle";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
 import { workloadKey, workloadPath } from "../lib/findings";
@@ -56,6 +57,9 @@ function compare(a: Workload, b: Workload, key: SortKey): number {
 
 const TEXT_KEYS: SortKey[] = ["name", "namespace", "cluster"];
 
+/** The distributions of a workload that are past their end of life. */
+const eolDistros = (w: Workload) => [...new Set(w.containers.filter((c) => c.distroEol).map((c) => c.distro))];
+
 export function WorkloadsView() {
   const { env, scope, href, exposureAvailable } = useEnv();
   const columns = exposureAvailable ? COLUMNS : COLUMNS.filter((c) => c.key !== "exposure");
@@ -64,15 +68,30 @@ export function WorkloadsView() {
   const { data, error, refetch } = useQuery(queries.workloads(env, scope));
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "risk", desc: true });
   const [filter, setFilter] = useState("");
+  const [params, setParams] = useSearchParams();
+  const eolOnly = params.get("eol") === "1";
+  const eolCount = useMemo(() => (data?.items ?? []).filter((w) => eolDistros(w).length > 0).length, [data]);
 
   const rows = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const items = (data?.items ?? []).filter(
-      (w) => !q || `${w.kind}/${w.name} ${w.namespace} ${w.cluster}`.toLowerCase().includes(q),
+      (w) =>
+        (!eolOnly || eolDistros(w).length > 0) &&
+        (!q || `${w.kind}/${w.name} ${w.namespace} ${w.cluster}`.toLowerCase().includes(q)),
     );
     const dir = sort.desc ? -1 : 1;
     return items.sort((a, b) => dir * compare(a, b, sort.key) || a.name.localeCompare(b.name));
-  }, [data, sort, filter]);
+  }, [data, sort, filter, eolOnly]);
+
+  const toggleEol = () =>
+    setParams(
+      (p) => {
+        if (eolOnly) p.delete("eol");
+        else p.set("eol", "1");
+        return p;
+      },
+      { replace: true },
+    );
 
   const max = useMemo(
     () =>
@@ -98,6 +117,12 @@ export function WorkloadsView() {
           <p className="text-sm text-muted">
             {plural(data.items.length, "workload")} · {int(affected)} with critical or high
           </p>
+        )}
+        {(eolCount > 0 || eolOnly) && (
+          <Toggle on={eolOnly} onClick={toggleEol} title="Workloads whose base image gets no more fixes">
+            <Icon name="clock" className="size-3.5" /> End-of-life OS
+            <span className={cx("text-xs tabular-nums", eolOnly ? "opacity-80" : "text-muted")}>{int(eolCount)}</span>
+          </Toggle>
         )}
         <label className="relative ml-auto w-full sm:w-72">
           <span className="sr-only">Filter workloads</span>
@@ -181,14 +206,19 @@ export function WorkloadsView() {
                       className="cursor-pointer border-b border-line last:border-0 hover:bg-surface-2"
                     >
                       <td className="px-4 py-2.5">
-                        <Link
-                          to={to}
-                          onClick={(e) => e.stopPropagation()}
-                          className="font-medium text-ink hover:underline"
-                        >
-                          {w.name}
-                        </Link>
-                        <span className="ml-2 text-xs text-muted">{w.kind}</span>
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                          <Link
+                            to={to}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-ink hover:underline"
+                          >
+                            {w.name}
+                          </Link>
+                          <span className="text-xs text-muted">{w.kind}</span>
+                          {eolDistros(w).map((d) => (
+                            <EolBadge key={d} distro={d} className="self-center" />
+                          ))}
+                        </div>
                       </td>
                       <td className="px-4 py-2.5 text-ink-2">{w.namespace}</td>
                       <td className="px-4 py-2.5 whitespace-nowrap text-ink-2">{w.cluster}</td>
@@ -219,7 +249,9 @@ export function WorkloadsView() {
               </tbody>
             </table>
             {rows.length === 0 && (
-              <p className="px-4 py-8 text-center text-sm text-muted">No workload matches “{filter}”.</p>
+              <p className="px-4 py-8 text-center text-sm text-muted">
+                {filter ? `No workload matches “${filter}”.` : "No workload runs on an end-of-life OS."}
+              </p>
             )}
           </div>
         )}

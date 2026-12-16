@@ -31,6 +31,11 @@ type grypeOutput struct {
 			} `json:"locations"`
 		} `json:"artifact"`
 	} `json:"matches"`
+	AlertsByPackage []struct {
+		Alerts []struct {
+			Type string `json:"type"`
+		} `json:"alerts"`
+	} `json:"alertsByPackage"`
 	Descriptor struct {
 		DB map[string]any `json:"db"`
 	} `json:"descriptor"`
@@ -71,6 +76,11 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 	var res Result
 	if t, ok := findBuilt(out.Descriptor.DB); ok {
 		res.DBBuilt = t
+	}
+	for _, p := range out.AlertsByPackage {
+		for _, a := range p.Alerts {
+			res.DistroEOL = res.DistroEOL || a.Type == "distro-eol"
+		}
 	}
 	for _, m := range out.Matches {
 		v := m.Vulnerability

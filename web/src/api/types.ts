@@ -85,9 +85,12 @@ export interface AffectedContainer extends WorkloadRef {
   container: string;
   image: string; // reference as deployed (tag or digest)
   digest: string; // sha256:...
-  // In findings, what this container has: versions of the package, worst severity.
+  // In findings, what this container has: versions of the package, worst severity,
+  // and its distribution ("debian 10.13") when it is past its end of life and the
+  // package is one of its own: no fix will come.
   versions?: string[];
   severity?: Severity;
+  eolDistro?: string;
 }
 
 // Another env runs the same workload (namespace/kind/name/container) with an
@@ -169,6 +172,8 @@ export interface WorkloadContainer {
   name: string;
   image: string;
   digest: string;
+  distro: string; // "debian 12.4", "" without one
+  distroEol: boolean; // past its end of life: its packages get no more fixes
   origin?: ImageOrigin; // workload detail only
 }
 

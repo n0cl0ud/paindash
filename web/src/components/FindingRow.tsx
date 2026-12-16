@@ -23,7 +23,12 @@ const DAY = 86_400_000;
 
 /** "no fix yet", "won't fix"…, with the reason in the tooltip. */
 export function NoFix({ f, className }: { f: Finding; className?: string }) {
-  const { label, hint } = NO_FIX[f.fixState];
+  // The distributions past their end of life, when all the unfixed packages come from one.
+  const unfixed = f.workloads.filter((w) => w.versions?.some((v) => f.unfixedVersions.includes(v)));
+  const eol = unfixed.length > 0 && unfixed.every((w) => w.eolDistro) ? [...new Set(unfixed.map((w) => w.eolDistro))] : [];
+  const { label, hint } = eol.length
+    ? { label: "end-of-life OS", hint: `${eol.join(" and ")} gets no more fixes: move to a supported base image` }
+    : NO_FIX[f.fixState];
   return (
     <span className={cx("font-sans text-xs whitespace-nowrap text-muted", className)} title={hint}>
       {label}

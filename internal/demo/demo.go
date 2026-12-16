@@ -95,6 +95,20 @@ const rebuild = "+u1"
 
 func rebuilt(wl workload) bool { return strings.HasPrefix(wl.image, "opensearchproject/") }
 
+// distroOf is the base of an image. Releases of nightly-export before 1.8.0
+// are built on a distribution that reached its end of life.
+func distroOf(img image) (name string, eol bool) {
+	switch {
+	case img.wl.name == "nightly-export" && img.release < 8:
+		return "debian 10.13", true
+	case rebuilt(img.wl):
+		return "ubuntu 24.04", false
+	case slices.Contains(img.wl.pkgs, "busybox"):
+		return "alpine 3.22.1", false
+	}
+	return "debian 12.11", false
+}
+
 func hash(s string) uint64 {
 	h := sha256.Sum256([]byte(s))
 	var n uint64
@@ -311,6 +325,8 @@ func NewScanner(dbEvery time.Duration) *Scanner {
 
 type sbomDoc struct {
 	Image    string          `json:"image"`
+	Distro   string          `json:"distro"`
+	EOL      bool            `json:"eol"`
 	Packages []model.Package `json:"packages"`
 	Source   struct {        // like syft-json, for scan.Provenance
 		Metadata struct {
@@ -334,7 +350,12 @@ func (s *Scanner) SBOM(ctx context.Context, ref string) ([]byte, error) {
 		return nil, ctx.Err()
 	case <-time.After(time.Duration(2000+rand.IntN(4000)) * time.Millisecond):
 	}
+	return json.Marshal(sbomOf(ref, img))
+}
+
+func sbomOf(ref string, img image) sbomDoc {
 	doc := sbomDoc{Image: ref}
+	doc.Distro, doc.EOL = distroOf(img)
 	if img.wl.source != "" {
 		doc.Source.Metadata.Labels = map[string]string{
 			"org.opencontainers.image.source":   img.wl.source,
@@ -348,7 +369,7 @@ func (s *Scanner) SBOM(ctx context.Context, ref string) ([]byte, error) {
 		}
 		doc.Packages = append(doc.Packages, model.Package{Name: p, Version: v, Type: pkgType(p), PURL: purl(p, v)})
 	}
-	return json.Marshal(doc)
+	return doc
 }
 
 func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
@@ -358,7 +379,7 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res := scan.Result{DBBuilt: s.built}
+	res := scan.Result{DBBuilt: s.built, Distro: doc.Distro, DistroEOL: doc.EOL}
 	for _, p := range doc.Packages {
 		var pv int
 		fmt.Sscanf(p.Version, "1.%d.0", &pv)
@@ -387,6 +408,7 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 				m.Vuln.KEVAddedAt = &added
 			}
 			switch {
+			case doc.EOL && p.Type == "deb": // the distribution publishes no more fixes
 			case v.fix >= 0:
 				m.FixTarget = fmt.Sprintf("1.%d.0", v.fix) + suffix
 				m.FixedIn, m.FixState = []string{m.FixTarget}, model.Fixed

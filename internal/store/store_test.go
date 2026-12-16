@@ -106,7 +106,7 @@ func TestSaveMatches(t *testing.T) {
 	}
 	save := func(sbom []byte, ms ...model.Match) (added, removed []string) {
 		t.Helper()
-		ch, err := st.SaveMatches(ctx, "sha256:api", sbom, ms, time.Now())
+		ch, err := st.SaveMatches(ctx, "sha256:api", sbom, model.ScanResult{Matches: ms, DBBuilt: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestSeverityPerImage(t *testing.T) {
 		save := func(built time.Time, digest string) {
 			t.Helper()
 			m := map[string]model.Match{"sha256:debian": debian, "sha256:library": library}[digest]
-			if _, err := st.SaveMatches(ctx, digest, nil, []model.Match{m}, built); err != nil {
+			if _, err := st.SaveMatches(ctx, digest, nil, model.ScanResult{Matches: []model.Match{m}, DBBuilt: built}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -226,12 +226,26 @@ func TestConcurrentSaves(t *testing.T) {
 	for range 3 {
 		for _, c := range cs {
 			wg.Go(func() {
-				if _, err := st.SaveMatches(ctx, c.Digest, nil, matches, time.Now()); err != nil {
+				if _, err := st.SaveMatches(ctx, c.Digest, nil, model.ScanResult{Matches: matches, DBBuilt: time.Now()}); err != nil {
 					t.Error(err) // a deadlock, as when each one locks them in its own order
 				}
 			})
 		}
 		wg.Wait()
+	}
+}
+
+// The distribution of an image and its end of life follow each match.
+func TestDistro(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	apply(t, st, []model.Container{container("prod", "api", "sha256:api")}, nil)
+	for _, eol := range []bool{false, true} {
+		if _, err := st.SaveMatches(ctx, "sha256:api", nil, model.ScanResult{DBBuilt: time.Now(), Distro: "debian 11.7", DistroEOL: eol}); err != nil {
+			t.Fatal(err)
+		}
+		if cs, err := st.Containers(ctx); err != nil || cs[0].Distro != "debian 11.7" || cs[0].DistroEOL != eol {
+			t.Errorf("%+v %v", cs, err)
+		}
 	}
 }
 
