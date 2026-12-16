@@ -126,3 +126,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/* Secret with the keys of the session cookies, in the modes that have sessions. */}}
+{{- define "paindash.sessionKey" -}}
+{{- if has .Values.auth.mode (list "oidc" "local") }}{{ .Values.auth.sessionKey.existingSecret }}{{ end }}
+{{- end }}

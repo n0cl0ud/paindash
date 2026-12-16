@@ -491,11 +491,36 @@ out. A file with a malformed line is ignored: the previous accounts stay and a w
 ### Sessions
 
 Sessions of `oidc` and `local` are an encrypted cookie, HttpOnly and SameSite=Lax (Secure, with
-the `__Host-` prefix, over HTTPS), valid `auth.sessionTtl` (12 h by default). paindash creates its
-key in its database (table `secrets`; deleting the row signs everyone out at the next restart).
-Nothing is stored server-side: signing out deletes the cookie, a copy of it stays valid until it
-expires. `auth.publicUrl` must be the URL browsers use: the sign-in form only accepts posts from
-that origin.
+the `__Host-` prefix, over HTTPS). `auth.publicUrl` must be the URL browsers use: the sign-in form
+only accepts posts from that origin.
+
+**When someone loses access:**
+
+| | Takes effect |
+|---|---|
+| Signs out | at once, for every copy of that session |
+| Removed or locked in the accounts file, or given a new password (`local`) | within 10 seconds of the file reaching the pod (a Secret takes about a minute) |
+| Removed from the identity provider, or from a group (`oidc`) | when the session expires: `auth.sessionTtl`, 1 hour by default |
+| Everyone, now | replace the session key (below) |
+
+**The session key.** Whoever has it can make a session for any user and group. By default paindash
+makes one and keeps it in its database, so reading the database, or a backup of it, is enough. To keep
+it out of there, give it in a Secret:
+
+```sh
+kubectl -n paindash create secret generic paindash-session \
+  --from-literal=session-keys="$(openssl rand -base64 32)"
+```
+
+```yaml
+auth:
+  sessionKey: {existingSecret: paindash-session}
+```
+
+The key in the database is then deleted, and everyone signs in again once. To **rotate** it, put a new
+key on the first line of `session-keys` and keep the previous one below: nobody is signed out, and no
+restart is needed. Remove the previous one after `auth.sessionTtl`. To **sign everyone out**, for
+instance after a leak, leave only a new key.
 
 > [!IMPORTANT]
 > Use https. Over plain http, passwords and cookies travel unencrypted, and paindash warns at

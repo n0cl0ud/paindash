@@ -71,6 +71,9 @@ func NewLocal(usersFile string, sc SessionConfig) (*Sessions, error) {
 	if usersFile == "" {
 		return nil, errors.New("PAINDASH_USERS_FILE is required: the accounts file (name:bcrypt-hash[:groups] lines)")
 	}
+	if sc.TTL <= 0 {
+		sc.TTL = 12 * time.Hour
+	}
 	a, err := newSessions(sc)
 	if err != nil {
 		return nil, err

@@ -69,6 +69,11 @@
         "mode": {"enum": ["pomerium", "oidc", "local", "disabled"]},
         "publicUrl": {"type": "string"},
         "sessionTtl": {"type": "string"},
+        "sessionKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string"}}
+        },
         "oidc": {
           "type": "object",
           "additionalProperties": false,

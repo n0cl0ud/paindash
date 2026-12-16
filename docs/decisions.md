@@ -160,16 +160,18 @@ markers) go only to the envs where they cover a container.
 ### 17. Authentication: Pomerium, OpenID Connect or local accounts
 **Decision.** Verify Pomerium's signed assertion (JWKS); or sign in with an OpenID Connect provider
 (authorization code with PKCE) or against a file of bcrypt hashes, then keep the user in an
-encrypted cookie (AES-256-GCM, key in the `secrets` table), stored nowhere else; or `disabled` for
+encrypted cookie (AES-256-GCM), the server only remembering the sessions signed out; or `disabled` for
 local use, made visible ("No auth" badge, exceptions by "anonymous"). Groups decide who gets in and
 who may record exceptions (the others are read-only).
 **Why.** Users asked for SSO without running a proxy, and for a few accounts without an identity
 provider; a sealed cookie needs no session store and survives restarts of the single replica. The
-key lives in the database so that there is nothing to configure. Header-trust modes are a classic
-source of bypasses, so they wait for a deliberate threat model (roadmap).
-**Implies.** A copied session cookie stays valid until it expires (12 h by default): sign-out only
-deletes it from the browser. Local accounts are checked on every request (removed, locked by a `*`
-or given a new password: signed out), OpenID Connect groups at sign-in.
+key lives in the database by default so that there is nothing to configure, and in a file for those
+who do not want their backups to open their sessions. Header-trust modes are a classic source of
+bypasses, so they wait for a deliberate threat model (roadmap).
+**Implies.** Local accounts are checked on every request (removed, locked by a `*` or given a new
+password: signed out), OpenID Connect users and groups at sign-in only: their sessions last 1 h
+instead of 12, which the UI renews by itself. Refresh tokens would shorten that, for one more secret
+to keep per user.
 
 ### 18. Session expiry reloads the page
 **Decision.** On a 401 or a login redirect, reload once (not more than once a minute, never while

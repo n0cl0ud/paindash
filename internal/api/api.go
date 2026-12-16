@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,6 +72,7 @@ type Server struct {
 	closing   chan struct{}
 
 	writeTimeout time.Duration    // WriteTimeout, except in tests
+	pingEvery    time.Duration    // of the stream: 15 s, except in tests
 	now          func() time.Time // time.Now, except in tests
 
 	viewsMu  sync.Mutex
@@ -368,7 +370,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 
 	msgs, unsubscribe := s.Hub.Subscribe(env)
 	defer unsubscribe()
-	ping := time.NewTicker(15 * time.Second)
+	ping := time.NewTicker(cmp.Or(s.pingEvery, 15*time.Second))
 	defer ping.Stop()
 	closing := s.closingCh()
 	for {
@@ -386,6 +388,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				err = writeSSE(w, "invalidate", map[string]any{"scopes": m.Invalidate})
 			}
 		case <-ping.C:
+			if !auth.StillSignedIn(r.Context()) {
+				return // the browser reconnects, and gets a 401
+			}
 			_ = rc.SetWriteDeadline(s.writeDeadline())
 			_, err = fmt.Fprint(w, ": ping\n\n")
 		}

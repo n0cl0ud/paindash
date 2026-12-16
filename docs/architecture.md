@@ -737,11 +737,15 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
     minutes refuse an account to an address, 20 refuse it to all. Nothing locks every account:
     spraying only delays attempts (3 s at most). The address is the peer's, or the one named by
     `X-Forwarded-For` behind `PAINDASH_TRUSTED_PROXIES` (an IPv6 client is its /64).
-  - Sessions of `oidc` and `local`: an AES-256-GCM sealed cookie (name, the groups the policy uses,
-    sign-in method and time, expiry), HttpOnly, SameSite=Lax, Secure and `__Host-` over HTTPS,
-    with a key from the `secrets` table. Not stored server-side: sign-out deletes the cookie, a copy
-    stays valid until it expires. Local accounts are checked on every request (a removed or locked
-    account, or a new password, ends its sessions). The sign-in form and sign-out accept posts from
+  - Sessions of `oidc` and `local`: an AES-256-GCM sealed cookie (random ID, name, the groups the
+    policy uses, sign-in method and time, expiry), HttpOnly, SameSite=Lax, Secure and `__Host-` over
+    HTTPS. The key comes from `PAINDASH_SESSION_KEY_FILE`, which can hold previous ones for a rotation,
+    else from the `secrets` table. The server only knows the sessions that ended early: a sign-out
+    writes the ID to `revoked_sessions` until its expiry, and the list is read in memory on every
+    request. The live stream checks its session again at each ping (15 s). Local accounts are checked
+    on every request (a removed or locked account, or a new password, ends its sessions); the users
+    and groups of an OpenID Connect provider are read at sign-in, hence the shorter sessions (1 h,
+    instead of 12 h). The sign-in form and sign-out accept posts from
     `PAINDASH_PUBLIC_URL` only (`Origin`, `Sec-Fetch-Site`), and redirects after sign-in stay on
     the site.
   - `PAINDASH_ALLOWED_GROUPS` decides who gets in, `PAINDASH_EDITOR_GROUPS` who may record and
@@ -783,11 +787,12 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Exposure.** No Gateway API routes yet; only the first Service of each IngressRoute route; Traefik
   IngressRoutes need the kube-state-metrics custom resource configuration; host-network pods are
   only attributed through EndpointSlices; exposure stops at the Service a route targets. Internal
-  AWS Network Load Balancers count as internet-facing, private load balancers behind a NAT as
-  internal, and an Ingress with only a `defaultBackend` exposes nothing.
+  AWS Network Load Balancers count as internet-facing and private load balancers behind a NAT as
+  internal until `PAINDASH_LOAD_BALANCERS` lists them, and an Ingress with only a `defaultBackend`
+  exposes nothing.
 - **Authentication.** Pomerium, OpenID Connect or local accounts, or none behind another
-  authenticating proxy. paindash's sessions cannot be revoked server-side: a copied cookie works
-  until it expires.
+  authenticating proxy. With OpenID Connect, someone removed from the provider or from a group stays
+  in until the session expires (1 h by default).
 - **Fix prompts.** GitHub repositories only.
 - **Rematch scope.** Images that stopped running are not rematched until they run again, then within
   the hour.

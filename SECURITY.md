@@ -34,6 +34,11 @@ The latest release.
   rate-limited sign-in), with encrypted session cookies for the last two; editor groups limit who
   records exceptions. `PAINDASH_AUTH=disabled` is for local use or a trusted authenticating proxy
   only.
+- **Sessions.** Signing out ends a session at once. A local account that is removed or changed loses its
+  sessions within seconds; someone removed from an OpenID Connect provider stays in until the session
+  expires (`PAINDASH_SESSION_TTL`, 1 hour by default). Whoever has the key that seals the sessions can
+  make one for anybody: it is in the database, and its backups, unless `PAINDASH_SESSION_KEY_FILE` gives
+  another.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on port 9090 without
   authentication, on a Service of their own that stays inside the cluster: never route it. The
   chart's optional NetworkPolicy closes it to everyone but your Prometheus.

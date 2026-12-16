@@ -1123,6 +1123,37 @@ func (s *Store) Secret(ctx context.Context, name string, size int) ([]byte, erro
 	return v, err
 }
 
+// DeleteSecret forgets a secret that is not used anymore.
+func (s *Store) DeleteSecret(ctx context.Context, name string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM secrets WHERE name = $1`, name)
+	return err
+}
+
+// RevokeSession records a session ended before its expiry, and forgets the
+// ones that have expired since.
+func (s *Store) RevokeSession(ctx context.Context, id string, expires time.Time) error {
+	b := &pgx.Batch{}
+	b.Queue(`INSERT INTO revoked_sessions (id, expires_at) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, id, expires)
+	b.Queue(`DELETE FROM revoked_sessions WHERE expires_at <= now()`)
+	return s.pool.SendBatch(ctx, b).Close()
+}
+
+// RevokedSessions returns the sessions ended before an expiry still to come.
+func (s *Store) RevokedSessions(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, expires_at FROM revoked_sessions WHERE expires_at > now()`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]time.Time{}
+	var id string
+	var expires time.Time
+	_, err = pgx.ForEachRow(rows, []any{&id, &expires}, func() error {
+		out[id] = expires
+		return nil
+	})
+	return out, err
+}
+
 func (s *Store) SetStateTime(ctx context.Context, key string, t time.Time) error {
 	return s.SetState(ctx, key, t.UTC().Format(time.RFC3339))
 }

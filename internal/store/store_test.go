@@ -327,3 +327,53 @@ func TestPrune(t *testing.T) {
 		t.Errorf("web was pruned while it runs: %+v %v", ds.ImageStatus, err)
 	}
 }
+
+func TestRevokedSessions(t *testing.T) {
+	ctx, url := context.Background(), storetest.URL(t)
+	st, err := store.Open(ctx, url, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	db, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	later, soon := time.Now().Add(time.Hour).Truncate(time.Second), time.Now().Add(time.Minute)
+	revoke := func(id string, expires time.Time) {
+		t.Helper()
+		if err := st.RevokeSession(ctx, id, expires); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoke("a", later)
+	revoke("a", later) // signed out twice
+	revoke("gone", soon)
+	if _, err := db.Exec(ctx, `UPDATE revoked_sessions SET expires_at = now() - interval '1 minute' WHERE id = 'gone'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.RevokedSessions(ctx); err != nil || len(got) != 1 || !got["a"].Equal(later) {
+		t.Errorf("%v %v", got, err)
+	}
+	revoke("b", later) // forgets the ones that expired
+	var n int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM revoked_sessions`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("%d rows, want 2 (%v)", n, err)
+	}
+}
+
+// A secret deleted is made anew.
+func TestDeleteSecret(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	first, err := st.Secret(ctx, "session", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteSecret(ctx, "session"); err != nil {
+		t.Fatal(err)
+	}
+	if second, err := st.Secret(ctx, "session", 32); err != nil || len(second) != 32 || bytes.Equal(first, second) {
+		t.Errorf("%x, then %x (%v)", first, second, err)
+	}
+}

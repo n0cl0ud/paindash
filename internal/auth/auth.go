@@ -12,6 +12,16 @@ import (
 
 type ctxKey struct{}
 
+type checkKey struct{}
+
+// StillSignedIn tells whether the session that opened a request is still
+// valid, for the requests that last: signed out, expired, or of an account
+// that changed, it is not. True in the modes without sessions.
+func StillSignedIn(ctx context.Context) bool {
+	check, ok := ctx.Value(checkKey{}).(func() bool)
+	return !ok || check()
+}
+
 // Policy decides from groups who gets in and who may record exceptions.
 type Policy struct {
 	Allowed []string // groups allowed in; empty: any authenticated user

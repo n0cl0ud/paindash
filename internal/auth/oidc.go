@@ -64,6 +64,9 @@ func NewOIDC(ctx context.Context, cfg OIDCConfig, sc SessionConfig) (*Sessions, 
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = "groups"
 	}
+	if sc.TTL <= 0 {
+		sc.TTL = time.Hour
+	}
 	a, err := newSessions(sc)
 	if err != nil {
 		return nil, err

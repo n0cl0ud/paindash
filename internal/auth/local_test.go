@@ -304,11 +304,10 @@ func TestSignOut(t *testing.T) {
 	if s := body(b.do(http.MethodGet, "/auth/signed-out", nil)); !strings.Contains(s, "signed out") {
 		t.Error("signed-out page")
 	}
-	// Sessions are not stored server-side: a copied cookie stays valid until
-	// its expiry (documented). Pinned here so that a change of design shows up.
+	// The session is over, not only its cookie in this browser.
 	b.cookies["__Host-paindash_session"] = &stolen
-	if b.user(t) == nil {
-		t.Error("a copied cookie stopped working after sign-out: update docs/architecture.md")
+	if u := b.user(t); u != nil {
+		t.Errorf("a copied cookie works after the sign-out: %+v", u)
 	}
 }
 

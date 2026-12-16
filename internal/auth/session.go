@@ -1,12 +1,10 @@
 package auth
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -28,13 +26,21 @@ const (
 // SessionConfig is shared by the oidc and local modes.
 type SessionConfig struct {
 	// Key seals the cookies (AES-256-GCM, 32 bytes): store.Secret keeps it
-	// across restarts, so that a restart signs nobody out.
-	Key []byte
+	// across restarts, so that a restart signs nobody out. KeyFile, when set,
+	// replaces it with keys of its own (see keyring): whoever has the key can
+	// make a session for anyone, and a database gets copied around.
+	Key     []byte
+	KeyFile string
+	// Revocations keeps the sessions signed out (nil: until a restart).
+	Revocations Revocations
 	// PublicURL is the URL browsers use, e.g. https://paindash.example.com:
 	// the OpenID Connect redirect URI, the origin form posts must come from,
 	// and Secure cookies when it is https.
 	PublicURL string
-	TTL       time.Duration // session lifetime, from sign-in (default 12h)
+	// TTL is the session lifetime, from sign-in. By default 12 h for local
+	// accounts, which are checked on every request, and 1 h with OpenID Connect,
+	// whose users and groups are read at sign-in only.
+	TTL time.Duration
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client,
 	// for the rate limits of the local sign-in (ParseProxies).
 	Proxies []netip.Prefix
@@ -42,14 +48,15 @@ type SessionConfig struct {
 	Log     *slog.Logger
 }
 
-// Sessions signs users in and keeps them in an encrypted cookie: no
-// server-side store, nothing to clean up. A session ends at its expiry or on
-// sign-out; local accounts are checked again on every request.
+// Sessions signs users in and keeps them in an encrypted cookie: the server
+// only stores the sessions ended by a sign-out, until they would have expired.
+// Local accounts are checked again on every request.
 type Sessions struct {
 	ttl     time.Duration
 	policy  Policy
 	log     *slog.Logger
-	aead    cipher.AEAD
+	keys    *keyring
+	revoked *revoked
 	origin  string // scheme://host[:port] of PublicURL
 	secure  bool
 	public  string // PublicURL without trailing slash
@@ -61,6 +68,7 @@ type Sessions struct {
 }
 
 type session struct {
+	ID      string   `json:"i"`
 	Email   string   `json:"e"`
 	Groups  []string `json:"g,omitempty"`
 	Expires int64    `json:"x"`
@@ -78,29 +86,23 @@ const (
 )
 
 func newSessions(c SessionConfig) (*Sessions, error) {
-	if len(c.Key) != 32 {
-		return nil, errors.New("session key: want 32 bytes")
+	keys, err := newKeyring(c)
+	if err != nil {
+		return nil, err
 	}
 	u, err := url.Parse(strings.TrimRight(c.PublicURL, "/"))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" {
 		return nil, fmt.Errorf("PAINDASH_PUBLIC_URL %q: want the URL browsers use, e.g. https://paindash.example.com", c.PublicURL)
 	}
-	block, err := aes.NewCipher(c.Key)
+	revoked, err := newRevoked(c.Revocations)
 	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	if c.TTL <= 0 {
-		c.TTL = 12 * time.Hour
+		return nil, fmt.Errorf("revoked sessions: %w", err)
 	}
 	if u.Scheme == "http" && !loopback(u.Hostname()) && c.Log != nil {
 		c.Log.Warn("PAINDASH_PUBLIC_URL is plain http: passwords and session cookies travel unencrypted; use https outside a local test", "url", u.String())
 	}
 	return &Sessions{
-		ttl: c.TTL, policy: c.Policy, log: c.Log, aead: aead,
+		ttl: c.TTL, policy: c.Policy, log: c.Log, keys: keys, revoked: revoked,
 		origin: u.Scheme + "://" + u.Host, secure: u.Scheme == "https", public: u.String(),
 		proxies: c.Proxies, now: time.Now,
 	}, nil
@@ -122,7 +124,9 @@ func (a *Sessions) Middleware(next http.Handler) http.Handler {
 	}
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if u := a.current(r); u != nil {
-			next.ServeHTTP(w, r.WithContext(withUser(r.Context(), u)))
+			// Asked again by what outlives the request of a page: the live stream.
+			ctx := context.WithValue(withUser(r.Context(), u), checkKey{}, func() bool { return a.current(r) != nil })
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		if r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -143,7 +147,7 @@ func (a *Sessions) current(r *http.Request) *model.User {
 		return nil
 	}
 	var s session
-	if !a.open(c.Value, a.sessionPurpose(), &s) || a.now().Unix() >= s.Expires {
+	if !a.open(c.Value, a.sessionPurpose(), &s) || a.now().Unix() >= s.Expires || s.ID == "" || a.revoked.has(s.ID) {
 		return nil
 	}
 	groups := s.Groups
@@ -172,7 +176,7 @@ func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd 
 		s.Groups = nil // read from the accounts file on every request
 	}
 	now := a.now()
-	s.Groups, s.SignedIn, s.Expires = a.policy.relevant(s.Groups), now.Unix(), now.Add(a.ttl).Unix()
+	s.ID, s.Groups, s.SignedIn, s.Expires = rand.Text(), a.policy.relevant(s.Groups), now.Unix(), now.Add(a.ttl).Unix()
 	v, err := a.seal(s, a.sessionPurpose())
 	if err != nil {
 		a.fail(w, err)
@@ -205,7 +209,11 @@ func (a *Sessions) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	if c, err := r.Cookie(a.cookieName(sessionCookie)); err == nil {
 		var s session
-		if a.open(c.Value, a.sessionPurpose(), &s) {
+		if a.open(c.Value, a.sessionPurpose(), &s) && s.ID != "" && a.now().Unix() < s.Expires {
+			// The browser may leave before the answer: the session ends anyway.
+			if err := a.revoked.add(context.WithoutCancel(r.Context()), s.ID, time.Unix(s.Expires, 0), a.now()); err != nil {
+				a.log.Error("sign-out not saved: a copy of the cookie works again after a restart, until the session expires", "user", s.Email, "err", err)
+			}
 			a.log.Info("signed out", "user", s.Email)
 		}
 	}
@@ -285,21 +293,29 @@ func (a *Sessions) seal(v any, purpose string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	nonce := make([]byte, a.aead.NonceSize())
+	aead := a.keys.current()[0]
+	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(a.aead.Seal(nonce, nonce, plain, []byte(purpose))), nil
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, []byte(purpose))), nil
 }
 
 func (a *Sessions) open(sealed, purpose string, v any) bool {
 	b, err := base64.RawURLEncoding.DecodeString(sealed)
-	n := a.aead.NonceSize()
-	if err != nil || len(b) < n {
+	if err != nil {
 		return false
 	}
-	plain, err := a.aead.Open(nil, b[:n], b[n:], []byte(purpose))
-	return err == nil && json.Unmarshal(plain, v) == nil
+	for _, aead := range a.keys.current() {
+		n := aead.NonceSize()
+		if len(b) < n {
+			return false
+		}
+		if plain, err := aead.Open(nil, b[:n], b[n:], []byte(purpose)); err == nil {
+			return json.Unmarshal(plain, v) == nil
+		}
+	}
+	return false
 }
 
 func (a *Sessions) fail(w http.ResponseWriter, err error) {

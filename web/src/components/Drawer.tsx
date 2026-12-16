@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { holdReload } from "../api/client";
 import { Icon } from "./Icon";
 
 /**
@@ -17,6 +18,7 @@ export function Drawer({
   children: ReactNode;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(holdReload, []); // an expired session must not close what is being read
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;

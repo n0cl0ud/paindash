@@ -43,6 +43,22 @@ tests:
   asserts:
   - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
 
+- it: mounts the session keys as a directory, only where there are sessions
+  set:
+    auth.mode: local
+    auth.publicUrl: https://paindash.example.com
+    auth.local.existingSecret: users
+    auth.sessionKey: {existingSecret: keys, key: current}
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SESSION_KEY_FILE, value: /etc/paindash/session/keys}}
+  - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: session-keys, mountPath: /etc/paindash/session, readOnly: true}}
+  - contains: {path: spec.template.spec.volumes, content: {name: session-keys, secret: {secretName: keys, items: [{key: current, path: keys}]}}}
+- it: has no session key in the other modes
+  set: {auth.sessionKey.existingSecret: keys}
+  asserts:
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_SESSION_KEY_FILE}}
+  - notContains: {path: spec.template.spec.volumes, any: true, content: {name: session-keys}}
+
 - it: needs a database
   set: {database.url: ""}
   asserts:

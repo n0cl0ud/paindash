@@ -21,8 +21,8 @@ defaults below.
 | `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`<br><sub>`extraEnv` or `envFrom`</sub> | | instead of the URL, the standard libpq variables |
 | `PAINDASH_DB_MAX_CONNS`<br><sub>`database.maxConns`</sub> | `4` | connection pool size |
 
-Migrations run at startup. paindash creates the key that seals its session cookies in its own
-database (table `secrets`): nothing else to configure.
+Migrations run at startup. Unless `PAINDASH_SESSION_KEY_FILE` is set, the database also holds the key
+that seals the session cookies (table `secrets`): whoever reads it, or a backup, can sign in as anyone.
 
 ## Inventory
 
@@ -106,7 +106,8 @@ applies to the next scans.
 | `PAINDASH_OIDC_TRUST_EMAIL`<br><sub>`auth.oidc.trustEmail`</sub> | `false` | `oidc`: name users by their email even when the provider does not send `email_verified` (Entra ID); one it says is not verified is never used |
 | `PAINDASH_USERS_FILE`<br><sub>`auth.local.existingSecret`</sub> | | `local` (required): the accounts, `name:bcrypt-hash[:group,…]` lines (`paindash hash-password`), read again when the file changes; `*` in front of a hash locks the account |
 | `PAINDASH_TRUSTED_PROXIES`<br><sub>`auth.trustedProxies`</sub> | | `local`: addresses or CIDRs of the reverse proxies in front of paindash, e.g. the pods' range `10.42.0.0/16`. Their `X-Forwarded-For` then names the client for the sign-in rate limits; without it, everyone behind a proxy counts as one client |
-| `PAINDASH_SESSION_TTL`<br><sub>`auth.sessionTtl`</sub> | `12h` | `oidc` and `local`: session lifetime |
+| `PAINDASH_SESSION_TTL`<br><sub>`auth.sessionTtl`</sub> | `1h` (`oidc`), `12h` (`local`) | session lifetime. In `oidc` mode it is also how long someone removed from the provider, or from a group, can stay: the UI renews the session by itself at the provider |
+| `PAINDASH_SESSION_KEY_FILE`<br><sub>`auth.sessionKey`</sub> | | `oidc` and `local`: file with the keys that seal the session cookies, 32 random bytes in base64 (`openssl rand -base64 32`), one per line. The first one is used, the others still open the sessions they sealed. Read again when it changes |
 | `PAINDASH_ALLOWED_GROUPS`<br><sub>`auth.allowedGroups`</sub> | | groups allowed in; empty allows any authenticated user |
 | `PAINDASH_EDITOR_GROUPS`<br><sub>`auth.editorGroups`</sub> | | groups that may record and revoke exceptions, the others are read-only; empty: everyone allowed in |
 

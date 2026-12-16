@@ -28,18 +28,23 @@ import {
 // after login). Any such answer flips this flag. A page load is all it takes
 // to renew it (a silent login at the identity provider, or the sign-in form),
 // so the page reloads by itself, at most once a minute (a broken login must
-// not loop) and never while a form is open; else the UI shows a reload banner.
+// not loop) and never while a form or a drawer is open; else the UI shows a
+// reload banner.
 
 let sessionExpired = false;
 const listeners = new Set<() => void>();
 let holds = 0;
 const RELOADED_AT = "paindash:session-reload";
 
-/** Keeps the page from reloading by itself while a form is open; returns the release. */
+/**
+ * Keeps the page from reloading by itself while a form or a drawer is open;
+ * returns the release. A session that ended meanwhile is renewed then.
+ */
 export function holdReload(): () => void {
   holds++;
   return () => {
     holds--;
+    if (sessionExpired) autoReload();
   };
 }
 

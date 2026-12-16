@@ -6,6 +6,11 @@
   ([docs/api.md](docs/api.md)). Its **fix tasks** group the work of an environment into pull requests:
   fix a source repository, pin an image that an earlier environment already runs, or bump a
   third-party one. Each has a stable ID, a priority, and a prompt.
+- **Sessions** (`oidc` and `local`) end when the user signs out: a copied cookie no longer works, and the
+  live streams stop. The key that seals them can come from a file, `PAINDASH_SESSION_KEY_FILE`
+  (`auth.sessionKey`), instead of the database, and be rotated without signing anyone out. With OpenID
+  Connect they now last **1 hour by default** instead of 12, which bounds how long someone removed from
+  the provider stays in; the UI renews them by itself. Everyone signs in again once after the upgrade.
 - **Fix prompts** are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`.
   `GET /api/origins`, which the UI no longer needs, is gone. The prompt of a vulnerability gives each
   image the fix of the version it has, and leaves alone the images that no version fixes yet. On a

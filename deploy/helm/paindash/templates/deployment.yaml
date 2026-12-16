@@ -137,6 +137,10 @@ spec:
         - name: PAINDASH_USERS_FILE
           value: /etc/paindash/users/users
         {{- end }}
+        {{- if include "paindash.sessionKey" . }}
+        - name: PAINDASH_SESSION_KEY_FILE
+          value: /etc/paindash/session/keys
+        {{- end }}
         {{- if .Values.registry.ecrRegistries }}
         # The ECR credential helper must not cache tokens on the read-only root filesystem.
         - name: AWS_ECR_DISABLE_CACHE
@@ -196,6 +200,12 @@ spec:
           mountPath: /etc/paindash/users
           readOnly: true
         {{- end }}
+        {{- if include "paindash.sessionKey" . }}
+        # A directory too: the keys are replaced without a restart.
+        - name: session-keys
+          mountPath: /etc/paindash/session
+          readOnly: true
+        {{- end }}
         {{- with .Values.extraVolumeMounts }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -222,6 +232,14 @@ spec:
           items:
           - key: {{ .Values.auth.local.existingSecretKey | default "users" }}
             path: users
+      {{- end }}
+      {{- with include "paindash.sessionKey" . }}
+      - name: session-keys
+        secret:
+          secretName: {{ . }}
+          items:
+          - key: {{ $.Values.auth.sessionKey.key | default "session-keys" }}
+            path: keys
       {{- end }}
       {{- with .Values.extraVolumes }}
       {{- toYaml . | nindent 6 }}

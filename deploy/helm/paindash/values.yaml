@@ -78,8 +78,16 @@ auth:
   # URL browsers use, e.g. https://paindash.example.com; required by oidc and local (redirect URI, cookies).
   # https; plain http only for a local test (localhost).
   publicUrl: ""
-  # Session lifetime in oidc and local modes (binary default 12h).
+  # Session lifetime in oidc and local modes. Binary default: 1h with oidc, which is also how long
+  # someone removed from the provider or from a group stays in; 12h with local accounts, which are
+  # checked on every request.
   sessionTtl: ""
+  # Existing Secret holding the keys that seal the session cookies, in oidc and local modes: 32 random
+  # bytes in base64 (openssl rand -base64 32), one per line, the current one first. Empty: a key that
+  # paindash makes and keeps in its database, where whoever reads it, or a backup, can forge a session.
+  sessionKey:
+    existingSecret: ""
+    key: session-keys
   oidc:
     # Issuer URL, e.g. https://keycloak.example.com/realms/main; required in oidc mode.
     issuer: ""

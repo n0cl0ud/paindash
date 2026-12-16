@@ -450,8 +450,12 @@ the workloads running each image. Failed scans are retried automatically (see th
 When the session ends (paindash's own after `PAINDASH_SESSION_TTL`, or the authenticating proxy's),
 API calls come back as a 401, a redirect or an HTML page. The UI then reloads the page by itself so
 that the session can be renewed (silently at the identity provider, or through the sign-in form):
-at most once a minute, and never while the exception form is open. Otherwise it shows a "Session
-expired, reload the page" banner. A 403 in JSON is not an ended session: the user is read-only.
+at most once a minute, and never while the exception form or a drawer is open. Otherwise it shows a
+"Session expired, reload the page" banner. A 403 in JSON is not an ended session: the user is
+read-only.
+
+**Signing out** ends the session everywhere it is used: a copy of its cookie no longer works, and the
+live stream of the other tabs stops within 15 seconds. Sessions opened in other browsers go on.
 
 ## Fix prompts (experimental)
 

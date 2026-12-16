@@ -3,6 +3,7 @@ prometheus: {url: "http://prometheus:9090"}
 auth:
   mode: oidc
   publicUrl: https://paindash.example.com
+  sessionKey: {existingSecret: paindash-session}
   oidc:
     issuer: https://keycloak.example.com/realms/main
     clientId: paindash
