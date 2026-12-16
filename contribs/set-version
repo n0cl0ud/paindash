@@ -49,6 +49,8 @@ for doc in README.md deploy/README.md; do
     "s#(${chart} --version )[0-9][^ ]*#\1${version}#"
 done
 
+edit SECURITY.md "s|^VERSION=.*$|VERSION=${version}|"
+
 if ! grep -qxF "## ${version}" CHANGELOG.md; then
   echo "! CHANGELOG.md has no section ${version} yet" >&2
 fi

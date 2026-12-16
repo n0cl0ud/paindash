@@ -359,7 +359,7 @@ sequenceDiagram
         R-->>W: manifest and layers
         W->>W: SBOM, OCI labels, pruning, grype match
         W->>DB: gzipped SBOM, provenance, findings, image scanned
-        W->>W: KEV flags from the cached catalog, EPSS of its CVEs
+        W->>W: KEV flags from the cached catalog, new CVEs queued for EPSS
         W->>DB: scan_completed event per workload, delta against the previous image
         W->>H: publish the event, invalidate every env
     end
@@ -396,7 +396,7 @@ sequenceDiagram
             W->>G: match each SBOM against the same build
             G-->>W: matches
             W->>DB: replace findings, diff per image
-            W->>E: KEV flags and EPSS of the new CVE IDs
+            W->>E: KEV flags of the new CVEs, queued for EPSS
             W->>DB: per env, vulns_new or vulns_fixed event
             W->>DB: kev_added events, db_updated event for every env
             W->>H: publish the events, invalidate

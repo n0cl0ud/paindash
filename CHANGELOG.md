@@ -1,52 +1,72 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Numbers to rely on: each vulnerability is rated for the package it is in, Go binaries by the functions
+they link, and packages built by their own project are no longer missed.
+
+Before upgrading, back up the database (the schema changes), and expect this:
+
+- **The counts change once**, when the stored images are matched again with the new rules, in the first
+  minutes: down with the severities and the Go binaries, up on the images that ship upstream-built
+  packages (see below). The history shows the step.
+- **The running images with Go binaries are pulled and scanned again, once**, when no new image is
+  waiting. They stay listed meanwhile. Their SBOMs take more room in the database, about 1 MB each for
+  a large binary (`SYFT_GOLANG_CAPTURE_SYMBOLS`).
+- **Pull-through caches:** if your own images go through one, declare it in
+  `PAINDASH_PULL_THROUGH_PREFIXES` (`fixPrompt.pullThroughPrefixes`), or they become third-party.
+- **Exposure:** load balancers and Ingress classes that were internal only because their name contains
+  "internal" or "private" become internet-facing, until you list them in `PAINDASH_INGRESS_CLASSES` or
+  `PAINDASH_LOAD_BALANCERS` (`exposure.loadBalancers`).
+
+The log names the caches, load balancers and classes to check.
+
+Findings:
 
 - **Severity per match:** a distribution's rating now only applies to its own packages. Elsewhere the
   score given by the organization that assigned the CVE decides, when there is one. It used to be the
-  severity of whichever image was matched last, so the counts moved during each rematch. **Critical
-  and high counts change once at the upgrade**, mostly down.
+  severity of whichever image was matched last, so the counts moved during each rematch.
 - CVSS: the score of the assigner, then the NVD's, then the advisory's, then CISA's enrichment,
   instead of the highest of all; the UI says who gave it.
 - **Go binaries:** a vulnerability of the standard library or of a module is now reported only when the
   binary links one of its vulnerable functions, which the finding drawer lists. On a small Kubernetes
-  cluster, half of the Go findings went away. **After the upgrade, the running images with Go
-  binaries are pulled and scanned again, once**, when no new image is waiting: they stay listed
-  meanwhile. Their SBOMs take more room in the database, about 1 MB each for a large binary
-  (`SYFT_GOLANG_CAPTURE_SYMBOLS`).
+  cluster, half of the Go findings went away.
 - **Packages built by their project** (nginx.org, PostgreSQL's repositories, MySQL, MariaDB, MongoDB,
-  Redis, NodeSource) are now matched with the CVEs of the project too. The advisories of the
-  distributions do not cover them: the official image of PostgreSQL 16.1 had no finding on
-  PostgreSQL, it has 94. **Expect new findings on these images.** Others can be added with
-  `PAINDASH_UPSTREAM_PACKAGES` (`scanner.upstreamPackages`).
+  Redis, NodeSource) are now matched with the CVEs of the project too, which the advisories of the
+  distributions do not cover: the official image of PostgreSQL 16.1 had no finding on PostgreSQL, it has
+  94. Others can be added with `PAINDASH_UPSTREAM_PACKAGES` (`scanner.upstreamPackages`).
 - Fixes per installed version: the fix of one distribution release is no longer offered to a package
   of another. Findings without a fix say whether one is expected ("no fix yet"), excluded ("won't fix")
   or unknown.
+- **End-of-life OS:** a badge on the workloads whose distribution gets no more fixes, with a filter and
+  the `paindash_workload_eol` metric. Their findings read "end-of-life OS" instead of "no fix".
+- KEV: a vulnerability taken off the catalog loses its flag, unless the catalog looks broken.
+
+Inventory and exposure:
+
 - **CronJobs** stay in the inventory between their runs, with the last image they ran: their
   vulnerabilities, the counts and the history no longer blink at every run. This uses one more
   kube-state-metrics series, `kube_cronjob_info`.
-- **End-of-life OS:** a badge on the workloads whose distribution gets no more fixes, with a filter and
-  the `paindash_workload_eol` metric. Their findings read "end-of-life OS" instead of "no fix".
-- **Exposure:** a load balancer is no longer internal because its hostname contains "internal", nor an
-  Ingress class because its name contains "internal" or "private". Internal AWS load balancers are
-  recognized by their reserved hostnames, classes by a name that ends with the word
-  (`nginx-internal`). **The others count as internet-facing until you list them**, in
-  `PAINDASH_INGRESS_CLASSES` or the new `PAINDASH_LOAD_BALANCERS` (`exposure.loadBalancers`), which also
-  marks private addresses that a NAT exposes; the log names them.
+- **Exposure:** a name that contains "internal" no longer makes a load balancer or an Ingress class
+  internal. Internal AWS load balancers are recognized by their reserved hostnames, classes by a name
+  that ends with the word (`nginx-internal`). `PAINDASH_LOAD_BALANCERS` classifies the others by IP, CIDR
+  or hostname, private addresses that a NAT exposes included.
 - **Image references** read from the metrics are checked: a malformed one no longer reaches syft nor the
   database. `PAINDASH_REGISTRY_ALLOW` (`registry.allow`) limits the registries to scan from, and the new
   metric `paindash_inventory_skipped_containers` counts what is left out of the inventory.
 - **First-party images:** an image is yours when it is pulled from `<registry>/<owner>/...`, for one of
   `PAINDASH_GITHUB_OWNERS` on one of `PAINDASH_FIRST_PARTY_REGISTRIES` (default `ghcr.io`). The owner's
   name anywhere else in a path used to be enough: a fix prompt could send an agent to a repository
-  guessed from somebody else's image. **If your images go through a pull-through cache, declare it** in
-  `PAINDASH_PULL_THROUGH_PREFIXES` (`fixPrompt.pullThroughPrefixes`); the log names the ones to check.
-- **KEV and EPSS:** a vulnerability taken off the KEV catalog loses its flag, unless the catalog looks
-  broken. EPSS scores are asked together, once a minute, instead of after every scan, with a longer and
-  longer wait when the API refuses, and without starting over. Answers are limited to 32 MB.
-- Fix: two images saved at the same time could block each other in the database and lose a scan.
-- Fix: the "no longer apply" events counted the vulnerabilities gone from one image even when another
-  image of the environment still had them.
+  guessed from somebody else's image.
+
+Fixes:
+
+- Two images saved at the same time could block each other in the database and lose a scan.
+- The "no longer apply" events counted the vulnerabilities gone from one image even when another image
+  of the environment still had them.
+- EPSS scores are asked together, once a minute, instead of after every scan, with a longer and longer
+  wait when the API refuses, and without starting over. Answers of the KEV and EPSS feeds are limited to
+  32 MB.
 
 ## 0.1.3
 
