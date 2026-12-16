@@ -79,13 +79,18 @@ for the user you are talking to.
    Compare the number of workloads with the cluster. Warnings about an Ingress class or a load balancer tell
    what to put in `exposure`: ask whether each one is reachable from the internet.
 
+   The exposure comes from Ingresses of any class, LoadBalancer Services and, with
+   [more configuration](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.4.0/deploy/README.md), Traefik
+   IngressRoutes. Gateway API, OpenShift Routes, Istio and NodePorts are not read: if the cluster uses them, tell the
+   user that what is only behind them shows as "not exposed".
+
 ### 3. Ask the user
 
 All at once, with what you found and a suggestion for each:
 
 - **PostgreSQL** 14 or later: where, and is there an empty database that paindash owns? It is not bundled.
-- **URL** that browsers will use, and what routes it: an Ingress of the chart (which class, which TLS Secret),
-  or their own proxy.
+- **URL** that browsers will use, and what routes it there: suggest what the cluster already uses (next
+  section).
 - **Sign-in:** `oidc` with an identity provider (issuer and client ID), `pomerium`, or `local` accounts for a
   few people. Which groups may record exceptions? With `local` accounts behind a proxy or an Ingress, also set
   `auth.trustedProxies` to the range of its pods (`kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'`):
@@ -102,6 +107,30 @@ All at once, with what you found and a suggestion for each:
 
 On OpenShift, read "OpenShift" in Deploying paindash. Check that there is a default StorageClass for the
 10Gi volume.
+
+### The route to paindash
+
+See what the cluster routes with, and how its working routes are written:
+
+```sh
+kubectl get ingressclass; kubectl get ingress -A
+kubectl api-resources | grep -E 'gateway.networking.k8s.io|traefik.io|route.openshift.io|networking.istio.io'
+```
+
+| The cluster uses | Then |
+|---|---|
+| an Ingress controller, whichever it is | `ingress.enabled`, `ingress.className`, `ingress.hosts`, `ingress.tls`. Take `ingress.annotations` from an Ingress that already works there (certificate issuer, internal or public load balancer, target type), and check them in the documentation of that controller |
+| Gateway API, Traefik IngressRoute, OpenShift Route or Istio | the chart does not create these: leave `ingress.enabled` off, and write the route in a file of its own, on the model of one that works, to the Service `paindash`, port 8080. It needs the agreement of the user like the rest |
+| nothing yet, or just for a try | `kubectl -n paindash port-forward svc/paindash 8080`, with `auth.publicUrl: http://localhost:8080` |
+
+Whatever it is:
+
+- **A host of its own, at the root:** paindash cannot be served under a path.
+- **`auth.publicUrl` is what the browser shows,** scheme and port included. Otherwise sign-in is refused.
+- **Live updates** are a response that stays open (`/api/stream`), with something every 15 seconds. The usual
+  settings of NGINX, HAProxy and Traefik are fine. Look for a limit on the *total* duration of a response, which some
+  cloud load balancers have: it must be raised for that path.
+- **With `networkPolicy.enabled`,** `networkPolicy.httpFrom` must let the controller in.
 
 ### 4. The values
 
