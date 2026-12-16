@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1
-# Every base image is pinned by digest. Scanners are pinned to releases at
-# least two weeks old (a compromised scanner sees every image we run) and
-# built from source: see tools/.
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# Every image is pinned by digest, the one above (it reads this file) included.
+# Scanners are pinned to releases at least two weeks old (a compromised scanner
+# sees every image we run) and built from source: see tools/.
 # Multi-arch: the build stages run on the build platform and Go cross-compiles
 # for the target one (no emulation).
 
@@ -18,11 +18,6 @@ ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-# ECR credential helper, so syft can pull from ECR with the pod's IAM role.
-# A cross-compiled go install lands in $GOPATH/bin/<os>_<arch>/.
-RUN go install -trimpath -ldflags="-s -w" \
-    github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cli/docker-credential-ecr-login@v0.12.0 && \
-    mkdir -p /out && cp "$(find /go/bin -name docker-credential-ecr-login)" /out/
 COPY . .
 COPY --from=web /src/web/dist ./web/dist
 RUN go build -trimpath -ldflags="-s -w" -o /out/paindash ./cmd/paindash
@@ -40,6 +35,10 @@ RUN for t in syft grype; do \
       go build -mod=readonly -trimpath -ldflags="-s -w -X main.version=$v" \
         -o "/out/$t" "github.com/anchore/$t/cmd/$t" || exit 1; \
     done
+# ECR credential helper, so syft can pull from ECR with the pod's IAM role.
+RUN cd /src/tools/ecr-login && \
+    go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/docker-credential-ecr-login \
+      github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cli/docker-credential-ecr-login
 
 # Runtime: Chainguard static (Wolfi). No shell, no package manager, no libc: a
 # CA bundle that follows Mozilla's (Debian stable's lags by a release), time
@@ -47,8 +46,7 @@ RUN for t in syft grype; do \
 # Nothing is fetched or run at build time. The free image only comes as
 # "latest": the digest audit re-pins it, which keeps the CA bundle current.
 FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
-COPY --from=scanners /out/syft /out/grype /usr/local/bin/
-COPY --from=build /out/docker-credential-ecr-login /usr/local/bin/
+COPY --from=scanners /out/syft /out/grype /out/docker-credential-ecr-login /usr/local/bin/
 COPY --from=build /out/paindash /usr/local/bin/paindash
 # The UID the chart and manifests run it as (the base's nonroot user is 65532).
 USER 10001:10001

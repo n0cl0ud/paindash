@@ -22,7 +22,7 @@ updates:
       patterns: ["*"]
       update-types: ["minor", "patch"]
 
-# The scanners. Go marks `tool` dependencies as indirect, which Dependabot skips
+# The scanners and the ECR credential helper. Go marks `tool` dependencies as indirect, which Dependabot skips
 # unless allowed by name; what they pull along moves with them. The cooldown is
 # our two-week rule (tools/README.md); security updates ignore it.
 - package-ecosystem: gomod
@@ -50,6 +50,22 @@ updates:
     timezone: Europe/Paris
   allow:
     - dependency-name: "github.com/anchore/grype"
+      dependency-type: all
+  cooldown:
+    default-days: 14
+  labels: [dependencies]
+  commit-message:
+    prefix: "chore(deps)"
+
+- package-ecosystem: gomod
+  directory: /tools/ecr-login
+  schedule:
+    interval: weekly
+    day: monday
+    time: "05:00"
+    timezone: Europe/Paris
+  allow:
+    - dependency-name: "github.com/awslabs/amazon-ecr-credential-helper/ecr-login"
       dependency-type: all
   cooldown:
     default-days: 14
