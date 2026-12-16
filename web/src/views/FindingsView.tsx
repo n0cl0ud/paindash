@@ -135,7 +135,9 @@ export function FindingsView() {
     if (text === (params.get("q") ?? "")) return;
     const t = window.setTimeout(() => update({ q: text.trim() || null }), 250);
     return () => window.clearTimeout(t);
-  }, [text]); // only when the text changes, not when other filters do
+    // Only when the text changes, not when other filters do.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
 
   const toggleSeverity = (s: Severity) => {
     const cur = new Set(filter.severity);

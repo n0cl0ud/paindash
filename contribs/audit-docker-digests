@@ -8,10 +8,10 @@ set -euo pipefail
 # Audits every `<image>:<tag>@sha256:<hex>` pin of the Dockerfile (its
 # frontend, node, golang, chainguard/static), compose.yaml (the demo's
 # Postgres), the workflows (Trivy, BuildKit, the SBOM scanner, Postgres) and the
-# scripts of contribs/ (Helm, kubeconform) against the registry's current
-# manifest. Catches digest drift: when an image tag (e.g. golang:1.27.3-alpine)
-# is republished with security fixes, the pin still points to the OLD digest
-# until it is re-pinned.
+# scripts of contribs/ (Helm, kubeconform, Prometheus, Playwright) against the
+# registry's current manifest. Catches digest drift: when an image tag (e.g.
+# golang:1.27.3-alpine) is republished with security fixes, the pin still points
+# to the OLD digest until it is re-pinned.
 #
 # Why: Dependabot only follows `:tag` changes, a tag republished with a new
 # digest is invisible to it. This script fills that gap.
@@ -28,7 +28,7 @@ set -euo pipefail
 # Needs the `docker` CLI (buildx) and `jq`.
 # =============================================================================
 
-FILES=("Dockerfile" "compose.yaml" ".github/workflows/verify.yml" ".github/workflows/docker.yml" "contribs/check-chart" "contribs/package-release" "contribs/push-chart")
+FILES=("Dockerfile" "compose.yaml" ".github/workflows/verify.yml" ".github/workflows/docker.yml" "contribs/check-chart" "contribs/package-release" "contribs/push-chart" "contribs/smoke-test")
 MODE="check"
 PLATFORM="linux/amd64"
 

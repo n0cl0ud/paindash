@@ -15,7 +15,8 @@ make test        # go vet + go test
 make test-db     # all the tests: the ones of the store and the pipeline need a PostgreSQL (docker compose)
 make build       # web (npm ci + vite build) then the Go binary in bin/
 cd web && npm run dev        # UI with hot reload, proxied to :8080
-cd web && npm run typecheck
+cd web && npm run typecheck && npm run lint && npm test   # tsc, oxlint, vitest (the pure helpers of src/lib)
+contribs/smoke-test [image]  # the demo of an image, opened in a browser (web/e2e, needs Docker only)
 make snapshot PROMETHEUS_URL=http://localhost:9090   # inventory seen through Prometheus, no DB
 paindash scan <repo@sha256:…>                         # syft + grype on one image
 paindash hash-password                                # bcrypt hash for PAINDASH_USERS_FILE (local accounts)
@@ -107,7 +108,7 @@ added. `internal/api/testdata/v1` shows what a change does to it.
 
 ## Before you open a PR
 
-`make test-db`, `cd web && npm run build`, and for deploy changes `contribs/check-chart` (a new value
+`make test-db`, `cd web && npm run lint && npm test && npm run build`, and for deploy changes `contribs/check-chart` (a new value
 goes to `values.yaml` and `values.schema.json`). CI also runs gofmt, staticcheck, govulncheck,
 `npm audit`, gitleaks, Trivy, actionlint and CodeQL. Update `docs/` (variables:
 `docs/configuration.md`, with `values.yaml`) when behavior or variables change, and `CHANGELOG.md`.

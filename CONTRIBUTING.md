@@ -21,10 +21,11 @@ and pitfalls.
 ## Pull requests
 
 - Keep them focused: one change, with its tests (next to the code, table-driven).
-- `make test-db` and `cd web && npm run build` must pass, and `contribs/check-chart` for deploy
-  changes (Helm unit tests, lint, kubeconform; it only needs Docker). CI also runs gofmt,
-  staticcheck, govulncheck, `npm audit`, gitleaks, Trivy, actionlint and CodeQL.
-- UI changes: check them in the demo, in light and dark themes, on desktop and 390 px wide.
+- `make test-db` and `cd web && npm run lint && npm test && npm run build` must pass, and
+  `contribs/check-chart` for deploy changes (Helm unit tests, lint, alerting rules, kubeconform; it only
+  needs Docker). CI also runs gofmt, staticcheck, govulncheck, `npm audit`, gitleaks, Trivy, actionlint
+  and CodeQL.
+- UI changes: `contribs/smoke-test` opens the demo in a browser; also check them yourself, in light and dark themes, on desktop and 390 px wide.
 - When behavior or variables change, update `docs/` (variables: `docs/configuration.md` and
   `values.yaml`) and `CHANGELOG.md`.
 - Commit messages: one short line in the imperative.

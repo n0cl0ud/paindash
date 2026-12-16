@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/smoke-test [image]
+# =============================================================================
+# Runs the demo of an image (default: paindash:local) with its database, and
+# opens its pages in a browser: web/e2e. Leaves nothing behind.
+#
+# Needs the `docker` CLI only. Files go through stdin rather than a bind mount,
+# so that it also works with a remote or a virtual machine's daemon.
+# =============================================================================
+
+# The version of @playwright/test in web/package.json: bump both together.
+PLAYWRIGHT=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+
+image="${1:-paindash:local}"
+cd "$(dirname "$0")/.."
+version="${PLAYWRIGHT#*:v}" version="${version%%-*}"
+if ! grep -qF "\"@playwright/test\": \"${version}\"" web/package.json; then
+  echo "✗ web/package.json does not have @playwright/test ${version}" >&2
+  exit 1
+fi
+postgres=$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' compose.yaml)
+
+name="paindash-smoke-$$"
+cleanup() { docker rm -f "${name}-app" "${name}-db" > /dev/null 2>&1 || true; docker network rm "${name}" > /dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+docker network create "${name}" > /dev/null
+docker run -d --name "${name}-db" --network "${name}" --tmpfs /var/lib/postgresql \
+  -e POSTGRES_USER=paindash -e POSTGRES_PASSWORD=paindash "${postgres}" > /dev/null
+for _ in $(seq 60); do
+  docker exec "${name}-db" pg_isready -q -h 127.0.0.1 -U paindash && break
+  sleep 0.5
+done
+docker run -d --name "${name}-app" --network "${name}" -e PAINDASH_DEMO=1 -e PAINDASH_AUTH=disabled \
+  -e "PAINDASH_DATABASE_URL=postgres://paindash:paindash@${name}-db:5432/paindash" "${image}" > /dev/null
+
+# The browser shares the network of the demo: http://localhost is a secure
+# context, as for a user.
+if ! tar -C web -cf - package.json package-lock.json playwright.config.ts e2e |
+  docker run --rm -i --init --ipc=host --network "container:${name}-app" -e CI="${CI:-}" -e SMOKE_OUTPUT=/tmp/results "${PLAYWRIGHT}" sh -euc '
+    mkdir /tmp/web && cd /tmp/web && tar -xf -
+    npm ci --ignore-scripts --no-audit --no-fund --silent
+    npx playwright test'; then
+  docker logs "${name}-app" 2>&1 | tail -20 >&2
+  exit 1
+fi
+echo "✓ ${image}" >&2
