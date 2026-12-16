@@ -28,6 +28,19 @@ jobs:
     name: go-quality
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The oldest PostgreSQL we support, for the tests of the store and the
+    # pipeline (internal/store/storetest). The demo runs on the latest.
+    services:
+      postgres:
+        image: postgres:14-alpine@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20
+        env:
+          POSTGRES_USER: paindash
+          POSTGRES_PASSWORD: paindash
+        ports:
+        - 5432:5432
+        options: --health-cmd "pg_isready -U paindash" --health-interval 2s --health-retries 30
+    env:
+      PAINDASH_TEST_DATABASE_URL: postgres://paindash:paindash@127.0.0.1:5432/paindash
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

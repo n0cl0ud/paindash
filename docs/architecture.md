@@ -205,8 +205,10 @@ The `images` table is the queue. A worker claims the next image with
 `UPDATE … FOR UPDATE SKIP LOCKED`: status `pending`, retry time reached, still running somewhere,
 images running in the first environment of `PAINDASH_ENVS` first, then oldest first.
 `PAINDASH_SCAN_CONCURRENCY` workers (default 2) run in parallel; idle workers wake on new digests
-or every 30 s. At startup, images left `scanning` by a previous pod go back to `pending`, and
-scanning waits until a vulnerability database is available (retried every 30 s).
+or every 30 s. At startup, scanning waits until a vulnerability database is available (retried every
+30 s). Images marked `scanning` that no worker scans, left by a previous pod or by a scan whose
+outcome could not be recorded (database down), go back to `pending` at startup and whenever the queue
+is idle.
 
 ### SBOM
 
@@ -248,18 +250,19 @@ container daemon involved.
 ### Rematch
 
 Every `PAINDASH_REMATCH_INTERVAL` (1 h), `grype db update` then `grype db status` give the build
-time of the database. When it changed (and it is not the very first database seen), every running,
-scanned image with a stored SBOM is matched again, with the scan concurrency. Retired images are
-not rematched; if their digest runs again, their stored findings apply at once and the next rematch
-refreshes them.
+time of the database. Every running, scanned image with a stored SBOM that was last matched against
+another build (`images.db_built_at`) is matched again, with the scan concurrency. That is all of them
+after an update. At the following checks, it is only the ones whose rematch failed or was
+interrupted, and the ones that were not running: retired images are not rematched, and if their
+digest runs again, their stored findings apply at once and are refreshed within the hour.
 
-Once at startup, when the matching rules of this release (`RulesVersion` in `internal/scan`)
-differ from the ones that produced the stored findings, every SBOM is rematched with the new rules
-("Matching rules updated").
+When the matching rules of this release (`RulesVersion` in `internal/scan`) differ from the ones that
+produced the stored findings, the build of every image is forgotten at startup: they are all rematched
+with the new rules ("Matching rules updated"), and the ones that fail are retried the same way.
 
 ### Failures and retries
 
-A failed attempt records the scanner's error and schedules a retry after `attempts × 2 min`. After 3
+A failed attempt (scan, match, or saving the results) records the error and schedules a retry after `attempts × 2 min`. After 3
 attempts the image is `failed`, with a `scan_failed` event (not during the initial scan). At
 startup and every 6 hours, failed images that still run go back to `pending` with a fresh budget,
 so that fixed causes (credentials, network policies) heal on their own. Errors keep the end of the
@@ -716,7 +719,8 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   authenticating proxy. paindash's sessions cannot be revoked server-side: a copied cookie works
   until it expires.
 - **Fix prompts.** GitHub repositories only.
-- **Rematch scope.** Images that stopped running are not rematched until they run again.
+- **Rematch scope.** Images that stopped running are not rematched until they run again, then within
+  the hour.
 
 ## Debugging commands
 

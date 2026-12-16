@@ -656,7 +656,7 @@ is recorded (not for Jobs and CronJobs, which come and go with each run), and it
 lists, counts and metrics. Images no longer running anywhere are marked retired; their SBOM and
 findings are kept for `PAINDASH_RETENTION` (30 days by default), then pruned. If the same digest
 runs again in the meantime (a rollback, a redeploy, another environment), it is not rescanned: its
-stored findings apply at once, and the next database update rematches it.
+stored findings apply at once, and it is rematched against the current database within the hour.
 
 If a whole cluster is missing from a query result (scrape gap, store restart), its workloads are
 kept for 15 minutes before being treated as removed. Partial responses from Thanos are refused, so

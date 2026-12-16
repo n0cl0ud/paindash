@@ -10,6 +10,7 @@ You need Go (see `go.mod`), Node 26 and Docker.
 ```sh
 make demo               # the database in docker compose, then the server in demo mode → http://localhost:8080
 make test               # go vet + go test
+make test-db            # with the tests that need a PostgreSQL (docker compose)
 cd web && npm run dev   # UI with hot reload, proxied to the server on :8080
 ```
 
@@ -20,7 +21,7 @@ and pitfalls.
 ## Pull requests
 
 - Keep them focused: one change, with its tests (next to the code, table-driven).
-- `make test` and `cd web && npm run build` must pass, and `contribs/check-chart` for deploy
+- `make test-db` and `cd web && npm run build` must pass, and `contribs/check-chart` for deploy
   changes (Helm unit tests, lint, kubeconform; it only needs Docker). CI also runs govulncheck, `npm audit`, gitleaks, Trivy and actionlint.
 - UI changes: check them in the demo, in light and dark themes, on desktop and 390 px wide.
 - When behavior or variables change, update `docs/` (variables: `docs/configuration.md` and

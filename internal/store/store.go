@@ -255,9 +255,18 @@ func (s *Store) PreviousImage(ctx context.Context, c model.Container) (digest, i
 
 // ---- scanning ---------------------------------------------------------------
 
-func (s *Store) ResetScanning(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `UPDATE images SET status = 'pending' WHERE status = 'scanning'`)
-	return err
+// ResetScanning puts back in the queue the images marked as being scanned,
+// except the ones that are: left by a previous pod, or by a scan whose outcome
+// could not be saved.
+func (s *Store) ResetScanning(ctx context.Context, except []string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE images SET status = 'pending' WHERE status = 'scanning' AND digest <> ALL($1)`, nonNil(except))
+	if err != nil {
+		return 0, err
+	}
+	if tag.RowsAffected() > 0 {
+		s.changed()
+	}
+	return tag.RowsAffected(), nil
 }
 
 // ClaimImage picks the next running image to scan, images running in
@@ -317,14 +326,34 @@ func (s *Store) PendingQuiet(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// RematchCandidates lists running images that have an SBOM.
-func (s *Store) RematchCandidates(ctx context.Context) ([]string, error) {
+// RematchCandidates lists the running images whose SBOM was last matched
+// against another vulnerability DB than the one built at built: all of them
+// after an update, then the ones whose rematch failed or that had stopped
+// running.
+func (s *Store) RematchCandidates(ctx context.Context, built time.Time) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT digest FROM images i WHERE status = 'scanned' AND sbom IS NOT NULL
-		AND EXISTS (SELECT 1 FROM containers c WHERE c.digest = i.digest)`)
+		AND db_built_at IS DISTINCT FROM $1
+		AND EXISTS (SELECT 1 FROM containers c WHERE c.digest = i.digest)`, built)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// SetMatchRules records the matching rules in use. When they change, every
+// image becomes a rematch candidate, and stays one until it is rematched.
+func (s *Store) SetMatchRules(ctx context.Context, version string) (changed bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO state (key, value, updated_at) VALUES ($1, $2, now())
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now() WHERE state.value <> excluded.value`, StateMatchRules, version)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		changed = true
+		_, err = tx.Exec(ctx, `UPDATE images SET db_built_at = NULL WHERE db_built_at IS NOT NULL`)
+		return err
+	})
+	return changed && err == nil, err
 }
 
 func (s *Store) SBOM(ctx context.Context, digest string) ([]byte, error) {

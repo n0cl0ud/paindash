@@ -26,7 +26,7 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **History is written by the `/metrics` collection loop**: it works because the loop always runs,
   but the two concerns are coupled.
 - **Stopped images are not rematched**: if a digest comes back within the retention period, its
-  findings date from the last DB it was matched against until the next DB update.
+  findings date from the last DB it was matched against until the next DB check (an hour at most).
 - **Exceptions match by package name** in any version and every env: precise enough for VEX
   "not affected" statements, but broad.
 - **IRSA with `automountServiceAccountToken: false`**: the EKS webhook projects its own token, so

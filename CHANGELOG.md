@@ -11,6 +11,11 @@
   Behind a reverse proxy, set `PAINDASH_TRUSTED_PROXIES` (`auth.trustedProxies`).
 - syft and grype run with a reduced environment: the database URL and the other secrets of paindash
   no longer reach them.
+- Fix: an image whose scan results could not be saved stayed "scanning", without findings, until the
+  next restart. It is now a failed attempt, retried like the others.
+- Fix: an image whose rematch failed kept the findings of the previous vulnerability DB until the
+  next build. Every hourly check now picks up the images left behind, the ones that run again after a
+  while included.
 - **Chart and manifests:** the metrics port (9090) moves to a Service of its own,
   `<name>-metrics`, always `ClusterIP`, so that publishing the UI no longer publishes the metrics. A
   scrape configuration that names the Service must follow; the chart's ServiceMonitor does.

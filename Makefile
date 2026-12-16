@@ -1,4 +1,4 @@
-.PHONY: web build test demo snapshot
+.PHONY: web build test test-db demo snapshot
 
 DB_URL ?= postgres://paindash:paindash@127.0.0.1:55432/paindash
 
@@ -10,6 +10,12 @@ build: web
 
 test: web/dist/index.html
 	go vet ./... && go test ./...
+
+# With the tests of the store and the pipeline, which need a PostgreSQL: each
+# one creates and drops its own database.
+test-db: web/dist/index.html
+	docker compose up -d --wait
+	PAINDASH_TEST_DATABASE_URL=$(DB_URL) go test ./...
 
 # web/embed.go embeds web/dist: on a fresh clone, an empty UI is enough to
 # compile the tests. `make web` replaces it.

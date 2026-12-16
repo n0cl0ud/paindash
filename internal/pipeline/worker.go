@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,6 +36,9 @@ type Worker struct {
 	once    sync.Once
 	wake    chan struct{}
 	initial sync.Mutex
+
+	claims   sync.Mutex
+	scanning map[string]bool // digests claimed and not done with
 }
 
 func (w *Worker) wakeCh() chan struct{} {
@@ -50,13 +55,18 @@ func (w *Worker) Wake() {
 }
 
 func (w *Worker) Run(ctx context.Context) {
-	if err := w.Store.ResetScanning(ctx); err != nil {
-		w.Log.Error("reset scanning images", "err", err)
+	w.requeueLost(ctx)
+	// Other matching rules than the ones that produced the stored findings
+	// (e.g. false positives fixed in this release): the first refresh rematches
+	// every image.
+	rules, err := w.Store.SetMatchRules(ctx, scan.RulesVersion)
+	if err != nil {
+		w.Log.Warn("matching rules", "err", err)
 	}
 	// Matching needs a vulnerability DB: on a fresh pod it must be downloaded
 	// before any scan, otherwise every image would fail.
 	for {
-		err := w.refreshDB(ctx)
+		err := w.refreshDB(ctx, rules)
 		if err == nil {
 			break
 		}
@@ -67,7 +77,6 @@ func (w *Worker) Run(ctx context.Context) {
 		case <-time.After(30 * time.Second):
 		}
 	}
-	w.applyMatchRules(ctx)
 	w.retryFailed(ctx)
 	var wg sync.WaitGroup
 	for range max(w.Concurrency, 1) {
@@ -110,13 +119,49 @@ func (w *Worker) backfillProvenance(ctx context.Context) {
 	w.Hub.Invalidate(model.AllEnvs)
 }
 
+// claim takes the next image of the queue, if any.
+func (w *Worker) claim(ctx context.Context) (digest, ref string, quiet, ok bool) {
+	w.claims.Lock()
+	defer w.claims.Unlock()
+	digest, ref, quiet, ok, err := w.Store.ClaimImage(ctx, w.PriorityEnv)
+	if err != nil {
+		w.Log.Error("claim image", "err", err)
+	}
+	if ok {
+		if w.scanning == nil {
+			w.scanning = map[string]bool{}
+		}
+		w.scanning[digest] = true
+	}
+	return digest, ref, quiet, ok
+}
+
+func (w *Worker) unclaim(digest string) {
+	w.claims.Lock()
+	defer w.claims.Unlock()
+	delete(w.scanning, digest)
+}
+
+// requeueLost puts back in the queue the images marked as being scanned that
+// no loop is scanning: left by a previous pod, or whose outcome could not be
+// recorded (database unavailable).
+func (w *Worker) requeueLost(ctx context.Context) {
+	w.claims.Lock()
+	defer w.claims.Unlock()
+	n, err := w.Store.ResetScanning(ctx, slices.Collect(maps.Keys(w.scanning)))
+	switch {
+	case err != nil:
+		w.Log.Warn("requeue lost scans", "err", err)
+	case n > 0:
+		w.Log.Info("lost scans back in the queue", "images", n)
+	}
+}
+
 func (w *Worker) scanLoop(ctx context.Context) {
 	for ctx.Err() == nil {
-		digest, ref, quiet, ok, err := w.Store.ClaimImage(ctx, w.PriorityEnv)
-		if err != nil {
-			w.Log.Error("claim image", "err", err)
-		}
+		digest, ref, quiet, ok := w.claim(ctx)
 		if !ok {
+			w.requeueLost(ctx)
 			select {
 			case <-ctx.Done():
 			case <-w.wakeCh():
@@ -125,6 +170,7 @@ func (w *Worker) scanLoop(ctx context.Context) {
 			continue
 		}
 		w.scanImage(ctx, digest, ref, quiet)
+		w.unclaim(digest)
 	}
 }
 
@@ -137,26 +183,21 @@ func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) 
 		res, err = w.Scanner.Match(ctx, sbom)
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return // shutting down: ResetScanning picks it up on restart
-		}
-		final, ferr := w.Store.FailScan(ctx, digest, err.Error(), w.MaxAttempts)
-		if ferr != nil {
-			log.Error("record scan failure", "err", ferr)
-		}
-		log.Warn("scan failed", "err", err, "final", final)
-		if final && !quiet {
-			w.announceFailure(ctx, digest, ref)
-		}
-		w.Hub.Invalidate(model.AllEnvs)
+		log.Warn("scan failed", "err", err)
+		w.failScan(ctx, digest, ref, err.Error(), quiet)
 		return
+	}
+	if res.DBBuilt.IsZero() { // not in grype's output: the DB in use
+		res.DBBuilt, _ = w.Store.StateTime(ctx, store.StateVulnDBBuilt)
 	}
 	src, rev := scan.Provenance(sbom)
 	if err := w.Store.SetProvenance(ctx, map[string]store.Provenance{digest: {Source: src, Revision: rev}}); err != nil {
 		log.Warn("save provenance", "err", err)
 	}
 	if _, err := w.Store.SaveMatches(ctx, digest, sbom, res.Matches, res.DBBuilt); err != nil {
+		// The cause stays in the log: readers see this message.
 		log.Error("save scan", "err", err)
+		w.failScan(ctx, digest, ref, "the results could not be saved (see paindash's log)", quiet)
 		return
 	}
 	if w.Enricher != nil {
@@ -169,6 +210,22 @@ func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) 
 		return
 	}
 	w.announceScan(ctx, digest)
+}
+
+// failScan records a failed attempt: the image goes back in the queue, or is
+// given up on after MaxAttempts.
+func (w *Worker) failScan(ctx context.Context, digest, ref, msg string, quiet bool) {
+	if ctx.Err() != nil {
+		return // shutting down: requeueLost picks it up on restart
+	}
+	final, err := w.Store.FailScan(ctx, digest, msg, w.MaxAttempts)
+	if err != nil {
+		w.Log.Error("record scan failure", "ref", ref, "err", err)
+	}
+	if final && !quiet {
+		w.announceFailure(ctx, digest, ref)
+	}
+	w.Hub.Invalidate(model.AllEnvs)
 }
 
 func (w *Worker) announceScan(ctx context.Context, digest string) {
@@ -251,7 +308,7 @@ func (w *Worker) rematchLoop(ctx context.Context) {
 			return
 		case <-time.After(w.RematchEvery):
 		}
-		if err := w.refreshDB(ctx); err != nil && ctx.Err() == nil {
+		if err := w.refreshDB(ctx, false); err != nil && ctx.Err() == nil {
 			w.Log.Warn("vulnerability DB refresh failed", "err", err)
 		}
 		if time.Since(retried) >= retryEvery {
@@ -274,7 +331,11 @@ func (w *Worker) retryFailed(ctx context.Context) {
 	}
 }
 
-func (w *Worker) refreshDB(ctx context.Context) error {
+// refreshDB checks for a new vulnerability DB, then rematches the images last
+// matched against another one: every image after an update, or with other
+// matching rules (rules), and at any check the ones whose rematch failed or
+// that came back after a while.
+func (w *Worker) refreshDB(ctx context.Context, rules bool) error {
 	built, err := w.Scanner.UpdateDB(ctx)
 	if err != nil {
 		return err
@@ -283,42 +344,23 @@ func (w *Worker) refreshDB(ctx context.Context) error {
 		return err
 	}
 	last, err := w.Store.StateTime(ctx, store.StateVulnDBBuilt)
-	if err != nil || built.IsZero() || built.Equal(last) {
+	if err != nil || built.IsZero() {
 		return err
 	}
-	if err := w.Store.SetStateTime(ctx, store.StateVulnDBBuilt, built); err != nil {
-		return err
+	if !built.Equal(last) {
+		if err := w.Store.SetStateTime(ctx, store.StateVulnDBBuilt, built); err != nil {
+			return err
+		}
+		w.Hub.Invalidate(model.AllEnvs)
 	}
-	w.Hub.Invalidate(model.AllEnvs)
-	if last.IsZero() {
-		return nil // first DB seen: images get scanned against it anyway
-	}
-	return w.rematch(ctx, built, false)
+	return w.rematch(ctx, built, rules, !built.Equal(last))
 }
 
-// applyMatchRules rematches the stored SBOMs once when the pruning/matching
-// rules of this version differ from those that produced the stored findings
-// (e.g. false positives fixed in a new release).
-func (w *Worker) applyMatchRules(ctx context.Context) {
-	if v, err := w.Store.State(ctx, store.StateMatchRules); err != nil || v == scan.RulesVersion {
-		return
-	}
-	built, err := w.Store.StateTime(ctx, store.StateVulnDBBuilt)
-	if err == nil {
-		err = w.rematch(ctx, built, true)
-	}
-	if err != nil {
-		w.Log.Warn("rematch with new rules", "err", err)
-		return
-	}
-	_ = w.Store.SetState(ctx, store.StateMatchRules, scan.RulesVersion)
-}
-
-// rematch matches every stored SBOM again: after a DB update, or when the
-// matching rules changed (rules=true).
-func (w *Worker) rematch(ctx context.Context, built time.Time, rules bool) error {
+// rematch matches the stored SBOMs of the candidates again, and announces what
+// changed. rules: because the matching rules did; updated: because the DB did.
+func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bool) error {
 	start := time.Now()
-	digests, err := w.Store.RematchCandidates(ctx)
+	digests, err := w.Store.RematchCandidates(ctx, built)
 	if err != nil || len(digests) == 0 {
 		return err
 	}
@@ -413,18 +455,19 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules bool) error
 	for id := range newKEV {
 		announceKEV(ctx, w.Store, w.Emit, id)
 	}
-	if rules {
+	switch {
+	case rules:
 		w.Emit.Emit(ctx, model.LiveEvent{
 			Env: model.AllEnvs, Type: model.EventScanCompleted,
 			Title: fmt.Sprintf("Matching rules updated: %s rematched", plural(len(changes), "image", "images")),
 		})
-	} else {
+	case updated:
 		w.Emit.Emit(ctx, model.LiveEvent{
 			Env: model.AllEnvs, Type: model.EventDBUpdated,
 			Title: fmt.Sprintf("Vulnerability DB updated (built %s UTC), %s rematched", built.UTC().Format("Jan 2 15:04"), plural(len(changes), "image", "images")),
 		})
 	}
-	w.Log.Info("rematch done", "images", len(changes), "took", time.Since(start).Round(time.Second).String())
+	w.Log.Info("rematch done", "images", len(changes), "failed", len(digests)-len(changes), "took", time.Since(start).Round(time.Second).String())
 	return nil
 }
 

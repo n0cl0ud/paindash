@@ -12,6 +12,7 @@ first, then [docs/architecture.md](docs/architecture.md), [docs/decisions.md](do
 ```sh
 make demo        # Postgres in docker compose + server in demo mode → http://localhost:8080
 make test        # go vet + go test
+make test-db     # all the tests: the ones of the store and the pipeline need a PostgreSQL (docker compose)
 make build       # web (npm ci + vite build) then the Go binary in bin/
 cd web && npm run dev        # UI with hot reload, proxied to :8080
 cd web && npm run typecheck
@@ -48,7 +49,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 - **English everywhere**: code, comments, UI, docs, commit messages.
 - **Match the surrounding code**: comment density, naming, idioms. Comments explain why, briefly.
 - **Commits**: one short line in the imperative ("Fix nav scrollbar"). No trailers (no Co-Authored-By).
-- **Tests next to the code** (`*_test.go`, table-driven). The UI has no test runner: verify UI changes
+- **Tests next to the code** (`*_test.go`, table-driven; `storetest.Open` for a real database). The UI has no test runner: verify UI changes
   in the demo (and with headless Chrome screenshots, light and dark, desktop and 390 px wide).
 - **Pin everything**: Go and npm versions, GitHub Actions by commit SHA, base images by digest.
   syft and grype only move to releases at least two weeks old (`tools/README.md`).
@@ -83,7 +84,8 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 - **Filtered history** is recounted from `history_facts` by `view.CountFacts`: any counting change
   in `view.Summary` must be mirrored there. `TestCountFactsMatchesSummary` guards it.
 - **Images that stop running** keep their SBOM for `PAINDASH_RETENTION` (instant re-analysis when
-  they come back) but are not rematched meanwhile.
+  they come back) but are not rematched meanwhile. `images.db_built_at` says which DB an image was
+  matched against: any other build than the current one makes it a rematch candidate at each check.
 - **Scans**: a digest is scanned once; failures retry every 6 h; single-arch images are retried on
   the other platform. Changing pruning or matching rules: bump `scan.RulesVersion` (rematches all).
 - **Session expiry**: API calls get a 401 (paindash's sessions) or a redirect/HTML page (Pomerium);
@@ -94,7 +96,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 
 ## Before you open a PR
 
-`make test`, `cd web && npm run build`, and for deploy changes `contribs/check-chart` (a new value
+`make test-db`, `cd web && npm run build`, and for deploy changes `contribs/check-chart` (a new value
 goes to `values.yaml` and `values.schema.json`). CI also runs govulncheck, `npm audit`, gitleaks,
 Trivy and actionlint. Update `docs/` (variables: `docs/configuration.md`, with `values.yaml`) when
 behavior or variables change, and `CHANGELOG.md`.
