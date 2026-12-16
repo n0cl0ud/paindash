@@ -62,6 +62,9 @@ export function TodoView() {
   const truncated =
     (fixable.data?.total ?? 0) > (fixable.data?.items.length ?? 0) ||
     (kev.data?.total ?? 0) > (kev.data?.items.length ?? 0);
+  // A row is a vulnerability in a package: the tiles count vulnerabilities.
+  const vulns = new Set(list.map((f) => f.vulnId)).size;
+  const count = `${vulns === list.length ? "" : `${plural(list.length, "row")}, `}${plural(vulns, "vulnerability", "vulnerabilities")}`;
   const promoCount = list.filter((f) => f.promotion.length > 0).length;
   const sel = useFindingSelection(ready ? list : undefined);
   const error = fixable.error ?? kev.error;
@@ -75,7 +78,7 @@ export function TodoView() {
             <ScopeHint />
           </h1>
           <p className="text-sm text-muted">
-            {ready && `${int(list.length)} · `}KEV first, then critical and high with a fix
+            {ready && `${count} · `}KEV first, then critical and high with a fix
           </p>
           {promoCount > 0 && (
             <span className="inline-flex items-center gap-1 text-sm font-medium text-good-text sm:ml-auto">
