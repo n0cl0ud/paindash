@@ -270,6 +270,9 @@ scanner's stderr, with URL query strings removed: registry blob redirects are pr
 - `PAINDASH_GRYPE_DB_URL` points grype at a mirror of its database listing (it sets
   `GRYPE_DB_UPDATE_URL`), for air-gapped clusters. The database (about 3 GB) lives in
   `GRYPE_DB_CACHE_DIR`, on a persistent volume in the provided manifests.
+- syft and grype run with a **reduced environment** (`scannerEnv`): what they need to run and to
+  reach registries, never the database URL or the credentials of paindash. They parse whatever the
+  images contain.
 - syft and grype are **built from source** in the Dockerfile, pinned to releases at least two weeks
   old, compiled with the project's Go toolchain and with dependency overrides (see
   [tools/README.md](../tools/README.md)). They are run as CLIs rather than imported as libraries:

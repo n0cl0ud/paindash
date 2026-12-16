@@ -70,6 +70,11 @@ How each workload gets its exposure:
 Failed scans are retried every 6 hours. An image published for a single platform is scanned for
 that platform, so amd64 and arm64 nodes can be mixed.
 
+syft and grype do not get paindash's environment, which holds its secrets: only `PATH`, `HOME`,
+`TMPDIR`, `DOCKER_CONFIG`, the proxy variables, `SSL_CERT_*`, `AWS_*`, `XDG_*`, the Go runtime's
+(`GOMEMLIMIT`...), and their own `SYFT_*` and `GRYPE_*` settings, which can be set through
+`extraEnv`.
+
 ## Enrichment
 
 | Variable <sub>Helm value</sub> | Default | |

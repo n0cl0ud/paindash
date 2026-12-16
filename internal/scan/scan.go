@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,9 +114,36 @@ func (c *CLI) UpdateDB(ctx context.Context) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("grype db status: no build time in %s", truncate(string(out), 200))
 }
 
+// Variables syft and grype get from paindash: what they need to run, to reach
+// the registries and the vulnerability DB, and their own settings.
+var (
+	scannerVars = []string{
+		"PATH", "HOME", "TMPDIR", "DOCKER_CONFIG",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+		"GODEBUG", "GOMAXPROCS", "GOMEMLIMIT",
+		"TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", // paindash scan on Windows
+	}
+	scannerPrefixes = []string{"SYFT_", "GRYPE_", "AWS_", "SSL_CERT_", "XDG_"}
+)
+
+// scannerEnv keeps the variables of environ meant for the scanners. They parse
+// whatever the images contain: the rest of the environment, with the database
+// URL and the identity provider's and Prometheus credentials, stays out.
+func scannerEnv(environ []string) []string {
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		name = strings.ToUpper(name) // http_proxy, or Path on Windows
+		if slices.Contains(scannerVars, name) || slices.ContainsFunc(scannerPrefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 func run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(scannerEnv(os.Environ()), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

@@ -9,6 +9,8 @@
   guesses no longer slip past the limit. Limits apply per client address, with a higher ceiling per
   account: one address can no longer lock an account for everyone, nor every account at once.
   Behind a reverse proxy, set `PAINDASH_TRUSTED_PROXIES` (`auth.trustedProxies`).
+- syft and grype run with a reduced environment: the database URL and the other secrets of paindash
+  no longer reach them.
 - CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy.
 
 ## 0.1.2

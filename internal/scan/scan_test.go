@@ -2,12 +2,54 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+// TestMain lets the test binary stand for a scanner that prints its
+// environment.
+func TestMain(m *testing.M) {
+	if os.Getenv("SYFT_TEST_PRINT_ENV") != "" {
+		fmt.Println(strings.Join(os.Environ(), "\n"))
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func TestScannerEnv(t *testing.T) {
+	kept := []string{"DOCKER_CONFIG", "GRYPE_DB_CACHE_DIR", "SYFT_CHECK_FOR_APP_UPDATE", "AWS_ROLE_ARN", "SSL_CERT_FILE", "https_proxy", "NO_PROXY", "PATH"}
+	dropped := []string{"PAINDASH_DATABASE_URL", "PAINDASH_OIDC_CLIENT_SECRET", "PAINDASH_PROMETHEUS_URL", "PAINDASH_PROMETHEUS_HEADERS",
+		"PGPASSWORD", "PGHOST", "DATABASE_URL", "KUBERNETES_SERVICE_HOST", "AWSOME_SECRET"}
+	for _, name := range append(kept, dropped...) {
+		t.Setenv(name, "value-of-"+name)
+	}
+	out, err := run(context.Background(), []string{"SYFT_TEST_PRINT_ENV=1", "GRYPE_DB_AUTO_UPDATE=false"}, os.Args[0], "scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, kv := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
+		name, value, _ := strings.Cut(kv, "=")
+		got[strings.ToUpper(name)] = value
+	}
+	for _, name := range kept {
+		if got[strings.ToUpper(name)] != "value-of-"+name {
+			t.Errorf("%s is missing", name)
+		}
+	}
+	for _, name := range dropped {
+		if v, ok := got[name]; ok {
+			t.Errorf("%s=%s reached the scanner", name, v)
+		}
+	}
+	if got["GRYPE_DB_AUTO_UPDATE"] != "false" {
+		t.Error("the variables of the call are missing")
+	}
+}
 
 func TestSBOMOtherPlatform(t *testing.T) {
 	if otherPlatform == "" {

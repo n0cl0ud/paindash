@@ -20,6 +20,9 @@ The latest release.
   mounted).
 - **Registry credentials.** syft pulls the images that run to build their SBOM, with the pull
   secret (and, on AWS, the ECR credential helper) you configure. They are never logged.
+- **Scanners.** syft and grype parse the content of images nobody vetted. They run as separate
+  processes with a reduced environment: the registry credentials above, but none of paindash's own
+  secrets (database, identity provider, Prometheus).
 - **Outbound.** The vulnerability database (grype, configurable mirror), CISA KEV and FIRST EPSS
   (`PAINDASH_ENRICH=off` disables the last two).
 - **Writes.** Only to its own PostgreSQL database. It never writes to a cluster, a registry or a
