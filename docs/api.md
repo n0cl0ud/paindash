@@ -1,11 +1,11 @@
 # API for scripts and agents
 
 `/api/v1` gives scripts and coding agents what the UI shows: what runs, what is vulnerable in it, and
-the work to do, one pull request at a time. It is read-only. For a coding agent on your computer,
+the work to do, one pull request at a time. It is read-only, except to say who works on what. For a coding agent on your computer,
 [paindash-agent](fixing.md#paindash-agent) wraps it.
 
 **Contents:** [Contract](#contract) · [Authentication](#authentication) · [Endpoints](#endpoints) ·
-[Fix tasks](#fix-tasks) · [Findings](#findings) · [Examples](#examples)
+[Fix tasks](#fix-tasks) · [Claims](#claims) · [Findings](#findings) · [Examples](#examples)
 
 ## Contract
 
@@ -33,7 +33,8 @@ Make one in the UI, under **API tokens**: a name, and a lifetime of 90 days at m
 paindash only keeps its SHA-256 hash. Each user has at most 20.
 
 - **A token only reads `/api/v1/`**, whatever its owner may do: it can neither record an exception nor
-  make another token. Anything else is a 403.
+  make another token. Anything else is a 403. If its owner allows it ("May reserve fix tasks"), it can
+  also [claim fix tasks](#claims).
 - **It has the groups its owner had** when it was made, checked against `PAINDASH_ALLOWED_GROUPS` at each
   use. With `local` accounts, it follows the account: once this one is removed, locked or given a new
   password, its tokens stop. With `oidc` and `pomerium`, paindash does not learn that someone left:
@@ -54,7 +55,7 @@ An authenticating proxy in front of paindash must let these requests through:
 
 ## Endpoints
 
-All `GET`. `env` defaults to the first environment of `PAINDASH_ENVS`; an unknown one is a 400. The scope
+All `GET`, but for the [claims](#claims). `env` defaults to the first environment of `PAINDASH_ENVS`; an unknown one is a 400. The scope
 filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, `exp=internet,internal`.
 
 | Path | Answer | Parameters |
@@ -66,6 +67,8 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 | `/api/v1/fix-tasks` | `items`, most urgent first, without their prompts | `env`, `scope`, `repo=owner/name`, `kind`, `urgent=1` |
 | `/api/v1/fix-tasks/{id}` | one task, with its `prompt` | |
 | `/api/v1/repos/{owner}/{name}` | what runs from a GitHub repository in every environment (`images`), and the `tasks` whose pull request goes there | `scope` |
+
+| `POST /api/v1/fix-tasks/{id}/claim`, `…/release` | reserve a task, or give it back: [claims](#claims) | |
 
 404 means that it is not there anymore: the workload stopped, the task has nothing left to fix.
 
@@ -118,6 +121,7 @@ A fix task is **one pull request in one repository**.
       "vulns": [{"id": "CVE-2099-0001", "severity": "High", "kev": false, "fixedIn": ["1.2.5", "2.0.1"]}]
     }]
   }],
+  "claim": null,
   "url": "https://paindash.example.com/workloads/prod-1/checkout/Deployment/checkout-api?env=prod"
 }
 ```
@@ -130,6 +134,29 @@ cluster and namespace. `url` is the page to show to people.
 The `prompt` of a task is Markdown for a coding agent: data, task, verification and rules. It is the
 same kind of text as the [fix prompts](guide.md#fix-prompts-experimental) of the UI, with the same
 precautions.
+
+### Claims
+
+So that two agents, or two people, do not open the same pull request, a task can be reserved:
+
+```sh
+curl -fsS -H "$auth" -H 'Content-Type: application/json' -d '{}' "$PAINDASH_URL/api/v1/fix-tasks/$id/claim"
+```
+
+```json
+{"claim": {"state": "claimed", "by": "alice@example.com", "via": "paindash-agent on laptop", "at": "…", "expiresAt": "…", "pullRequest": ""}}
+```
+
+- **409** when somebody else has it, with their claim. Two tokens of the same user are two claimants.
+- **Call it again** to keep it, or with `{"pullRequest": "https://github.com/acme/checkout/pull/12"}`, on the
+  repository of the task, once it is open: `state` becomes `pr_open`.
+- **It ends by itself:** after a day, or two weeks with a pull request, and as soon as the images that it was
+  made for no longer run, which is when the work is really done. `…/release` ends it before; editors can
+  release anybody's.
+- **It hides nothing.** The vulnerabilities stay in every list and count until they are gone.
+
+Each task has its `claim`, `null` when nobody has it. The same pull request has the same claim in both
+scopes.
 
 ## Findings
 

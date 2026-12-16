@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -162,20 +163,31 @@ func (c Config) call(ctx context.Context, method, path string, body io.Reader, o
 	return nil
 }
 
-// get reads /api/v1 with the configuration of the moment, so that a sign-in
-// needs no restart. One that ends during the request is a 401: look again.
+// get reads /api/v1.
 func get(ctx context.Context, path string, query url.Values, out any) error {
 	if len(query) > 0 {
 		path += "?" + query.Encode()
 	}
+	return send(ctx, http.MethodGet, path, nil, out)
+}
+
+// send calls /api/v1 with the configuration of the moment, so that a sign-in
+// needs no restart. One that ends during the request is a 401: look again.
+func send(ctx context.Context, method, path string, body []byte, out any) error {
 	c, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	err = c.call(ctx, http.MethodGet, path, nil, out)
+	reader := func() io.Reader {
+		if body == nil {
+			return nil
+		}
+		return bytes.NewReader(body)
+	}
+	err = c.call(ctx, method, path, reader(), out)
 	if isStatus(err, http.StatusUnauthorized) {
 		if again, e := loadConfig(); e == nil && again != c {
-			c, err = again, again.call(ctx, http.MethodGet, path, nil, out)
+			c, err = again, again.call(ctx, method, path, reader(), out)
 		}
 	}
 	if isStatus(err, http.StatusUnauthorized) {

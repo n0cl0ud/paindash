@@ -16,6 +16,6 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
-    { name: "phone", use: phone, grepInvert: /exception hides|live feed/ },
+    { name: "phone", use: phone, grepInvert: /exception hides|takes a pull request|live feed/ },
   ],
 });

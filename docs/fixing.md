@@ -86,7 +86,7 @@ yours is `<cluster>/<namespace>/`, with the names that paindash shows, `changes[
 
 A small program for your computer. It signs in once, then serves the [fix tasks](api.md#fix-tasks) to
 your coding agent as an [MCP](https://modelcontextprotocol.io) server, over standard input and output.
-It can only read.
+It reads, and can reserve the tasks that it works on; nothing else.
 
 ### Install
 
@@ -113,8 +113,8 @@ Or from the sources, with Go: `go install github.com/n0cl0ud/paindash/cmd/painda
 paindash-agent login https://paindash.example.com
 ```
 
-Your browser opens on paindash, which asks whether to allow this computer, and for how long (90 days at
-most). The agent then has an [API token](api.md#authentication) of yours, listed under **API tokens**,
+Your browser opens on paindash, which asks whether to allow this computer, for how long (90 days at most),
+and whether it may reserve tasks. The agent then has an [API token](api.md#authentication) of yours, listed under **API tokens**,
 where you can revoke it. It is kept in your configuration directory (`paindash/agent.json`, readable by
 you only), and signing in again replaces it: a server that runs picks the new one up by itself.
 
@@ -146,6 +146,7 @@ paindash want fixed here?"*.
 |---|---|
 | `fix_tasks` | the tasks of an environment, most urgent first; by repository, kind or urgency |
 | `fix_task` | the full instructions of one |
+| `claim_task`, `release_task` | reserves a task before working on it, adds its pull request, or gives it back ([claims](api.md#claims)) |
 | `repo` | what runs from a GitHub repository, and the tasks whose pull request goes there |
 | `environments`, `summary`, `workload`, `findings` | the context: what runs, what is vulnerable in it |
 
@@ -165,8 +166,8 @@ left out.
 
 An agent that writes to repositories reads, through paindash, names that come from images nobody vetted.
 
-- **The agent cannot change paindash.** Its token only reads: no exception can be recorded with it,
-  whatever the agent is talked into.
+- **The agent cannot hide anything.** No exception can be recorded with its token, whatever it is talked
+  into. All it can write is who works on a task, and only if you allowed it.
 - **Texts from images are data.** They are reduced to a small set of characters in prompts, and to one
   short line elsewhere; advisory descriptions are left out. Prompts and the MCP server tell the agent to
   treat all of it as data.

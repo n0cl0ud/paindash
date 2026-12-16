@@ -16,7 +16,8 @@ import (
 )
 
 // /api/v1 is for scripts and agents (docs/api.md). Unlike the API of the UI, it
-// is a contract: read-only, and fields and parameters are only ever added. The
+// is a contract: read-only but for the claims of fix tasks, and fields and
+// parameters are only ever added. The
 // types below, and fix.Task, are separate from the internal ones so that a
 // change of these does not slip into it; testdata/v1 shows the ones that do.
 //
@@ -102,8 +103,9 @@ type v1Workload struct {
 
 type v1Task struct {
 	fix.Task
-	URL    string `json:"url"`
-	Prompt string `json:"prompt,omitempty"` // one task at a time
+	URL    string   `json:"url"`
+	Claim  *v1Claim `json:"claim"`            // who works on it, null when nobody does
+	Prompt string   `json:"prompt,omitempty"` // one task at a time
 }
 
 // v1Image is a container whose image comes from a repository.
@@ -126,6 +128,8 @@ func (s *Server) v1Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/workloads/{cluster}/{namespace}/{kind}/{name}", s.v1Workload)
 	mux.HandleFunc("GET /api/v1/fix-tasks", s.v1Tasks)
 	mux.HandleFunc("GET /api/v1/fix-tasks/{id}", s.v1TaskByID)
+	mux.HandleFunc("POST /api/v1/fix-tasks/{id}/claim", s.claimTask)
+	mux.HandleFunc("POST /api/v1/fix-tasks/{id}/release", s.releaseTask)
 	mux.HandleFunc("GET /api/v1/repos/{owner}/{name}", s.v1Repo)
 }
 
@@ -228,11 +232,14 @@ func (s *Server) tasks(ds *model.Dataset, env string, scope fix.Scope) []fix.Tas
 
 // v1TaskOf adds the page of a task: the one of its workload, or the list
 // scoped to them.
-func (s *Server) v1TaskOf(r *http.Request, t fix.Task) v1Task {
+func (s *Server) v1TaskOf(r *http.Request, t fix.Task, claims []model.FixClaim) v1Task {
+	out := v1Task{Task: t, Claim: claimOf(claims, t)}
 	if ref := t.Changes[0].Workload; !slices.ContainsFunc(t.Changes, func(c fix.Change) bool { return c.Workload != ref }) {
-		return v1Task{Task: t, URL: s.page(r, workloadPath(ref), url.Values{"env": {t.Env}})}
+		out.URL = s.page(r, workloadPath(ref), url.Values{"env": {t.Env}})
+	} else {
+		out.URL = s.page(r, "/", url.Values{"env": {t.Env}, "wl": {strings.Join(t.Workloads(), ",")}})
 	}
-	return v1Task{Task: t, URL: s.page(r, "/", url.Values{"env": {t.Env}, "wl": {strings.Join(t.Workloads(), ",")}})}
+	return out
 }
 
 // v1Tasks lists the fix tasks of an env, without their prompts: ?scope=todo or
@@ -252,10 +259,15 @@ func (s *Server) v1Tasks(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
+	claims, err := s.fixClaims(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	items := []v1Task{}
 	for _, t := range s.tasks(ds, env, scope) {
 		if (kind == "" || t.Kind == kind) && (repo == "" || strings.EqualFold(t.Repo, repo)) && (q.Get("urgent") != "1" || t.Priority.Urgent()) {
-			items = append(items, s.v1TaskOf(r, t))
+			items = append(items, s.v1TaskOf(r, t, claims))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -264,23 +276,18 @@ func (s *Server) v1Tasks(w http.ResponseWriter, r *http.Request) {
 // v1TaskByID is a task with its prompt. The ID of a task whose images changed,
 // or that has nothing left to fix, is not found.
 func (s *Server) v1TaskByID(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
+	t, ok := s.taskByID(w, r)
 	if !ok {
 		return
 	}
-	for _, e := range s.envInfos(ds) {
-		for _, scope := range []fix.Scope{fix.Todo, fix.Fixable} {
-			for _, t := range s.tasks(ds, e.Name, scope) {
-				if t.ID == r.PathValue("id") {
-					x := s.v1TaskOf(r, t)
-					x.Prompt = fix.TaskPrompt(t, s.fixSettings(), x.URL, s.now())
-					writeJSON(w, http.StatusOK, x)
-					return
-				}
-			}
-		}
+	claims, err := s.fixClaims(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such task: its images changed, or it has nothing left to fix"})
+	x := s.v1TaskOf(r, t, claims)
+	x.Prompt = fix.TaskPrompt(t, s.fixSettings(), x.URL, s.now())
+	writeJSON(w, http.StatusOK, x)
 }
 
 // v1Repo tells what runs from a repository, in every env, and the tasks whose
@@ -295,6 +302,11 @@ func (s *Server) v1Repo(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
+	claims, err := s.fixClaims(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	repo := r.PathValue("owner") + "/" + r.PathValue("name")
 	images, tasks := []v1Image{}, []v1Task{}
 	for _, c := range ds.Containers {
@@ -305,7 +317,7 @@ func (s *Server) v1Repo(w http.ResponseWriter, r *http.Request) {
 	for _, e := range s.envInfos(ds) {
 		for _, t := range s.tasks(ds, e.Name, scope) {
 			if strings.EqualFold(t.Repo, repo) {
-				tasks = append(tasks, s.v1TaskOf(r, t))
+				tasks = append(tasks, s.v1TaskOf(r, t, claims))
 			}
 		}
 	}

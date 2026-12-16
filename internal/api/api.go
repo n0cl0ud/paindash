@@ -73,9 +73,10 @@ type Server struct {
 	closeOnce sync.Once
 	closing   chan struct{}
 
-	writeTimeout time.Duration    // WriteTimeout, except in tests
-	pingEvery    time.Duration    // of the stream: 15 s, except in tests
-	now          func() time.Time // time.Now, except in tests
+	writeTimeout time.Duration                                   // WriteTimeout, except in tests
+	pingEvery    time.Duration                                   // of the stream: 15 s, except in tests
+	fixClaims    func(context.Context) ([]model.FixClaim, error) // of the store, except in tests
+	now          func() time.Time                                // time.Now, except in tests
 
 	viewsMu  sync.Mutex
 	viewsFor *model.Dataset // dataset the cached views were computed from
@@ -101,6 +102,9 @@ func (s *Server) CloseStreams() {
 func (s *Server) Handler() http.Handler {
 	if s.now == nil {
 		s.now = time.Now
+	}
+	if s.fixClaims == nil {
+		s.fixClaims = s.Store.FixClaims
 	}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/meta", s.meta)

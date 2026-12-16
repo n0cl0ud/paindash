@@ -77,7 +77,7 @@ func TestTokens(t *testing.T) {
 	h := tokens.Middleware(whoami, a.Middleware(whoami))
 	ctx, alice := context.Background(), model.User{Email: "alice", Groups: []string{"sec"}, CanEdit: true}
 
-	token, tok, err := tokens.Create(ctx, alice, "  laptop ", 30)
+	token, tok, err := tokens.Create(ctx, alice, TokenRequest{Name: "  laptop ", Days: 30})
 	if err != nil || tok.Name != "laptop" || tok.Owner != "alice" || !tok.ExpiresAt.Equal(clk.t.Add(30*24*time.Hour)) {
 		t.Fatalf("%+v %v", tok, err)
 	}
@@ -90,7 +90,7 @@ func TestTokens(t *testing.T) {
 			t.Errorf("stored under %x", key)
 		}
 	}
-	other, _, err := tokens.Create(ctx, alice, "laptop", 30)
+	other, _, err := tokens.Create(ctx, alice, TokenRequest{Name: "laptop", Days: 30})
 	if err != nil || other == token {
 		t.Errorf("two tokens: %v", err)
 	}
@@ -108,6 +108,25 @@ func TestTokens(t *testing.T) {
 			t.Errorf("%s %s: %d %q", tc.method, tc.path, code, who)
 		}
 	}
+	// All it can write, when its owner allowed it, is who works on a fix task.
+	claimer, _, err := tokens.Create(ctx, alice, TokenRequest{Name: "agent", Days: 30, Claims: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const claim = "/api/v1/fix-tasks/fx_0123456789abcdef/claim"
+	for _, tc := range []struct {
+		token, method, path string
+		want                int
+	}{
+		{claimer, "POST", claim, 200}, {claimer, "POST", "/api/v1/fix-tasks/fx_0123456789abcdef/release", 200}, {claimer, "GET", "/api/v1/meta", 200}, {token, "POST", claim, 403},
+		{claimer, "PUT", claim, 403}, {claimer, "POST", claim + "/x", 403}, {claimer, "POST", "/api/v1/fix-tasks/a/b/claim", 403}, {claimer, "POST", "/api/v1/fix-tasks/../exceptions/claim", 403},
+		{claimer, "POST", "/api/exceptions", 403}, {claimer, "POST", "/api/tokens", 403}, {claimer, "POST", "/api/v1/fix-tasks", 403},
+	} {
+		if code, _ := call(h, tc.method, tc.path, tc.token); code != tc.want {
+			t.Errorf("%s %s: %d, want %d", tc.method, tc.path, code, tc.want)
+		}
+	}
+
 	// Unknown ones, and anything else that looks like a token.
 	for _, bad := range []string{token[:len(token)-1], token + "A", "pd_", "pd_" + strings.Repeat("A", 40)} {
 		if code, _ := call(h, http.MethodGet, "/api/v1/meta", bad); code != http.StatusUnauthorized {
@@ -174,16 +193,16 @@ func TestTokenRequests(t *testing.T) {
 		days int
 	}{{"", 1}, {"   ", 1}, {strings.Repeat("a", 101), 1}, {"a\nb", 1}, {"a\x1b[0m", 1}, {"a", 0}, {"a", -1}, {"a", 91}} {
 		var refused ErrToken
-		if _, _, err := tokens.Create(context.Background(), u, tc.name, tc.days); !errors.As(err, &refused) {
+		if _, _, err := tokens.Create(context.Background(), u, TokenRequest{Name: tc.name, Days: tc.days}); !errors.As(err, &refused) {
 			t.Errorf("%q for %d days: %v", tc.name, tc.days, err)
 		}
 	}
 	for i := range maxTokens {
-		if _, tok, err := tokens.Create(context.Background(), u, "ci", 90); err != nil || len(tok.Groups) != 1 {
+		if _, tok, err := tokens.Create(context.Background(), u, TokenRequest{Name: "ci", Days: 90}); err != nil || len(tok.Groups) != 1 {
 			t.Fatalf("token %d: %+v %v", i, tok, err)
 		}
 	}
-	if _, _, err := tokens.Create(context.Background(), u, "ci", 90); err == nil {
+	if _, _, err := tokens.Create(context.Background(), u, TokenRequest{Name: "ci", Days: 90}); err == nil {
 		t.Error("no limit")
 	}
 }
@@ -201,7 +220,7 @@ func TestTokenExchange(t *testing.T) {
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 	authorize := func() string {
 		t.Helper()
-		code, err := tokens.Authorize(u, "agent on laptop", 30, challenge)
+		code, err := tokens.Authorize(u, TokenRequest{Name: "agent on laptop", Days: 30, Claims: true}, challenge)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,14 +228,14 @@ func TestTokenExchange(t *testing.T) {
 	}
 	code := authorize()
 	token, tok, err := tokens.Exchange(ctx, code, verifier)
-	if err != nil || tok.Owner != u.Email || tok.Name != "agent on laptop" || !strings.HasPrefix(token, "pd_") {
+	if err != nil || tok.Owner != u.Email || tok.Name != "agent on laptop" || !tok.Claims || !strings.HasPrefix(token, "pd_") {
 		t.Fatalf("%+v %v", tok, err)
 	}
 	if _, _, err := tokens.Exchange(ctx, code, verifier); err == nil {
 		t.Error("a code works twice")
 	}
 	// Signing in again replaces the token of that client, and only that one.
-	if _, _, err := tokens.Create(ctx, u, "ci", 30); err != nil {
+	if _, _, err := tokens.Create(ctx, u, TokenRequest{Name: "ci", Days: 30}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := tokens.Exchange(ctx, authorize(), verifier); err != nil || len(table.rows) != 2 {
@@ -238,14 +257,14 @@ func TestTokenExchange(t *testing.T) {
 		t.Error("an expired code works")
 	}
 	for _, bad := range []string{"", "c2hvcnQ", challenge + "=", verifier} {
-		if _, err := tokens.Authorize(u, "x", 30, bad); err == nil {
+		if _, err := tokens.Authorize(u, TokenRequest{Name: "x", Days: 30}, bad); err == nil {
 			t.Errorf("challenge %q accepted", bad)
 		}
 	}
 	for range maxPendingCodes {
 		authorize()
 	}
-	if _, err := tokens.Authorize(u, "x", 30, challenge); err == nil {
+	if _, err := tokens.Authorize(u, TokenRequest{Name: "x", Days: 30}, challenge); err == nil {
 		t.Error("codes pile up")
 	}
 	clk.t = clk.t.Add(codeLifetime)

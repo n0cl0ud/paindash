@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -45,8 +46,9 @@ type TokenStore interface {
 }
 
 // Tokens lets scripts and agents read /api/v1 in the name of a user, whatever
-// the way users sign in. A token can read, and nothing else: not even the rest
-// of the API, where exceptions and tokens are made.
+// the way users sign in. A token reads nothing else: not even the rest of the
+// API, where exceptions and tokens are made. All it can write, when its owner
+// allowed it, is who works on a fix task.
 type Tokens struct {
 	store    TokenStore
 	mode     string
@@ -63,10 +65,16 @@ type Tokens struct {
 // to prove that it asked for it (PKCE, RFC 7636).
 type pendingToken struct {
 	user      model.User
-	name      string
-	days      int
+	want      TokenRequest
 	challenge string
 	expires   time.Time
+}
+
+// TokenRequest is what a user asks for.
+type TokenRequest struct {
+	Name   string
+	Days   int
+	Claims bool // may claim fix tasks
 }
 
 // ErrToken is a refusal to show to the user.
@@ -101,6 +109,12 @@ func (t *Tokens) Middleware(next, users http.Handler) http.Handler {
 		case u == nil:
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 			refuse(w, http.StatusUnauthorized, "unknown, expired or revoked API token")
+		case claimPath.MatchString(r.URL.Path) && r.Method == http.MethodPost:
+			if !u.Claims {
+				refuse(w, http.StatusForbidden, "this API token may not claim fix tasks: its owner did not allow it")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
 		case r.Method != http.MethodGet && r.Method != http.MethodHead, !strings.HasPrefix(r.URL.Path, TokenPaths):
 			refuse(w, http.StatusForbidden, "an API token only reads "+TokenPaths)
 		default:
@@ -108,6 +122,9 @@ func (t *Tokens) Middleware(next, users http.Handler) http.Handler {
 		}
 	})
 }
+
+// claimPath is the only place where a token writes.
+var claimPath = regexp.MustCompile(`^` + TokenPaths + `fix-tasks/[a-z0-9_]+/(claim|release)$`)
 
 func refuse(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
@@ -142,7 +159,7 @@ func (t *Tokens) user(ctx context.Context, token string) (*model.User, error) {
 		return nil, nil
 	}
 	u := t.policy.user(tok.Owner, groups)
-	u.Token, u.CanEdit = true, false
+	u.Token, u.TokenName, u.Claims, u.CanEdit = true, tok.Name, tok.Claims, false
 	return u, nil
 }
 
@@ -153,27 +170,26 @@ func (t *Tokens) local() *localLogin {
 	return t.sessions.local
 }
 
-// checkRequest reads what a user asks for.
-func checkRequest(name string, days int) (string, error) {
-	name = strings.TrimSpace(name)
+func (q *TokenRequest) check() error {
+	q.Name = strings.TrimSpace(q.Name)
 	switch {
-	case name == "" || len(name) > 100:
-		return "", ErrToken("name: 1 to 100 characters")
-	case strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }):
-		return "", ErrToken("name: control characters")
-	case days < 1 || days > MaxTokenDays:
-		return "", ErrToken(fmt.Sprintf("days: 1 to %d", MaxTokenDays))
+	case q.Name == "" || len(q.Name) > 100:
+		return ErrToken("name: 1 to 100 characters")
+	case strings.ContainsFunc(q.Name, func(r rune) bool { return !unicode.IsPrint(r) }):
+		return ErrToken("name: control characters")
+	case q.Days < 1 || q.Days > MaxTokenDays:
+		return ErrToken(fmt.Sprintf("days: 1 to %d", MaxTokenDays))
 	}
-	return name, nil
+	return nil
 }
 
 // Create makes a token for a signed-in user. Its text is returned here and
 // nowhere else.
-func (t *Tokens) Create(ctx context.Context, u model.User, name string, days int) (token string, tok model.APIToken, err error) {
-	if name, err = checkRequest(name, days); err != nil {
+func (t *Tokens) Create(ctx context.Context, u model.User, q TokenRequest) (token string, tok model.APIToken, err error) {
+	if err = q.check(); err != nil {
 		return "", tok, err
 	}
-	tok = model.APIToken{Name: name, Owner: u.Email, Mode: t.mode, Groups: t.policy.relevant(u.Groups), ExpiresAt: t.now().Add(time.Duration(days) * 24 * time.Hour)}
+	tok = model.APIToken{Name: q.Name, Owner: u.Email, Claims: q.Claims, Mode: t.mode, Groups: t.policy.relevant(u.Groups), ExpiresAt: t.now().Add(time.Duration(q.Days) * 24 * time.Hour)}
 	if t.local() != nil {
 		acc, ok := t.local().account(u.Email)
 		if !ok {
@@ -193,15 +209,15 @@ func (t *Tokens) Create(ctx context.Context, u model.User, name string, days int
 	if err != nil {
 		return "", tok, err
 	}
-	t.log.Info("api token created", "user", u.Email, "token", tok.ID, "name", name, "expires", tok.ExpiresAt)
+	t.log.Info("api token created", "user", u.Email, "token", tok.ID, "name", q.Name, "claims", q.Claims, "expires", tok.ExpiresAt)
 	return token, tok, nil
 }
 
 // Authorize notes that a user agrees to give a token to the client that sent
 // challenge, the SHA-256 hash of a secret of its own. The code goes through the
 // browser, the token does not.
-func (t *Tokens) Authorize(u model.User, name string, days int, challenge string) (code string, err error) {
-	if name, err = checkRequest(name, days); err != nil {
+func (t *Tokens) Authorize(u model.User, q TokenRequest, challenge string) (code string, err error) {
+	if err = q.check(); err != nil {
 		return "", err
 	}
 	if b, err := base64.RawURLEncoding.DecodeString(challenge); err != nil || len(b) != sha256.Size {
@@ -218,7 +234,7 @@ func (t *Tokens) Authorize(u model.User, name string, days int, challenge string
 	if len(t.codes) >= maxPendingCodes {
 		return "", errors.New("too many sign-ins of clients in progress")
 	}
-	t.codes[sha256.Sum256([]byte(code))] = pendingToken{u, name, days, challenge, t.now().Add(codeLifetime)}
+	t.codes[sha256.Sum256([]byte(code))] = pendingToken{u, q, challenge, t.now().Add(codeLifetime)}
 	return code, nil
 }
 
@@ -236,7 +252,7 @@ func (t *Tokens) Exchange(ctx context.Context, code, verifier string) (token str
 		subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(proof[:])), []byte(p.challenge)) != 1 {
 		return "", tok, ErrToken("unknown, expired or already used code")
 	}
-	if token, tok, err = t.Create(ctx, p.user, p.name, p.days); err != nil {
+	if token, tok, err = t.Create(ctx, p.user, p.want); err != nil {
 		return "", tok, err
 	}
 	return token, tok, t.store.ReplaceTokens(ctx, tok)

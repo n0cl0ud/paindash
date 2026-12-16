@@ -12,6 +12,7 @@ import {
   type Finding,
   type FindingsResponse,
   type FixScope,
+  type FixTask,
   type HistoryResponse,
   type ImagesResponse,
   type Meta,
@@ -269,11 +270,16 @@ export const api = {
   revokeException: (id: number) => postJson<Exception>(`/api/exceptions/${id}/revoke`),
   tokens: (signal?: AbortSignal) =>
     getJson<{ items: ApiToken[] }>("/api/tokens", signal).then((r) => ({ items: arr(r.items) })),
-  createToken: (name: string, days: number) => postJson<NewApiToken>("/api/tokens", { name, days }),
+  createToken: (name: string, days: number, claims: boolean) =>
+    postJson<NewApiToken>("/api/tokens", { name, days, claims }),
   /** Answers where to bring the code that the client exchanges for its token. */
   authorizeToken: (r: ClientRequest, days: number) =>
     postJson<{ redirect: string }>("/api/tokens/authorize", { ...r, days }),
   revokeToken: (id: number) => postJson<{ id: number }>(`/api/tokens/${id}/revoke`),
+  fixTasks: (env: string, signal?: AbortSignal) =>
+    getJson<{ items: FixTask[] }>(`/api/v1/fix-tasks?${qs({ env })}`, signal).then((r) => ({ items: arr(r.items) })),
+  fixTask: (id: string, signal?: AbortSignal) => getJson<FixTask>(`/api/v1/fix-tasks/${enc(id)}`, signal),
+  changeClaim: (id: string, action: "claim" | "release") => postJson<unknown>(`/api/v1/fix-tasks/${enc(id)}/${action}`, {}),
   history: (days: number, scope: Scope, signal?: AbortSignal) =>
     getJson<HistoryResponse>(`/api/history?${qs({ days, ...scopeParams(scope) })}`, signal).then((r) => ({
       ...r,
@@ -346,6 +352,17 @@ export const queries = {
     queryOptions({
       queryKey: ["findings", env, "prompt", f.vulnId, f.package.name, f.package.type, scope],
       queryFn: ({ signal }) => api.vulnPrompt(env, f, scope, signal),
+    }),
+  // Under "findings": the live stream refreshes them together.
+  fixTasks: (env: string) =>
+    queryOptions({
+      queryKey: ["findings", env, "tasks"],
+      queryFn: ({ signal }) => api.fixTasks(env, signal),
+    }),
+  fixTask: (env: string, id: string) =>
+    queryOptions({
+      queryKey: ["findings", env, "tasks", id],
+      queryFn: ({ signal }) => api.fixTask(id, signal),
     }),
   /** Not env-scoped: exceptions apply to every env. */
   exceptions: () =>

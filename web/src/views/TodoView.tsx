@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { queries, TODO_FIXABLE, TODO_KEV } from "../api/client";
 import type { Summary } from "../api/types";
 import { FindingDrawer, useFindingSelection } from "../components/FindingDrawer";
@@ -9,6 +9,8 @@ import { Icon } from "../components/Icon";
 import { LiveFeed } from "../components/LiveFeed";
 import { OutOfScope, ScopeHint } from "../components/ScopeBar";
 import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States";
+import { TaskList } from "../components/TaskList";
+import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
 import { todoFindings } from "../lib/findings";
 import { int, plural } from "../lib/format";
@@ -67,6 +69,17 @@ export function TodoView() {
   const count = `${vulns === list.length ? "" : `${plural(list.length, "row")}, `}${plural(vulns, "vulnerability", "vulnerabilities")}`;
   const promoCount = list.filter((f) => f.promotion.length > 0).length;
   const sel = useFindingSelection(ready ? list : undefined);
+  const [params, setParams] = useSearchParams();
+  const byTask = params.get("by") === "pr";
+  const show = (tasks: boolean) =>
+    setParams(
+      (p) => {
+        if (tasks) p.set("by", "pr");
+        else p.delete("by");
+        return p;
+      },
+      { replace: true },
+    );
   const error = fixable.error ?? kev.error;
 
   return (
@@ -81,28 +94,46 @@ export function TodoView() {
             {ready && `${count} · `}KEV first, then critical and high with a fix
           </p>
           {promoCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-sm font-medium text-good-text sm:ml-auto">
+            <span className="inline-flex items-center gap-1 text-sm font-medium text-good-text">
               <Icon name="check" className="size-3.5" />
               {int(promoCount)} already fixed elsewhere
             </span>
           )}
+          <div className="inline-flex rounded-lg border border-line bg-page p-0.5 text-sm sm:ml-auto" role="group" aria-label="Group by">
+            {[false, true].map((tasks) => (
+              <button
+                key={String(tasks)}
+                type="button"
+                aria-pressed={byTask === tasks}
+                onClick={() => show(tasks)}
+                title={tasks ? "The same work, grouped into the pull requests to open" : undefined}
+                className={cx("rounded-md px-3 py-0.5 font-medium", byTask === tasks ? "bg-ink text-page" : "text-ink-2 hover:text-ink")}
+              >
+                {tasks ? "Pull requests" : "Vulnerabilities"}
+              </button>
+            ))}
+          </div>
         </div>
-        <Card>
-          {!ready && error ? (
-            <ErrorState
-              error={error}
-              onRetry={() => {
-                void fixable.refetch();
-                void kev.refetch();
-              }}
-            />
-          ) : !ready ? (
-            <SkeletonRows />
-          ) : (
-            <FindingList findings={list} onOpen={sel.open} empty={<TodoEmpty summary={summary.data} />} />
-          )}
-        </Card>
-        {truncated && (
+        {byTask ? (
+          <TaskList empty={<TodoEmpty summary={summary.data} />} />
+        ) : (
+          <Card>
+            {!ready && error ? (
+              <ErrorState
+                error={error}
+                onRetry={() => {
+                  void fixable.refetch();
+                  void kev.refetch();
+                }}
+              />
+            ) : !ready ? (
+              <SkeletonRows />
+            ) : (
+              <FindingList findings={list} onOpen={sel.open} empty={<TodoEmpty summary={summary.data} />} />
+            )}
+          </Card>
+        )}
+        {truncated && !byTask && (
           <p className="mt-2 text-xs text-muted">
             List truncated to the first {int(list.length)} entries: narrow it down in “All vulnerabilities”.
           </p>

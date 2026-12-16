@@ -42,16 +42,21 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 type tokenInput struct {
-	Name string `json:"name"`
-	Days int    `json:"days"`
+	Name   string `json:"name"`
+	Days   int    `json:"days"`
+	Claims bool   `json:"claims"` // may claim fix tasks
 	// A client that waits on this computer (paindash-agent login).
 	Challenge string `json:"challenge"`
 	Callback  string `json:"callback"`
 	State     string `json:"state"`
 }
 
+func (in tokenInput) request() auth.TokenRequest {
+	return auth.TokenRequest{Name: in.Name, Days: in.Days, Claims: in.Claims}
+}
+
 // tokenRequest reads a POST about tokens. Read-only users can have tokens too:
-// these only read.
+// these change nothing that they could not.
 func (s *Server) tokenRequest(w http.ResponseWriter, r *http.Request, in any) (u model.User, ok bool) {
 	if !sameSiteJSON(w, r) {
 		return u, false
@@ -96,7 +101,7 @@ func (s *Server) addToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	text, tok, err := s.Tokens.Create(r.Context(), u, in.Name, in.Days)
+	text, tok, err := s.Tokens.Create(r.Context(), u, in.request())
 	if err != nil {
 		s.failToken(w, err)
 		return
@@ -117,7 +122,7 @@ func (s *Server) authorizeToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the request does not come from a client on this computer"})
 		return
 	}
-	code, err := s.Tokens.Authorize(u, in.Name, in.Days, in.Challenge)
+	code, err := s.Tokens.Authorize(u, in.request(), in.Challenge)
 	if err != nil {
 		s.failToken(w, err)
 		return

@@ -115,6 +115,15 @@ func Tasks(workloads iter.Seq[model.WorkloadDetail], env string, scope Scope, s 
 // place is where a change goes: "prod-1/shop/Deployment/api/app@sha256:…".
 func (c Change) place() string { return c.Workload.Key() + "/" + c.Container + "@" + c.Digest }
 
+// Places lists the images to change, where they run.
+func (t Task) Places() []string {
+	out := make([]string, len(t.Changes))
+	for i, c := range t.Changes {
+		out[i] = c.place()
+	}
+	return out
+}
+
 func taskID(t Task, key string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s|%s|%s\n", t.Env, t.Scope, key)

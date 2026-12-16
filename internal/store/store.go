@@ -239,6 +239,9 @@ func (s *Store) Prune(ctx context.Context, retention time.Duration) (images int6
 		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days'`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE expires_at < now()`); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM deployments d USING deployments n
 			WHERE n.cluster = d.cluster AND n.namespace = d.namespace AND n.kind = d.kind
 			  AND n.name = d.name AND n.container = d.container AND n.digest = d.digest AND n.id > d.id`)
@@ -1130,17 +1133,17 @@ func (s *Store) Secret(ctx context.Context, name string, size int) ([]byte, erro
 
 // ---- API tokens -------------------------------------------------------------
 
-const tokenCols = `id, name, owner, created_at, expires_at, last_used_at, mode, groups, account`
+const tokenCols = `id, name, owner, created_at, expires_at, last_used_at, claims, mode, groups, account`
 
 func scanToken(row pgx.CollectableRow) (model.APIToken, error) {
 	var t model.APIToken
-	err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Mode, &t.Groups, &t.Account)
+	err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Claims, &t.Mode, &t.Groups, &t.Account)
 	return t, err
 }
 
 func (s *Store) AddToken(ctx context.Context, hash []byte, t model.APIToken) (model.APIToken, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO api_tokens (hash, name, owner, mode, groups, account, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+tokenCols, hash, t.Name, t.Owner, t.Mode, nonNil(t.Groups), t.Account, t.ExpiresAt)
+	rows, err := s.pool.Query(ctx, `INSERT INTO api_tokens (hash, name, owner, claims, mode, groups, account, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+tokenCols, hash, t.Name, t.Owner, t.Claims, t.Mode, nonNil(t.Groups), t.Account, t.ExpiresAt)
 	if err != nil {
 		return t, err
 	}
@@ -1196,6 +1199,63 @@ func (s *Store) RevokeTokens(ctx context.Context, id int64, owner string) (int64
 	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE $1::bigint IN (0, id) AND $2::text IN ('', owner)`, id, owner)
 	return tag.RowsAffected(), err
+}
+
+// ---- claims of fix tasks ----------------------------------------------------
+
+const claimCols = `env, kind, repo, image, places, claimed_by, via, pull_request, claimed_at, expires_at`
+
+func scanClaim(row pgx.CollectableRow) (model.FixClaim, error) {
+	var c model.FixClaim
+	err := row.Scan(&c.Env, &c.Kind, &c.Repo, &c.Image, &c.Places, &c.By, &c.Via, &c.PullRequest, &c.At, &c.ExpiresAt)
+	return c, err
+}
+
+// FixClaims lists the claims that have not expired. Some can be about images
+// that no longer run (model.FixClaim.Concerns).
+func (s *Store) FixClaims(ctx context.Context) ([]model.FixClaim, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE expires_at > now()`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanClaim)
+}
+
+// ClaimFix makes or renews a claim: for a day, and for two weeks once it has its
+// pull request. mine is false when somebody else has it: the claim is theirs. One
+// that expired, or that was made for other images, is free.
+func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixClaim, mine bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `INSERT INTO fix_claims AS f (env, kind, repo, image, places, claimed_by, via, pull_request, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + CASE WHEN $8 = '' THEN interval '1 day' ELSE interval '14 days' END)
+			ON CONFLICT (env, kind, repo, image) DO UPDATE SET places = excluded.places, claimed_by = excluded.claimed_by, via = excluded.via,
+				pull_request = CASE WHEN excluded.pull_request = '' AND f.places && excluded.places AND f.expires_at > now() THEN f.pull_request ELSE excluded.pull_request END,
+				claimed_at = CASE WHEN f.places && excluded.places AND f.expires_at > now() THEN f.claimed_at ELSE now() END,
+				expires_at = CASE WHEN excluded.pull_request = '' AND f.pull_request <> '' AND f.places && excluded.places AND f.expires_at > now()
+					THEN now() + interval '14 days' ELSE excluded.expires_at END
+			WHERE f.claimed_by = excluded.claimed_by AND f.via = excluded.via OR f.expires_at <= now() OR NOT f.places && excluded.places
+			RETURNING `+claimCols, c.Env, c.Kind, c.Repo, c.Image, c.Places, c.By, c.Via, c.PullRequest)
+		if err != nil {
+			return err
+		}
+		got, err = pgx.CollectExactlyOneRow(rows, scanClaim)
+		if mine = err == nil; mine || !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if rows, err = tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE env = $1 AND kind = $2 AND repo = $3 AND image = $4`, c.Env, c.Kind, c.Repo, c.Image); err != nil {
+			return err
+		}
+		got, err = pgx.CollectExactlyOneRow(rows, scanClaim)
+		return err
+	})
+	return got, mine, err
+}
+
+// ReleaseFix ends a claim, only one of c.By when it is set.
+func (s *Store) ReleaseFix(ctx context.Context, c model.FixClaim) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM fix_claims WHERE env = $1 AND kind = $2 AND repo = $3 AND image = $4 AND $5 IN ('', claimed_by)`,
+		c.Env, c.Kind, c.Repo, c.Image, c.By)
+	return tag.RowsAffected() > 0, err
 }
 
 // DeleteSecret forgets a secret that is not used anymore.

@@ -74,7 +74,7 @@ func Login(ctx context.Context, site string, out io.Writer, open func(url string
 
 	sum := sha256.Sum256([]byte(verifier))
 	page := site + "/tokens?" + url.Values{
-		"name": {clientName()}, "challenge": {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"name": {clientName()}, "claims": {"1"}, "challenge": {base64.RawURLEncoding.EncodeToString(sum[:])},
 		"callback": {"http://" + l.Addr().String() + "/callback"}, "state": {state},
 	}.Encode()
 	fmt.Fprintf(out, "Opening your browser to allow this computer. If nothing opens, go to:\n\n%s\n\n", page)

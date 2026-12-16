@@ -21,7 +21,8 @@ import (
 
 // testServer serves a dataset from memory: no request may reach the store.
 func testServer(ds *model.Dataset) *Server {
-	return &Server{Store: &store.Store{}, cached: ds, Hub: live.NewHub(), Envs: []string{"prod", "dev"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	return &Server{Store: &store.Store{}, cached: ds, Hub: live.NewHub(), Envs: []string{"prod", "dev"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		fixClaims: func(context.Context) ([]model.FixClaim, error) { return nil, nil }}
 }
 
 func testDataset() *model.Dataset {

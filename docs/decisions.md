@@ -175,19 +175,28 @@ password: signed out), OpenID Connect users and groups at sign-in only: their se
 instead of 12, which the UI renews by itself. Refresh tokens would shorten that, for one more secret
 to keep per user.
 
-### 26. API tokens that only read
+### 26. API tokens that cannot hide anything
 **Decision.** Personal tokens for scripts and agents, in every authentication mode: made in the UI,
-stored as a hash, 90 days at most, good for `GET /api/v1/` and nothing else. An agent gets one through
+stored as a hash, 90 days at most, good for `GET /api/v1/` and, if their owner allows it, for claiming fix
+tasks. An agent gets one through
 the browser of its user (code and PKCE, on a loopback address).
 **Why.** Sessions are cookies, out of reach of a script, and each proxy has its own way for programs to
 sign in. An agent reads data that comes from images nobody vetted: if one of them talks it into
 something, that cannot be silencing a vulnerability.
-**Implies.** No scopes to choose, and no token for exceptions: recording one takes a person. In `oidc`
+**Implies.** One scope to choose, and no token for exceptions: recording one takes a person. In `oidc`
 and `pomerium` modes, the tokens of someone who leaves live until revoked or expired.
+
+### 28. Claims that hide nothing
+**Decision.** A fix task can be claimed, by a person or an agent, for a day, or two weeks with its pull
+request. The claim is about the pull request to make and the images that run: it ends when these change.
+**Why.** Several agents on the same list do the same work twice. "Done" is not for them to say: it is when the
+images change.
+**Implies.** A claimed vulnerability is still listed, counted and alerted on. paindash never asks GitHub about
+the pull request: it has no access to it.
 
 ### 27. The MCP server runs on the computer of the user
 **Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads
-`/api/v1`. It uses the official Go SDK. Its answers are short, and it has no tool that changes anything.
+`/api/v1`. It uses the official Go SDK. Its answers are short, and all it can change is who works on a task.
 **Why.** An MCP server inside paindash would need OAuth in every authentication mode, and to be reachable
 by the agent. A local one only needs the token of the user, and the API is there for everything else.
 **Implies.** One more artifact to release, and to keep compatible: it relies on the additive contract of

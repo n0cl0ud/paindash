@@ -7,11 +7,17 @@ type Workload = { cluster: string; namespace: string; kind: string; name: string
 let workload: Workload;
 
 test.beforeAll(async ({ request }) => {
+  const items = async (path: string) => (await (await request.get(path)).json()).items ?? [];
+  // The demo scans its images one by one: wait for something to fix.
   await expect
-    .poll(async () => (await (await request.get("/api/summary?env=prod")).json()).images?.scanned ?? 0, { timeout: 90_000 })
-    .toBeGreaterThan(0);
-  const { items } = await (await request.get("/api/workloads?env=prod")).json();
-  workload = items.find((w: { fixable: number }) => w.fixable > 0);
+    .poll(
+      async () => {
+        workload = (await items("/api/workloads?env=prod")).find((w: { fixable: number }) => w.fixable > 0);
+        return Boolean(workload) && (await items("/api/v1/fix-tasks?env=prod")).length > 0;
+      },
+      { timeout: 90_000 },
+    )
+    .toBe(true);
 });
 
 let errors: string[];
@@ -66,6 +72,17 @@ test("an exception hides a finding until it is revoked", async ({ page, request 
   await row.getByRole("button", { name: "Revoke" }).click();
   await row.getByRole("button", { name: "Confirm revoke" }).click();
   await expect(row.getByText("revoked", { exact: true })).toBeVisible();
+});
+
+test("somebody takes a pull request, and gives it back", async ({ page }) => {
+  await page.goto("/?env=prod&by=pr");
+  await page.getByRole("button", { name: /^(Fix|Pin|Bump) / }).first().click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByLabel("Prompt", { exact: true })).toContainText("## Rules");
+  await drawer.getByRole("button", { name: /on it$/ }).click();
+  await expect(drawer.getByText("anonymous is on it")).toBeVisible();
+  await drawer.getByRole("button", { name: "Release" }).click();
+  await expect(drawer.getByRole("button", { name: /on it$/ })).toBeVisible();
 });
 
 test("the live feed connects", async ({ page }) => {

@@ -97,7 +97,8 @@
           ]
         }
       ],
-      "url": "http://example.com/workloads/prod-1/checkout/Deployment/checkout-api?env=prod"
+      "url": "http://example.com/workloads/prod-1/checkout/Deployment/checkout-api?env=prod",
+      "claim": null
     },
     {
       "id": "fx_162265107fd02c9d",
@@ -154,7 +155,8 @@
           ]
         }
       ],
-      "url": "http://example.com/workloads/prod-1/search/Deployment/data-prepper?env=prod"
+      "url": "http://example.com/workloads/prod-1/search/Deployment/data-prepper?env=prod",
+      "claim": null
     }
   ]
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Who works on what:** "To fix" can be grouped into the pull requests to open, and a person or an agent can
+  take one ("I'm on it", `claim_task` in `paindash-agent`, `POST /api/v1/fix-tasks/{id}/claim`) and tell its
+  pull request. It hides nothing, and ends when the images change. An API token only can if its owner allows
+  it.
 - **Alerting rules** in the chart (`prometheusRule.enabled`): an exploited vulnerability on an
   internet-facing workload, scans failing, a stale vulnerability database, a stale inventory, paindash
   gone. The new metric `paindash_workload_exposure` gives the exposure of each workload.

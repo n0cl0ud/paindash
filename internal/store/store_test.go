@@ -481,3 +481,42 @@ func TestExceptionReach(t *testing.T) {
 		}
 	}
 }
+
+func TestFixClaims(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	claim := func(by, pr string, places ...string) (model.FixClaim, bool) {
+		t.Helper()
+		got, mine, err := st.ClaimFix(ctx, model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "nginx", Places: places, By: by, PullRequest: pr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, mine
+	}
+	lasts := func(c model.FixClaim) time.Duration { return time.Until(c.ExpiresAt).Round(time.Hour) }
+	first, mine := claim("alice", "", "a@1", "b@1")
+	if !mine || first.By != "alice" || lasts(first) != 24*time.Hour {
+		t.Errorf("%+v %v", first, mine)
+	}
+	if got, mine := claim("bob", "", "b@1", "c@1"); mine || got.By != "alice" {
+		t.Errorf("bob: %+v %v", got, mine)
+	}
+	if got, mine := claim("alice", "pr/1", "a@1", "b@1"); !mine || got.PullRequest != "pr/1" || lasts(got) != 14*24*time.Hour || !got.At.Equal(first.At) {
+		t.Errorf("with its pull request: %+v %v", got, mine)
+	}
+	if got, _ := claim("alice", "", "a@1"); got.PullRequest != "pr/1" || lasts(got) != 14*24*time.Hour {
+		t.Errorf("renewed: %+v", got)
+	}
+	// Other images run: the work is another one.
+	if got, mine := claim("bob", "", "a@2"); !mine || got.By != "bob" || got.PullRequest != "" || lasts(got) != 24*time.Hour {
+		t.Errorf("after a deployment: %+v %v", got, mine)
+	}
+	if all, err := st.FixClaims(ctx); err != nil || len(all) != 1 || all[0].By != "bob" || !slices.Equal(all[0].Places, []string{"a@2"}) {
+		t.Errorf("%+v %v", all, err)
+	}
+	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "nginx", By: "alice"}); ok || err != nil {
+		t.Errorf("alice releases the claim of bob: %v %v", ok, err)
+	}
+	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "nginx"}); !ok || err != nil {
+		t.Errorf("%v %v", ok, err)
+	}
+}

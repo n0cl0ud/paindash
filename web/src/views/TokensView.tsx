@@ -56,12 +56,22 @@ function Created({ token, onDone }: { token: NewApiToken; onDone: () => void }) 
   );
 }
 
+function Claims({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="inline-flex items-center gap-2 py-1 text-sm text-ink-2">
+      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="size-3.5 accent-accent-fill" />
+      May reserve fix tasks
+    </label>
+  );
+}
+
 function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
   const id = useId();
   const [name, setName] = useState("");
   const [days, setDays] = useState(30);
+  const [claims, setClaims] = useState(false);
   const create = useMutation({
-    mutationFn: () => api.createToken(name.trim(), days),
+    mutationFn: () => api.createToken(name.trim(), days, claims),
     onSuccess: (t) => {
       setName("");
       onCreated(t);
@@ -87,6 +97,7 @@ function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
         />
       </div>
       <Lifetime days={days} onChange={setDays} />
+      <Claims on={claims} onChange={setClaims} />
       <button
         type="submit"
         disabled={!name.trim() || create.isPending}
@@ -107,8 +118,9 @@ function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
 function Connect({ request, onCancel }: { request: ClientRequest; onCancel: () => void }) {
   const user = useQuery(queries.meta()).data?.user;
   const [days, setDays] = useState(30);
+  const [claims, setClaims] = useState(request.claims);
   const allow = useMutation({
-    mutationFn: () => api.authorizeToken(request, days),
+    mutationFn: () => api.authorizeToken({ ...request, claims }, days),
     onSuccess: (r) => window.location.assign(r.redirect),
   });
   return (
@@ -118,11 +130,12 @@ function Connect({ request, onCancel }: { request: ClientRequest; onCancel: () =
       </h2>
       <p className="mt-1 max-w-2xl text-sm text-ink-2">
         A program on this computer asks to read paindash in your name{user?.email ? ` (${user.email})` : ""}: what runs, its
-        vulnerabilities, and the work to do. It can change nothing, and you can revoke it here at any time. Refuse if you did
-        not just start it.
+        vulnerabilities, and the work to do. Reserving a fix task tells the others that it works on it: it can change nothing
+        else, and you can revoke it here at any time. Refuse if you did not just start it.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Lifetime days={days} onChange={setDays} />
+        <Claims on={claims} onChange={setClaims} />
         <button
           type="button"
           disabled={allow.isPending || allow.isSuccess}
@@ -150,7 +163,10 @@ function Row({ t, now }: { t: ApiToken; now: number }) {
   const dim = expired && "opacity-60";
   return (
     <tr className="border-b border-line last:border-0">
-      <td className={cx("px-4 py-2.5 font-medium text-ink", dim)}>{t.name}</td>
+      <td className={cx("px-4 py-2.5 font-medium text-ink", dim)}>
+        {t.name}
+        {t.claims && <span className="block text-xs font-normal text-muted">reserves fix tasks</span>}
+      </td>
       <td className={cx("px-4 py-2.5 whitespace-nowrap text-ink-2", dim)} title={absDate(t.createdAt)}>
         {relTime(t.createdAt, now)}
       </td>
@@ -182,11 +198,11 @@ export function TokensView() {
   const [created, setCreated] = useState<NewApiToken | null>(null);
   const { data, error, refetch } = useQuery(queries.tokens());
 
-  const ask = { name: params.get("name") ?? "", challenge: params.get("challenge") ?? "", callback: params.get("callback") ?? "", state: params.get("state") ?? "" };
+  const ask = { name: params.get("name") ?? "", challenge: params.get("challenge") ?? "", callback: params.get("callback") ?? "", state: params.get("state") ?? "", claims: params.get("claims") === "1" };
   const refuse = () =>
     setParams(
       (p) => {
-        for (const k of ["name", "challenge", "callback", "state"]) p.delete(k);
+        for (const k of ["name", "challenge", "callback", "state", "claims"]) p.delete(k);
         return p;
       },
       { replace: true },
@@ -199,8 +215,8 @@ export function TokensView() {
           API tokens
         </h1>
         <p className="mt-1 max-w-3xl text-sm text-ink-2">
-          For scripts and coding agents: they read <span className="font-mono text-xs">/api/v1</span> in your name, and change
-          nothing. Sent as <span className="font-mono text-xs">Authorization: Bearer pd_…</span>
+          For scripts and coding agents: they read <span className="font-mono text-xs">/api/v1</span> in your name, and never
+          touch the exceptions. Sent as <span className="font-mono text-xs">Authorization: Bearer pd_…</span>
         </p>
       </div>
 

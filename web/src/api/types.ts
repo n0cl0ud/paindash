@@ -227,6 +227,32 @@ export interface PromptResponse {
 /** What a fix prompt works on: the "To fix" list, or everything with a fix. */
 export type FixScope = "todo" | "fixable";
 
+// ---- Fix tasks: the part of /api/v1 that the UI shows ---------------------------
+
+export interface TaskClaim {
+  state: "claimed" | "pr_open";
+  by: string;
+  via: string; // name of the API token, "" from the UI
+  at: string;
+  expiresAt: string;
+  pullRequest: string; // https://github.com/…, or ""
+}
+
+export interface FixTask {
+  id: string;
+  kind: "source" | "pin" | "bump";
+  repo: string; // where the pull request goes, "" if unknown
+  image: string; // pin and bump
+  priority: { kev: boolean; severity: Severity; exposure: Exposure };
+  changes: {
+    workload: WorkloadRef;
+    container: string;
+    packages: { name: string; version: string; target: string; vulns: { id: string }[] }[];
+  }[];
+  claim: TaskClaim | null;
+  prompt?: string; // one task at a time
+}
+
 // ---- API tokens of the signed-in user --------------------------------------------
 
 // GET /api/tokens: {items}, POST /api/tokens: NewApiToken, POST /api/tokens/{id}/revoke
@@ -237,6 +263,7 @@ export interface ApiToken {
   createdAt: string;
   expiresAt: string;
   lastUsedAt: string | null;
+  claims: boolean; // may reserve fix tasks, besides reading
 }
 
 export interface NewApiToken extends ApiToken {
@@ -249,6 +276,7 @@ export interface ClientRequest {
   challenge: string;
   callback: string;
   state: string;
+  claims: boolean;
 }
 
 // ---- Exceptions (OpenVEX "not_affected" statements) ----------------------------

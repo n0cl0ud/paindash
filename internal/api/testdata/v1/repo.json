@@ -129,7 +129,8 @@
           ]
         }
       ],
-      "url": "http://example.com/workloads/prod-1/edge/Deployment/edge-api?env=prod"
+      "url": "http://example.com/workloads/prod-1/edge/Deployment/edge-api?env=prod",
+      "claim": null
     },
     {
       "id": "fx_a87eb6795c7d0a92",
@@ -189,7 +190,8 @@
           ]
         }
       ],
-      "url": "http://example.com/workloads/test-1/edge/Deployment/edge-api?env=test"
+      "url": "http://example.com/workloads/test-1/edge/Deployment/edge-api?env=test",
+      "claim": null
     },
     {
       "id": "fx_1a6b49314804e72f",
@@ -249,7 +251,8 @@
           ]
         }
       ],
-      "url": "http://example.com/workloads/dev-1/edge/Deployment/edge-api?env=dev"
+      "url": "http://example.com/workloads/dev-1/edge/Deployment/edge-api?env=dev",
+      "claim": null
     }
   ]
 }

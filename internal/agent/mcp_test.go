@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,12 +38,12 @@ func connect(t *testing.T, api http.Handler) func(tool string, args map[string]a
 	var names []string
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
-			t.Errorf("%s is not read-only", tool.Name)
+		if writes := tool.Name == "claim_task" || tool.Name == "release_task"; tool.Annotations == nil || tool.Annotations.ReadOnlyHint == writes {
+			t.Errorf("%s: %+v", tool.Name, tool.Annotations)
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"environments", "findings", "fix_task", "fix_tasks", "repo", "summary", "workload"}; !slices.Equal(names, want) {
+	if want := []string{"claim_task", "environments", "findings", "fix_task", "fix_tasks", "release_task", "repo", "summary", "workload"}; !slices.Equal(names, want) {
 		t.Errorf("tools %v", names)
 	}
 	return func(tool string, args map[string]any) (string, bool) {
@@ -75,6 +76,19 @@ func TestTools(t *testing.T) {
 	mux.HandleFunc("GET /api/v1/workloads/{cluster}/{namespace}/{kind}/{name}", golden("workload.json"))
 	mux.HandleFunc("GET /api/v1/fix-tasks", golden("fix-tasks.json"))
 	mux.HandleFunc("GET /api/v1/fix-tasks/{id}", golden("fix-task.json"))
+	theirs := map[string]any{"by": "bob", "via": "agent", "expiresAt": "2099-01-01T00:00:00Z"}
+	mux.HandleFunc("POST /api/v1/fix-tasks/{id}/claim", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		switch {
+		case r.PathValue("id") == "fx_00000000000000aa":
+			answer(w, 409, map[string]any{"error": "already claimed by bob", "claim": theirs})
+		case string(raw) == `{"pullRequest":"https://github.com/acme/gitops/pull/1"}`:
+			answer(w, 200, map[string]any{"claim": map[string]any{"by": "alice", "pullRequest": "https://github.com/acme/gitops/pull/1", "expiresAt": "2099-01-01T00:00:00Z"}})
+		default:
+			t.Errorf("body %s", raw)
+		}
+	})
+	mux.HandleFunc("POST /api/v1/fix-tasks/{id}/release", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, map[string]any{"id": "x"}) })
 	mux.HandleFunc("GET /api/v1/repos/acme/gone", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 404, map[string]string{"error": "nothing runs from this repository"})
 	})
@@ -101,6 +115,9 @@ func TestTools(t *testing.T) {
 		{"workload", map[string]any{"workload": "prod-1/analytics/CronJob/nightly-export"}, "/api/v1/workloads/prod-1/analytics/CronJob/nightly-export", []string{`"distroEol":true`, `"fix":"not-fixed"`}},
 		{"findings", map[string]any{"query": "x/net", "severity": "Critical", "fixable": true}, "/api/v1/findings?fixable=1&limit=100&q=x%2Fnet&severity=Critical", []string{
 			`"fix":"1.5.0 -> 1.9.0, 1.6.0 -> 1.9.0, 1.7.0 -> 1.9.0"`, `"alreadyFixedIn":["dev","test"]`, `"epss":"0.005"`}},
+		{"claim_task", map[string]any{"id": "fx_ef67e89a28b64f9a", "pull_request": "https://github.com/acme/gitops/pull/1"}, "/api/v1/fix-tasks/fx_ef67e89a28b64f9a/claim",
+			[]string{"Claimed by alice, pull request https://github.com/acme/gitops/pull/1, until 2099-01-01T00:00:00Z"}},
+		{"release_task", map[string]any{"id": "fx_ef67e89a28b64f9a"}, "/api/v1/fix-tasks/fx_ef67e89a28b64f9a/release", []string{"Released."}},
 	} {
 		asked = ""
 		text, ok := call(tc.tool, tc.args)
@@ -114,12 +131,19 @@ func TestTools(t *testing.T) {
 		}
 	}
 
+	if text, ok := call("claim_task", map[string]any{"id": "fx_00000000000000aa"}); ok || !strings.Contains(text, "already claimed by bob") {
+		t.Errorf("claimed by somebody else: %v %s", ok, text)
+	}
+	if got := (apiTask{Claim: &claim{By: "bob", Via: "agent", ExpiresAt: "tomorrow"}}).compact().Claimed; got != "by bob (agent), until tomorrow" {
+		t.Errorf("%s", got)
+	}
+
 	// Refused before anything is asked.
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
 	}{
-		{"fix_task", nil}, {"fix_task", map[string]any{"id": "../meta"}}, {"fix_task", map[string]any{"id": "fx_EF67E89A28B64F9A"}},
+		{"fix_task", nil}, {"fix_task", map[string]any{"id": "../meta"}}, {"claim_task", map[string]any{"id": "../../exceptions/1/revoke?"}}, {"release_task", map[string]any{"id": ""}}, {"fix_task", map[string]any{"id": "fx_EF67E89A28B64F9A"}},
 		{"fix_tasks", map[string]any{"environment": "prod"}}, {"fix_tasks", map[string]any{"urgent": "yes"}},
 		{"repo", map[string]any{"repo": "checkout"}}, {"repo", map[string]any{"repo": ""}}, {"workload", map[string]any{"workload": "prod-1/checkout"}},
 		{"workload", map[string]any{"workload": "../../../meta"}}, {"workload", map[string]any{"workload": "a//b/c"}}, {"nope", nil},

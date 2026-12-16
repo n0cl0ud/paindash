@@ -318,6 +318,10 @@ the package, its installed versions and the fix of your release line
 ones, the cluster shows when the environment has several); and the promotion hint or the exception
 note. The live feed sits on the right.
 
+**Pull requests** shows the same work grouped into the [pull requests to open](api.md#fix-tasks), one per
+repository or per image: take one with **I'm on it**, copy its prompt for a coding agent, or see who works
+on it. An agent that reserves its task, or opens its pull request, shows there too.
+
 ### Workloads
 
 ![Workloads](screenshots/workloads.png)

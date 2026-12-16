@@ -266,12 +266,31 @@ type User struct {
 	Groups []string `json:"groups"`
 	// CanEdit: may record and revoke exceptions (PAINDASH_EDITOR_GROUPS).
 	CanEdit bool `json:"canEdit"`
-	// Token: a script or an agent, with an API token of that user.
-	Token bool `json:"-"`
+	// Token: a script or an agent, with the API token of that user named
+	// TokenName. Claims: it may claim fix tasks.
+	Token     bool   `json:"-"`
+	TokenName string `json:"-"`
+	Claims    bool   `json:"-"`
 }
 
-// APIToken lets a script read /api/v1 in the name of its owner. Its text is
-// not kept.
+// FixClaim tells who works on a fix task, the pull request to make in Repo. It
+// lasts as long as one of the Places it was made for.
+type FixClaim struct {
+	Env, Kind, Repo, Image string
+	Places                 []string // cluster/namespace/kind/name/container@digest
+	By, Via                string   // the user, and the name of their API token
+	PullRequest            string
+	At, ExpiresAt          time.Time
+}
+
+// Concerns reports whether the claim was made for the work of t.
+func (c FixClaim) Concerns(t FixClaim) bool {
+	return c.Env == t.Env && c.Kind == t.Kind && c.Repo == t.Repo && c.Image == t.Image &&
+		slices.ContainsFunc(c.Places, func(p string) bool { return slices.Contains(t.Places, p) })
+}
+
+// APIToken lets a script use /api/v1 in the name of its owner. Its text is not
+// kept.
 type APIToken struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
@@ -279,9 +298,10 @@ type APIToken struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  time.Time  `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
-	Mode       string     `json:"-"` // PAINDASH_AUTH it was made with: worthless in another
-	Groups     []string   `json:"-"` // of the owner when it was made
-	Account    string     `json:"-"` // local: fingerprint of the account
+	Claims     bool       `json:"claims"` // may claim fix tasks, besides reading
+	Mode       string     `json:"-"`      // PAINDASH_AUTH it was made with: worthless in another
+	Groups     []string   `json:"-"`      // of the owner when it was made
+	Account    string     `json:"-"`      // local: fingerprint of the account
 }
 
 type Meta struct {

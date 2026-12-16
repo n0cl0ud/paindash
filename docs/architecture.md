@@ -607,6 +607,7 @@ matched by value, without a foreign key. Deleting an image cascades to its findi
 | `history` | headline numbers per environment over time |
 | `history_facts` | what those numbers are made of, as validity intervals, to recount any scope |
 | `secrets`, `revoked_sessions` | the key of the session cookies, unless it comes from a file; the sessions signed out, until their expiry |
+| `fix_claims` | who works on which fix task, and its pull request, until it expires |
 | `api_tokens` | hash, owner, groups and expiry of the API tokens; deleted when revoked, or a week after their expiry |
 | `state` | `inventory_last_sync`, `vulndb_built_at`, `vulndb_checked_at`, `kev_loaded`, `initial_scan_done`, `match_rules_version`, `exposure_available`, `history_exception_markers_pruned` |
 
@@ -753,7 +754,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
     `PAINDASH_PUBLIC_URL` only (`Origin`, `Sec-Fetch-Site`), and redirects after sign-in stay on
     the site.
   - API tokens: `pd_` and 200 random bits, kept as a SHA-256 hash, 90 days at most, 20 per user. The
-    middleware only lets them `GET` under `/api/v1/`, and the write handlers refuse them again. The
+    middleware only lets them `GET` under `/api/v1/`, and `POST` the claim of a fix task when their owner
+    allowed it; the other write handlers refuse them again. The
     owner's groups are checked at each use, and in `local` mode their account too. A token never
     falls back on a session cookie, nor works in another mode. A client gets its own through the
     browser of its user: a code, valid once and for 2 minutes, goes to a loopback address, and is only
