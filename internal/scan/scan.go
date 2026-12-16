@@ -182,13 +182,37 @@ func truncate(s string, n int) string {
 var (
 	ansi     = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	urlQuery = regexp.MustCompile(`(https?://[^\s?"']+)\?[^\s"']*[^\s"':,.)]`)
+	// user:password@ in a URL.
+	urlUser = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+@`)
+	// Tokens that name themselves: JWTs, GitHub, GitLab and Docker Hub tokens.
+	knownToken = regexp.MustCompile(`\beyJ[\w-]{8,}(\.[\w-]+){1,2}|\b(gh[a-z]_|github_pat_|glpat-|dckr_pat_)[\w-]{10,}`)
+	// What follows an authentication scheme or the name of a secret.
+	password = regexp.MustCompile(`(?i)(passw(?:or)?d["']?\s*[:=]\s*["']?)[^\s"',;]+`)
+	secret   = regexp.MustCompile(`(?i)((?:\b(?:bearer|basic)\s+|(?:token|secret|auth(?:orization)?|api[_-]?key|credentials?)["']?\s*[:=]\s*["']?))([A-Za-z0-9._~+/=-]{8,})`)
 )
 
-// Redact drops URL query strings from scanner output before it is stored and
-// shown: registry blob redirects are pre-signed URLs (X-Amz-Credential,
-// X-Amz-Security-Token, X-Amz-Signature...).
+// Redact drops the credentials a registry client can print from scanner
+// output, before it is stored and shown to every reader: URL query strings
+// (registry blob redirects are pre-signed: X-Amz-Credential, X-Amz-Signature...),
+// passwords in URLs, bearer and basic tokens, and values named as secrets.
 func Redact(s string) string {
-	return urlQuery.ReplaceAllString(s, "$1?…")
+	s = urlQuery.ReplaceAllString(s, "$1?…")
+	s = urlUser.ReplaceAllString(s, "$1…@")
+	s = knownToken.ReplaceAllString(s, "…")
+	s = password.ReplaceAllString(s, "$1…")
+	return secret.ReplaceAllStringFunc(s, func(m string) string {
+		p := secret.FindStringSubmatch(m)
+		if !random(p[2]) {
+			return m
+		}
+		return p[1] + "…"
+	})
+}
+
+// random tells an encoded secret from a word ("anonymous token: unexpected
+// status", "Basic credentials"): it has digits, or mixes cases.
+func random(s string) bool {
+	return strings.ContainsAny(s, "0123456789") || s[1:] != strings.ToLower(s[1:]) && s != strings.ToUpper(s)
 }
 
 func tail(s string, n int) string {

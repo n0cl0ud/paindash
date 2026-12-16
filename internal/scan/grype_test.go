@@ -87,4 +87,28 @@ func TestRedact(t *testing.T) {
 	if got != `GET https://prod-us-east-1-starport-layer-bucket.s3.us-east-1.amazonaws.com/abc/def?…: 403 Forbidden` {
 		t.Errorf("Redact = %s", got)
 	}
+	// What a registry client can print, and what must stay readable. TOKEN and
+	// JWT stand for secrets, kept out of the source for the secret scanners.
+	token := strings.Repeat("a1B2c3D4", 5)
+	fill := strings.NewReplacer("TOKEN", token, "JWT", "eyJ"+token+".eyJ"+token+"."+token).Replace
+	for in, want := range map[string]string{
+		`GET https://robot:hunter2@registry.example/v2/: 401`:             `GET https://…@registry.example/v2/: 401`,
+		`Authorization: Bearer JWT`:                                       `Authorization: Bearer …`,
+		`header "authorization: basic TOKEN==" refused`:                   `header "authorization: basic …" refused`,
+		`got JWT from the registry`:                                       `got … from the registry`,
+		`{"token":"TOKEN","expires_in":300}`:                              `{"token":"…","expires_in":300}`,
+		`{"auths":{"ghcr.io":{"auth":"TOKEN="}}}`:                         `{"auths":{"ghcr.io":{"auth":"…"}}}`,
+		`identitytoken=TOKEN client_secret: TOKEN`:                        `identitytoken=… client_secret: …`,
+		`login failed for robot, password: hunter, retrying`:              `login failed for robot, password: …, retrying`,
+		`denied for ghp_TOKEN`:                                            `denied for …`,
+		`failed to fetch anonymous token: unexpected status: 403`:         `failed to fetch anonymous token: unexpected status: 403`,
+		`no basic auth credentials`:                                       `no basic auth credentials`,
+		`WWW-Authenticate: Bearer realm="https://ghcr.io/token"`:          `WWW-Authenticate: Bearer realm="https://ghcr.io/token"`,
+		`invalid credentials: UNAUTHORIZED: authentication required`:      `invalid credentials: UNAUTHORIZED: authentication required`,
+		`no child with platform linux/amd64 in index r@sha256:9f86d08188`: `no child with platform linux/amd64 in index r@sha256:9f86d08188`,
+	} {
+		if got := Redact(fill(in)); got != want {
+			t.Errorf("Redact(%s)\n got %s\nwant %s", in, got, want)
+		}
+	}
 }
