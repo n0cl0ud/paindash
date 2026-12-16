@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/package-release <version> <image@sha256:digest> <directory>
+# =============================================================================
+# Writes what a release carries besides the image, with the image pinned by
+# digest (the sources cannot name it: it is only known once built):
+#   paindash-<version>.tgz    the Helm chart
+#   paindash-<version>.yaml   the plain manifests
+# Fails when the version of the sources is not the one released.
+#
+# Needs the `docker` CLI only.
+# =============================================================================
+
+HELM=helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e
+
+if [[ $# -ne 3 || ! $2 =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]]; then
+  echo "Usage: $0 <version> <image@sha256:digest> <directory>" >&2
+  exit 2
+fi
+version="$1" image="${2%%@*}" digest="${2#*@}"
+mkdir -p "$3"
+out=$(cd "$3" && pwd)
+cd "$(dirname "$0")/.."
+
+for field in "version: ${version}" "appVersion: \"${version}\""; do
+  if ! grep -qxF "${field}" deploy/helm/paindash/Chart.yaml; then
+    echo "✗ Chart.yaml does not say ${field}" >&2
+    exit 1
+  fi
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
+
+# replace <file> <sed expression> <line it must give, once>
+replace() {
+  sed -i.bak -E "$2" "$1" && rm "$1.bak"
+  if [[ $(grep -cxF -- "$3" "$1") -ne 1 ]]; then
+    echo "✗ ${1##*/}: expected one line: $3" >&2
+    exit 1
+  fi
+}
+
+cp -r deploy/helm/paindash "${tmp}/paindash"
+replace "${tmp}/paindash/values.yaml" "s|^  digest: \"\"$|  digest: \"${digest}\"|" "  digest: \"${digest}\""
+tar -C "${tmp}" -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -euc '
+  mkdir /tmp/charts && cd /tmp/charts && tar -xf -
+  helm package paindash >&2
+  cat paindash-*.tgz' > "${out}/paindash-${version}.tgz"
+
+cp deploy/kubernetes/paindash.yaml "${tmp}/manifests.yaml"
+pinned="        image: ${image}:${version}@${digest}"
+replace "${tmp}/manifests.yaml" "s|^ +image: ${image}:.*$|${pinned}|" "${pinned}"
+cp "${tmp}/manifests.yaml" "${out}/paindash-${version}.yaml"
+
+echo "✓ ${out}/paindash-${version}.tgz and .yaml, with ${image}@${digest}" >&2

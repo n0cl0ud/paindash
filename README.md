@@ -83,7 +83,7 @@ Then open http://localhost:8080.
 
 - Sign in through Pomerium, your OpenID Connect provider or local accounts; read-only users.
 - Several clusters and environments in one instance, told apart by series labels.
-- A Helm chart and plain manifests; amd64 and arm64 images with SLSA provenance and an SBOM.
+- A Helm chart and plain manifests; signed amd64 and arm64 images with SLSA provenance and an SBOM.
 
 <table>
   <tr>
@@ -166,7 +166,7 @@ auth:
   editorGroups: [security]             # may record exceptions; the others read
 ```
 
-**3. Install the chart**, from a clone of this repository:
+**3. Install the chart** published with each release, signed, which pulls the image by digest:
 
 ```sh
 kubectl create namespace paindash
@@ -174,11 +174,13 @@ kubectl -n paindash create secret generic paindash-db \
   --from-literal=url="$DATABASE_URL"
 kubectl -n paindash create secret generic paindash-oidc \
   --from-literal=client-secret="$CLIENT_SECRET"
-helm install paindash deploy/helm/paindash -n paindash -f values.yaml
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.1.3 \
+  -n paindash -f values.yaml
 ```
 
 Route your public URL to the `paindash` Service, port 8080 (`ingress.enabled` creates an
-Ingress). Port 9090 serves `/metrics` without authentication: keep it internal.
+Ingress). `/metrics` has its own Service, `paindash-metrics`, without authentication: keep it
+internal.
 
 Local accounts, Pomerium, private registries, plain manifests and upgrades:
 [Deploying paindash](deploy/README.md). Every variable and its Helm value:
@@ -215,12 +217,11 @@ cd web && npm run dev    # UI with hot reload
 The UI is React, TypeScript and Tailwind, embedded in the Go binary. syft and grype are built from
 source, pinned to releases at least two weeks old. CI pins every action and image by digest and
 runs `go vet`, `go test -race`, govulncheck, `npm audit`, gitleaks, Trivy and actionlint; images
-are scanned before they are pushed. See [CONTRIBUTING.md](CONTRIBUTING.md); coding agents and new
+are scanned on each platform, then signed, before they are tagged. See [CONTRIBUTING.md](CONTRIBUTING.md); coding agents and new
 maintainers start with [CLAUDE.md](CLAUDE.md).
 
 Next on the [roadmap](ROADMAP.md): a Kubernetes API inventory source, Gateway API routes in the
-exposure, passkeys for local accounts, and signed images. paindash is maintained on a best-effort
-basis.
+exposure and passkeys for local accounts. paindash is maintained on a best-effort basis.
 
 ## License
 

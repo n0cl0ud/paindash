@@ -160,10 +160,20 @@ OCI `source` and `revision` labels, guessed from the image name otherwise (and f
 **Decision.** Ship: Prometheus source, Ingress/LB/Traefik exposure, Pomerium, OpenID Connect,
 local accounts or disabled auth, minimal Helm chart without bundled PostgreSQL, plain manifests,
 compose demo, multi-arch image.
-Defer: Kubernetes API source, Gateway API, oauth2-proxy headers, cosign signatures.
+Defer: Kubernetes API source, Gateway API, oauth2-proxy headers.
 **Why.** Each generalization built without real users would be subtly wrong; wait for their needs.
 
 ### 21. Multi-arch through cross-compilation
 **Decision.** Build stages run on the build platform; Go cross-compiles paindash, syft, grype and
 the ECR credential helper for the target platform.
 **Why.** Emulated arm64 builds of the scanners take far longer.
+
+### 22. Scan and sign what was pushed, then tag it
+**Decision.** Build once for both platforms, push by digest without a tag, scan each platform from the
+registry, sign the index with cosign (keyless), and only then point the tags to it. The chart of a
+release is packaged afterwards, with that digest.
+**Why.** Scanning one build and pushing another leaves a gap, and the arm64 image was never scanned.
+A tag is what people pull: it must not exist before the checks pass.
+**Implies.** A failed scan leaves an untagged image in the registry. The sources cannot name the digest
+of their own image: the published chart and manifests do, and the documentation follows after the
+release.

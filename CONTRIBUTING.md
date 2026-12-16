@@ -32,6 +32,23 @@ and pitfalls.
 - Never commit credentials, internal hostnames or real scan results: demo and test data use the
   fictitious `acme` org.
 
+## Releasing
+
+For maintainers. A release is a tag: CI builds the image once for both platforms, scans it, signs
+it, tags it, publishes the chart and drafts the GitHub release.
+
+1. `contribs/set-version 1.2.3`, then in `CHANGELOG.md` rename "Unreleased" to the version and
+   introduce it in a sentence. Merge it as "Bump the version to 1.2.3".
+2. `git tag -a v1.2.3 -m "paindash 1.2.3" && git push origin v1.2.3`.
+3. When the build is green, read the draft release (its notes come from `CHANGELOG.md`, see
+   `contribs/release-notes`), say what the upgrade changes, [verify](SECURITY.md#verifying-a-release)
+   the signatures, and publish it.
+4. `contribs/set-version 1.2.3 sha256:...` with the digest of the notes, so that the manifests and
+   the commands of the documentation name the image by digest. Merge it as "Pin the 1.2.3 image by
+   digest".
+
+A tag never moves: fix a bad release with the next one.
+
 ## Dependency updates
 
 Dependabot opens its pull requests on Monday; a maintainer goes through them every week. A pull

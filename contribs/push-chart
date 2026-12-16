@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/push-chart <chart.tgz> <registry/repository>
+# =============================================================================
+# Pushes a packaged chart to an OCI registry, with the credentials of the
+# `docker` CLI, and prints the digest it got there.
+#
+# Needs the `docker` CLI only. To try it on a local registry:
+#   docker run -d -p 5000:5000 registry:3
+#   PLAIN_HTTP=1 contribs/push-chart chart.tgz host.docker.internal:5000/charts
+# =============================================================================
+
+HELM=helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e
+
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 <chart.tgz> <registry/repository>" >&2
+  exit 2
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
+cp "$1" "${tmp}/chart.tgz"
+config="${DOCKER_CONFIG:-${HOME}/.docker}/config.json"
+if [[ -f ${config} ]]; then
+  cp "${config}" "${tmp}/config.json"
+else
+  echo '{}' > "${tmp}/config.json"
+fi
+
+# shellcheck disable=SC2016 # expanded in the container
+output=$(tar -C "${tmp}" -cf - chart.tgz config.json | docker run --rm -i -e PLAIN_HTTP --entrypoint sh "${HELM}" -euc '
+  mkdir /tmp/push && cd /tmp/push && tar -xf -
+  helm push chart.tgz "oci://$0" --registry-config config.json ${PLAIN_HTTP:+--plain-http} 2>&1' "$2")
+echo "${output}" >&2
+digest=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' <<< "${output}")
+if [[ -z ${digest} ]]; then
+  echo "✗ no digest in the output of helm push" >&2
+  exit 1
+fi
+echo "${digest}"

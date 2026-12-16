@@ -1,17 +1,22 @@
 ---
 name: Audit Docker Digests
 # Dependabot only tracks `:tag` changes, never `@sha256:` digest pins. This
-# monthly job fails when an image pinned in the Dockerfile, compose.yaml or a
-# workflow has been republished (security fixes) under the same tag.
+# monthly job re-pins the images republished (security fixes) under the same
+# tag, and opens a pull request with the result.
 #
-# Fix: contribs/audit-docker-digests --fix, review the diff, open a PR.
+# The token of a workflow cannot change workflow files: stale pins there fail
+# the job, to be fixed by hand with contribs/audit-docker-digests --fix.
+#
+# Opening the pull request needs "Allow GitHub Actions to create and approve
+# pull requests" (Settings > Actions > General); without it, the job pushes the
+# branch and fails with the link to open it. Either way the checks do not start
+# on a branch pushed by a workflow: close and reopen the pull request.
 on:
   schedule:
   - cron: '0 5 1 * *' # monthly, 1st at 05:00 UTC
   workflow_dispatch: {}
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}
@@ -22,14 +27,46 @@ jobs:
     name: Audit base image digests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write # the branch
+      pull-requests: write
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        persist-credentials: false
+        persist-credentials: true # pushes the branch
       timeout-minutes: 2
 
     # jq and docker buildx are preinstalled on ubuntu-24.04 runners.
-    - name: Run digest audit
-      run: contribs/audit-docker-digests --check --platform=linux/amd64
+    - name: Re-pin
+      run: contribs/audit-docker-digests --fix --platform=linux/amd64
       timeout-minutes: 5
+
+    - name: Open a pull request
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BRANCH: chore/docker-digests
+      run: |
+        failed=0
+        if ! git diff --quiet -- . ':!.github/workflows'; then
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add -- . ':!.github/workflows'
+          git commit -m "Re-pin the images republished under the same tag"
+          git push --force origin "$BRANCH"
+          if [[ -z $(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number') ]] && ! gh pr create \
+            --head "$BRANCH" --base "${GITHUB_REF_NAME}" \
+            --title "chore(docker): re-pin the images republished under the same tag" \
+            --body "Found by \`contribs/audit-docker-digests\`. Close and reopen this pull request to start its checks."; then
+            echo "::error::open the pull request by hand: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${BRANCH}?expand=1"
+            failed=1
+          fi
+        fi
+        if ! git diff --quiet -- .github/workflows; then
+          git --no-pager diff -- .github/workflows
+          echo "::error::stale pins in workflow files, which this job cannot change: run contribs/audit-docker-digests --fix and open a pull request"
+          failed=1
+        fi
+        exit "$failed"
+      timeout-minutes: 2

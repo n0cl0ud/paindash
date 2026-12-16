@@ -14,7 +14,6 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
   hash) with user verification, enrolled after a fresh sign-in or through a short-lived invitation
   (`paindash passkey invite`); `*` in front of a hash keeps locking the account, passkeys included.
   Identity providers and Pomerium already offer passkeys in the other modes.
-- **Signed images** (cosign keyless) on top of the SLSA provenance and SBOM already attached.
 - **Alerting**: ship example PrometheusRules for the `/metrics` series (new KEV on an
   internet-facing workload, stale vulnerability DB, stale inventory).
 - **Dependabot alerts ingestion**, to cross-check source-level alerts with what runs.
@@ -36,10 +35,10 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 
 ## Maintenance
 
-- **syft and grype**: bump only to releases at least two weeks old (`tools/README.md`); Dependabot
-  opens the PRs.
+- **syft, grype and the ECR credential helper**: bump only to releases at least two weeks old
+  (`tools/README.md`); Dependabot opens the PRs after that delay.
 - **Node**: the build image follows the active LTS; move `node` and `@types/node` majors by hand when
   the next LTS lands (Dependabot ignores their majors).
-- **grype's Go dependencies**: some advisories (e.g. on `github.com/docker/docker`) have no fixed
-  version under that module path; check reachability with `govulncheck -mode=binary` on the built
-  grype before dismissing them.
+- **The scanners' Go dependencies**: CI runs govulncheck on the built binaries
+  (`contribs/audit-scanners`). An advisory without a fixed version goes to
+  `tools/accepted-vulns.txt` only when paindash never runs the vulnerable code.

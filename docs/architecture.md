@@ -703,8 +703,9 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 - **Prompt injection.** Scanner-extracted strings are sanitized and fenced as data in fix prompts;
   advisory texts are left out.
 - **Supply chain.** syft and grype are built from pinned sources; base images and CI actions are
-  pinned by digest; images are scanned before they are pushed and carry SLSA provenance and an
-  SBOM.
+  pinned by digest. The image is built once for both platforms and pushed without a tag; what was
+  pushed is scanned on each platform, signed, and only then tagged. It carries SLSA provenance and
+  an SBOM ([verifying a release](../SECURITY.md#verifying-a-release)).
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 

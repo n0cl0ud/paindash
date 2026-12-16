@@ -36,9 +36,29 @@ The latest release.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on port 9090 without
   authentication, on a Service of their own that stays inside the cluster: never route it. The
   chart's optional NetworkPolicy closes it to everyone but your Prometheus.
-- **Supply chain.** syft and grype are built from pinned sources; every base image and CI action is
-  pinned by digest; images are scanned before they are pushed and carry SLSA provenance and an
-  SBOM.
+- **Supply chain.** syft, grype and the ECR credential helper are built from pinned sources; every
+  base image and CI action is pinned by digest. CI scans the image on each platform, then signs it,
+  before any tag points to it; it carries SLSA provenance and an SBOM.
 - **Runtime image.** Chainguard static (Wolfi): no shell, no package manager, no libc, a CA bundle
   that follows Mozilla's. It runs as UID 10001 with a read-only root filesystem (chart and
   manifests); to look inside the pod, attach an ephemeral container with `kubectl debug`.
+
+## Verifying a release
+
+The image and the Helm chart are signed by the workflow that built them, without a key to
+distribute: the certificate names the workflow and the tag it ran for. With
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3:
+
+```sh
+VERSION=0.1.3
+for artifact in paindash:$VERSION charts/paindash:$VERSION; do
+  cosign verify ghcr.io/n0cl0ud/$artifact \
+    --certificate-identity=https://github.com/n0cl0ud/paindash/.github/workflows/docker.yml@refs/tags/v$VERSION \
+    --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+done
+```
+
+The first signed release is 0.1.3. The digest printed is the one to deploy: `image.digest` in the
+chart, already set in the published one. The provenance and the SBOM are attached to the image:
+`docker buildx imagetools inspect ghcr.io/n0cl0ud/paindash:$VERSION --format '{{json .Provenance}}'`
+(or `.SBOM`).

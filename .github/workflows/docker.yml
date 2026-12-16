@@ -1,8 +1,10 @@
 ---
 name: Docker Push
-# Every push to main and every v* tag: verify.yml gate, then build, Trivy gate,
-# push to ghcr.io/<owner>/<repo> for linux/amd64 and linux/arm64.
-# Tags: main -> short commit sha and "main"; v1.2.3 -> "1.2.3" and "latest".
+# Every push to main and every v* tag: verify.yml gate, then one multi-arch
+# build, pushed to ghcr.io/<owner>/<repo> without a tag, scanned there on each
+# platform, signed, and only then tagged:
+#   main   -> short commit sha and "main"
+#   v1.2.3 -> "1.2.3" and "latest", then the Helm chart and a draft release
 on:
   push:
     branches: [main]
@@ -19,12 +21,16 @@ on:
 
 permissions: {}
 
+# One run at a time per branch or tag. A newer push to main replaces the run in
+# progress; a push to main never cancels the build of a release.
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 env:
   TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.9.0 # see verify.yml before bumping
+  COSIGN_VERSION: v3.1.6
 
 jobs:
 
@@ -39,10 +45,15 @@ jobs:
     name: Docker Push
     runs-on: ubuntu-24.04
     needs: [verify]
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+      id-token: write # keyless signature
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      version: ${{ steps.vars.outputs.tag }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +64,7 @@ jobs:
     # Reproducible layer timestamps: buildx stamps files with the commit date
     # instead of the build time.
     - name: Set image, tags and SOURCE_DATE_EPOCH from the commit
+      id: vars
       run: |
         epoch=$(git log -1 --pretty=%ct)
         if [[ $GITHUB_REF == refs/tags/v* ]]; then
@@ -60,13 +72,18 @@ jobs:
         else
           tag=${GITHUB_SHA::7} extra=main
         fi
+        image="ghcr.io/${GITHUB_REPOSITORY,,}"
         {
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=$image"
           echo "TAG=$tag"
           echo "EXTRA_TAG=$extra"
           echo "SOURCE_DATE_EPOCH=$epoch"
           echo "IMAGE_CREATED=$(date -u -d @"$epoch" +%Y-%m-%dT%H:%M:%SZ)"
         } >> "$GITHUB_ENV"
+        {
+          echo "image=$image"
+          echo "tag=$tag"
+        } >> "$GITHUB_OUTPUT"
       timeout-minutes: 1
 
     - name: Login to GitHub Container Registry
@@ -89,12 +106,14 @@ jobs:
       uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       timeout-minutes: 2
 
-    # Built into the local docker store (no attestations possible there) so
-    # trivy can gate it before anything reaches the registry.
-    - name: Build docker image
+    # Both platforms (arm64 cross-compiled, see the Dockerfile), with SLSA
+    # provenance and an SBOM attached to the index. Pushed by digest: what the
+    # next steps check is exactly what gets tagged, and nobody pulls it before.
+    - name: Build and push, without a tag
+      id: build
       run: |
         docker buildx build . \
-          --tag "${IMAGE}:${TAG}" \
+          --platform linux/amd64,linux/arm64 \
           --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
           --label org.opencontainers.image.version="${TAG}" \
           --label org.opencontainers.image.revision="${GITHUB_SHA}" \
@@ -102,41 +121,123 @@ jobs:
           --label org.opencontainers.image.licenses=Apache-2.0 \
           --cache-from type=gha,scope=paindash \
           --cache-to type=gha,mode=max,scope=paindash \
-          --load
-      timeout-minutes: 20
-
-    - name: Trivy scan (image)
-      run: |
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${{ env.TRIVY }} image \
-          --scanners vuln,secret --severity CRITICAL,HIGH --ignore-unfixed \
-          --exit-code 1 "${IMAGE}:${TAG}"
-      timeout-minutes: 10
-
-    # Same build for both platforms (amd64 replayed from the builder's cache,
-    # arm64 cross-compiled, see the Dockerfile), straight to the registry with
-    # SLSA provenance and an SBOM attached to the image index.
-    - name: Push docker image
-      run: |
-        docker buildx build . \
-          --platform linux/amd64,linux/arm64 \
-          --tag "${IMAGE}:${TAG}" \
-          --tag "${IMAGE}:${EXTRA_TAG}" \
-          --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
-          --label org.opencontainers.image.version="${TAG}" \
-          --label org.opencontainers.image.revision="${GITHUB_SHA}" \
-          --label org.opencontainers.image.created="${IMAGE_CREATED}" \
-          --label org.opencontainers.image.licenses=Apache-2.0 \
-          --cache-from type=gha,scope=paindash \
           --attest type=provenance,mode=max \
           --attest type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 \
-          --metadata-file /tmp/build-metadata.json \
-          --push
-        digest=$(jq -r '."containerimage.digest"' /tmp/build-metadata.json)
+          --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
+          --metadata-file /tmp/build-metadata.json
+        digest=$(jq -er '."containerimage.digest"' /tmp/build-metadata.json)
+        echo "DIGEST=${digest}" >> "$GITHUB_ENV"
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+      timeout-minutes: 20
+
+    - name: Trivy scan (each platform, as pushed)
+      run: |
+        for platform in linux/amd64 linux/arm64; do
+          docker run --rm -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" ${{ env.TRIVY }} image \
+            --image-src remote --platform "$platform" \
+            --scanners vuln,secret --severity CRITICAL,HIGH --ignore-unfixed \
+            --exit-code 1 "${IMAGE}@${DIGEST}"
+        done
+      timeout-minutes: 10
+
+    - name: Setup Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+      timeout-minutes: 3
+
+    - name: Vulnerability audit (govulncheck on syft and grype)
+      run: |
+        go install "${GOVULNCHECK}"
+        contribs/audit-scanners "${IMAGE}@${DIGEST}"
+      timeout-minutes: 5
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: ${{ env.COSIGN_VERSION }}
+      timeout-minutes: 2
+
+    # Keyless: the certificate names this workflow and the ref it ran for, see
+    # SECURITY.md to verify it.
+    - name: Sign the image
+      run: cosign sign --yes "${IMAGE}@${DIGEST}"
+      timeout-minutes: 3
+
+    # A carbon copy of the index: the tags have the digest checked above.
+    - name: Tag the image
+      run: |
+        docker buildx imagetools create --tag "${IMAGE}:${TAG}" --tag "${IMAGE}:${EXTRA_TAG}" "${IMAGE}@${DIGEST}"
+        tagged=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{.Manifest.Digest}}')
+        if [[ $tagged != "$DIGEST" ]]; then
+          echo "::error::${IMAGE}:${TAG} is ${tagged}, not ${DIGEST}"
+          exit 1
+        fi
         {
           echo "### ${IMAGE}:${TAG}"
           echo
           echo '```sh'
-          echo "helm upgrade --install paindash deploy/helm/paindash --set image.tag=${TAG} --set image.digest=${digest}"
+          echo "helm upgrade --install paindash deploy/helm/paindash --set image.tag=${TAG} --set image.digest=${DIGEST}"
           echo '```'
         } >> "$GITHUB_STEP_SUMMARY"
-      timeout-minutes: 10
+      timeout-minutes: 2
+
+  # -- releases only -----------------------------------------------------------
+
+  release:
+    name: Chart and draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    needs: [docker-push]
+    timeout-minutes: 15
+    permissions:
+      contents: write # draft release
+      packages: write # chart
+      id-token: write # keyless signature
+    env:
+      IMAGE: ${{ needs.docker-push.outputs.image }}
+      VERSION: ${{ needs.docker-push.outputs.version }}
+      DIGEST: ${{ needs.docker-push.outputs.digest }}
+    steps:
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+      timeout-minutes: 2
+
+    # The chart and the plain manifests, with the digest of the image.
+    - name: Package
+      run: contribs/package-release "${VERSION}" "${IMAGE}@${DIGEST}" dist
+      timeout-minutes: 2
+
+    - name: Login to GitHub Container Registry
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      timeout-minutes: 2
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: ${{ env.COSIGN_VERSION }}
+      timeout-minutes: 2
+
+    - name: Publish and sign the chart
+      run: |
+        charts="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+        digest=$(contribs/push-chart "dist/paindash-${VERSION}.tgz" "${charts}")
+        cosign sign --yes "${charts}/paindash@${digest}"
+      timeout-minutes: 5
+
+    # A draft: a maintainer reads it, completes it and publishes it.
+    - name: Draft the GitHub release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        contribs/release-notes "${VERSION}" "${IMAGE}@${DIGEST}" > notes.md
+        gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
+          --title "paindash ${VERSION}" --notes-file notes.md dist/*
+      timeout-minutes: 2

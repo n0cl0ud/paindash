@@ -34,7 +34,11 @@
   scrape configuration that names the Service must follow; the chart's ServiceMonitor does.
 - Chart: optional NetworkPolicy (`networkPolicy`), and a schema that refuses unknown or mistyped
   values.
-- CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy.
+- **Releases:** the image is built once for both platforms, scanned on each as pushed (arm64 was not),
+  signed with cosign, and only then tagged. The Helm chart is published and signed too
+  (`oci://ghcr.io/n0cl0ud/charts/paindash`), and pulls the image by digest.
+- CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy, and every
+  month opens a pull request that re-pins the images republished under the same tag.
 
 ## 0.1.2
 

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/release-notes <version> <image@sha256:digest>
+# =============================================================================
+# Prints the notes of a release, in Markdown: its section of CHANGELOG.md (the
+# introduction first, the list of changes last) and, in between, the image by
+# digest and how to verify it, install it and upgrade.
+# =============================================================================
+
+if [[ $# -ne 2 || ! $2 =~ ^[^/@]+/[^/@]+/[^@]+@sha256:[0-9a-f]{64}$ ]]; then
+  echo "Usage: $0 <version> <registry/owner/name@sha256:digest>" >&2
+  exit 2
+fi
+version="$1" image="${2%%@*}" digest="${2#*@}"
+owner=$(cut -d/ -f2 <<< "${image}")
+repo="https://github.com/${image#*/}"
+cd "$(dirname "$0")/.."
+
+# The section, with its wrapped lines joined: GitHub keeps line breaks in the
+# notes of a release.
+section=$(awk -v version="${version}" '
+  function flush() { if (line != "") print line; line = "" }
+  /^## / { if (on) exit; on = ($2 == version); next }
+  !on { next }
+  /^$/ { flush(); print ""; next }
+  /^- / { flush(); line = $0; next }
+  { sub(/^ +/, ""); line = (line == "" ? $0 : line " " $0) }
+  END { flush() }' CHANGELOG.md)
+if [[ -z ${section//[[:space:]]/} ]]; then
+  echo "✗ CHANGELOG.md has no section ${version}" >&2
+  exit 1
+fi
+intro=$(sed '/^- /,$d' <<< "${section}" | sed '/./,$!d')
+changes=$(sed -n '/^- /,$p' <<< "${section}")
+
+cat << NOTES
+${intro}
+
+## Container image
+
+One multi-platform image for **linux/amd64** and **linux/arm64**, with build provenance and an SBOM attached. \`latest\` points to it too. By digest:
+
+\`\`\`
+${image}:${version}@${digest}
+\`\`\`
+
+Each platform was scanned before the image was tagged, and the workflow that built it signed it. To verify it with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+\`\`\`sh
+cosign verify ${image}@${digest} \\
+  --certificate-identity=${repo}/.github/workflows/docker.yml@refs/tags/v${version} \\
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+\`\`\`
+
+## Install or upgrade
+
+\`\`\`sh
+helm upgrade --install paindash oci://ghcr.io/${owner}/charts/paindash --version ${version} -n paindash -f values.yaml
+\`\`\`
+
+This chart, and the chart and plain manifests attached below, pull the image by its digest. There are no down migrations: back up the database before upgrading.
+
+[Try it in one command](${repo}#try-it-in-one-command) · [Install on Kubernetes](${repo}/blob/v${version}/deploy/README.md) · [Configuration reference](${repo}/blob/v${version}/docs/configuration.md)
+
+## Changes
+
+${changes}
+NOTES

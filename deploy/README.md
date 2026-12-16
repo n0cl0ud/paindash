@@ -288,17 +288,20 @@ Add `--env=PAINDASH_ENVS=prod,staging,dev` when your environments are not prod, 
 `--env=PAINDASH_DEFAULT_ENV=prod` when the series carry no `env` label (a single Prometheus). A
 shorter `kubectl run --rm -i` loses the table when the pod ends before kubectl attaches to it.
 
-Then, from a clone of the repository:
+Then install the chart published with each release:
 
 ```sh
 kubectl create namespace paindash
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
-helm install paindash deploy/helm/paindash -n paindash -f values.yaml
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.1.3 \
+  -n paindash -f values.yaml
 ```
 
-The chart pulls the image by tag, its `appVersion`. To pull it by digest, add
-`--set image.digest=sha256:...` with the digest given in the
-[release notes](https://github.com/n0cl0ud/paindash/releases).
+That chart pulls the image by its digest. From a clone of the repository
+(`helm install paindash deploy/helm/paindash`), the image is pulled by tag, the chart's
+`appVersion`: add `--set image.digest=sha256:...` with the digest given in the
+[release notes](https://github.com/n0cl0ud/paindash/releases). To check that both come from this
+repository's CI, see [SECURITY.md](../SECURITY.md#verifying-a-release).
 
 Example `values.yaml`, several clusters behind Thanos, users signed in by Pomerium:
 
@@ -357,6 +360,9 @@ PersistentVolumeClaim, Deployment and the two Services (UI, metrics). Replace th
 kubectl apply -f deploy/kubernetes/paindash.yaml
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
 ```
+
+Each [release](https://github.com/n0cl0ud/paindash/releases) also carries this file with its image
+pinned by digest (`paindash-<version>.yaml`).
 
 The pod starts once the `paindash-db` Secret exists. Other settings are `PAINDASH_*` environment
 variables: see [Configuration](../docs/configuration.md).
@@ -546,7 +552,8 @@ Known limits:
 ## Upgrades
 
 ```sh
-helm upgrade paindash deploy/helm/paindash -n paindash -f values.yaml
+helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.1.3 \
+  -n paindash -f values.yaml
 ```
 
 > [!WARNING]

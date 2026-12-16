@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/set-version <version> [sha256:digest]
+# =============================================================================
+# Writes the version of a release everywhere the sources name it: the chart,
+# the UI, the plain manifests and the commands of the documentation.
+#   before the tag:    contribs/set-version 1.2.3
+#   once published:    contribs/set-version 1.2.3 sha256:...
+# The second one pins the image of the manifests and commands by the digest
+# given in the release notes. See "Releasing" in CONTRIBUTING.md.
+# =============================================================================
+
+if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! ${2:-} =~ ^(sha256:[0-9a-f]{64})?$ ]]; then
+  echo "Usage: $0 <version> [sha256:digest]" >&2
+  exit 2
+fi
+version="$1" pin="${2:+@$2}"
+cd "$(dirname "$0")/.."
+
+image=ghcr.io/n0cl0ud/paindash
+chart=oci://ghcr.io/n0cl0ud/charts/paindash
+
+# edit <file> <sed expression>...: at least one line must match.
+edit() {
+  local file="$1" expression
+  shift
+  for expression in "$@"; do
+    if ! sed -n -E "${expression}p" "${file}" | grep -q .; then
+      echo "✗ ${file}: nothing matches ${expression}" >&2
+      exit 1
+    fi
+    sed -i.bak -E "${expression}" "${file}" && rm "${file}.bak"
+  done
+}
+
+edit deploy/helm/paindash/Chart.yaml \
+  "s|^version: .*$|version: ${version}|" \
+  "s|^appVersion: .*$|appVersion: \"${version}\"|"
+edit web/package.json "s|^  \"version\": \".*\",$|  \"version\": \"${version}\",|"
+edit web/package-lock.json "/^  \"name\": \"paindash-web\"/,/^  \"lockfileVersion\"/s|^  \"version\": \".*\",$|  \"version\": \"${version}\",|"
+edit web/package-lock.json "/^    \"\": \{/,/^      \"dependencies\"/s|^      \"version\": \".*\",$|      \"version\": \"${version}\",|"
+edit deploy/kubernetes/paindash.yaml "s#${image}:[0-9][^@ ]*(@sha256:[0-9a-f]{64})?#${image}:${version}${pin}#"
+for doc in README.md deploy/README.md; do
+  edit "${doc}" \
+    "s#${image}:[0-9][^@ ]*(@sha256:[0-9a-f]{64})?#${image}:${version}${pin}#" \
+    "s#(${chart} --version )[0-9][^ ]*#\1${version}#"
+done
+
+if ! grep -qxF "## ${version}" CHANGELOG.md; then
+  echo "! CHANGELOG.md has no section ${version} yet" >&2
+fi
+echo "✓ ${version}${pin}" >&2

@@ -8,6 +8,11 @@ Demo mode: simulated clusters and scanner, fake CVEs (CVE-2099-*). Nothing real 
 The first start downloads the grype DB (~3 GB) before scanning the running images:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -f
 {{- end }}
+{{- if not .Values.image.digest }}
+
+The image is pulled by tag, which can move: pin it with image.digest, given in the release notes of
+{{ include "paindash.image" . }} and already set in the chart published with each release.
+{{- end }}
 {{- if eq .Values.auth.mode "disabled" }}
 
 WARNING: authentication is disabled. Anyone reaching port 8080 reads everything and records

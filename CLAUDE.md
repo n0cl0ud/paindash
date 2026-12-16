@@ -21,6 +21,8 @@ paindash scan <repo@sha256:…>                         # syft + grype on one im
 paindash hash-password                                # bcrypt hash for PAINDASH_USERS_FILE (local accounts)
 docker compose --profile demo up --build              # the demo, fully in containers
 contribs/check-chart                                  # Helm unit tests, lint, kubeconform (needs Docker only)
+contribs/audit-docker-digests --check                 # are the pinned images current? (--fix re-pins them)
+contribs/set-version 1.2.3 [sha256:…]                 # version everywhere; releases: see CONTRIBUTING.md
 ```
 
 The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`, or the embed fails.
