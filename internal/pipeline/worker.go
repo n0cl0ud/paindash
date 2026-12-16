@@ -21,6 +21,7 @@ import (
 // vulnerability DB is refreshed, so new CVEs show up without any redeploy.
 type Worker struct {
 	Scanner      scan.Scanner
+	Rules        string // the matching rules in use: when they change, every image is rematched
 	Store        *store.Store
 	Hub          *live.Hub
 	Emit         *Emitter
@@ -64,7 +65,7 @@ func (w *Worker) Run(ctx context.Context) {
 	// Other matching rules than the ones that produced the stored findings
 	// (e.g. false positives fixed in this release): the first refresh rematches
 	// every image.
-	rules, err := w.Store.SetMatchRules(ctx, scan.RulesVersion)
+	rules, err := w.Store.SetMatchRules(ctx, w.Rules)
 	if err != nil {
 		w.Log.Warn("matching rules", "err", err)
 	}

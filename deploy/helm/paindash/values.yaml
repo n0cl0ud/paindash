@@ -121,6 +121,12 @@ scanner:
   concurrency: ""
   # Grype DB mirror (grype db.update-url), for air-gapped clusters.
   grypeDbUrl: ""
+  # Packages that a project builds itself in the format of the distribution, to match on the
+  # project's version too, on top of the built-in ones (nginx, PostgreSQL, MySQL, MariaDB, MongoDB,
+  # Redis, Node.js). name: regular expression; marker: part of the maintainer, vendor or version of
+  # that build; cpes: vendor:product in the NVD.
+  #   - {name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}
+  upstreamPackages: []
 
 enrichment:
   # CISA KEV and FIRST EPSS enrichment; false removes that egress.

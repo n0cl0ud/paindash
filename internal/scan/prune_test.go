@@ -19,12 +19,16 @@ func TestPruneShadowedBinaries(t *testing.T) {
 	  ],
 	  "source": {"id": "s"}
 	}`
-	out, n, err := PruneShadowedBinaries([]byte(sbom))
+	d, err := decode([]byte(sbom))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
+	if n := d.pruneShadowedBinaries(); n != 1 || len(d.packages) != 3 {
 		t.Fatalf("dropped %d packages, want 1", n)
+	}
+	out, err := d.encode()
+	if err != nil {
+		t.Fatal(err)
 	}
 	var doc struct {
 		Artifacts []struct {
@@ -48,8 +52,13 @@ func TestPruneShadowedBinaries(t *testing.T) {
 		t.Errorf("ids=%s relationships=%d source=%v", ids, len(doc.Relationships), doc.Source)
 	}
 
-	same, n, err := PruneShadowedBinaries([]byte(`{"artifacts": []}`))
-	if err != nil || n != 0 || string(same) != `{"artifacts": []}` {
-		t.Errorf("no-op case: n=%d err=%v out=%s", n, err, same)
+	for _, nothing := range []string{`{"artifacts": []}`, `{"packages": [{"name": "spdx"}]}`} {
+		d, err := decode([]byte(nothing))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if same, err := d.encode(); d.pruneShadowedBinaries() != 0 || err != nil || string(same) != nothing {
+			t.Errorf("%s: %s %v", nothing, same, err)
+		}
 	}
 }

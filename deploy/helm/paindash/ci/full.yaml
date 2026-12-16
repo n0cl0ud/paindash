@@ -14,7 +14,10 @@ auth:
     jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
     audience: paindash.example.com
 registry: {pullSecret: regcred, ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]}
-scanner: {concurrency: 4, grypeDbUrl: "https://mirror.example.com/listing.json"}
+scanner:
+  concurrency: 4
+  grypeDbUrl: "https://mirror.example.com/listing.json"
+  upstreamPackages: [{name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}]
 enrichment: {enabled: false}
 fixPrompt: {githubOwners: [acme], gitopsRepo: acme/gitops}
 retention: 240h

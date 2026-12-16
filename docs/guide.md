@@ -161,6 +161,18 @@ one of the containers in view has such a match, whatever the other containers an
 Suspect findings are left out of the lists and of every count. "All vulnerabilities" says how many
 are hidden and shows them with **Show suspect**.
 
+### Packages built by their project
+
+Some projects publish their own packages for Debian, Ubuntu, Alpine or Red Hat: nginx.org,
+PostgreSQL's repositories, MySQL... Most official images use them. The advisories of the distribution
+only know its own builds: they say nothing of PostgreSQL 16 on a release that ships 15, or take
+nginx 1.25.3 for fixed because the distribution fixed its 1.22.1.
+
+paindash recognizes these packages by who built them, and also matches them with the CVEs of the
+project itself (from the NVD), on the project's version: `postgresql-16 16.1-1.pgdg120+1 → 16.5`.
+It knows nginx, PostgreSQL, MySQL, MariaDB, MongoDB, Redis and NodeSource's Node.js; others can be
+added with [`PAINDASH_UPSTREAM_PACKAGES`](configuration.md#scanning).
+
 ### Go binaries: the functions they link
 
 A Go module is compiled into a binary, but only the functions that the program can reach are kept.

@@ -14,6 +14,11 @@
   binaries are pulled and scanned again, once**, when no new image is waiting: they stay listed
   meanwhile. Their SBOMs take more room in the database, about 1 MB each for a large binary
   (`SYFT_GOLANG_CAPTURE_SYMBOLS`).
+- **Packages built by their project** (nginx.org, PostgreSQL's repositories, MySQL, MariaDB, MongoDB,
+  Redis, NodeSource) are now matched with the CVEs of the project too. The advisories of the
+  distributions do not cover them: the official image of PostgreSQL 16.1 had no finding on
+  PostgreSQL, it has 94. **Expect new findings on these images.** Others can be added with
+  `PAINDASH_UPSTREAM_PACKAGES` (`scanner.upstreamPackages`).
 - Fixes per installed version: the fix of one distribution release is no longer offered to a package
   of another. Findings without a fix say whether one is expected ("no fix yet"), excluded ("won't fix")
   or unknown.

@@ -59,6 +59,16 @@ Kubernetes cluster: its own components, Prometheus and a few common images).
 `SYFT_GOLANG_CAPTURE_SYMBOLS=extended-stdlib` keeps the functions of the standard library and
 `golang.org/x` only: 2 to 5 times less, for most of the benefit.
 
+### 25. Upstream builds matched on the version of the project
+**Decision.** Give grype, next to each package known to be built by its project rather than by the
+distribution, a twin that it matches by CPE on the project's version.
+**Why.** The advisories of a distribution describe its own builds. On the official images of
+PostgreSQL 16.1, MySQL 8.0.35 and MongoDB 7.0.4, grype reports nothing at all on the server: 94, 241
+and 113 vulnerabilities with the twin. A missed vulnerability is worse than a noisy one.
+**Implies.** A table to maintain, by name and builder, so that the distribution's builds (with
+backported fixes) are never matched this way. Only the server packages are in it: the CVEs cover the
+whole product.
+
 ## Data and serving
 
 ### 6. PostgreSQL only, single replica

@@ -7,6 +7,7 @@ tests:
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ENVS}}
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ENRICH}}
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_TRUSTED_PROXIES}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_UPSTREAM_PACKAGES}}
 - it: joins lists and maps
   set:
     envs: [prod, dev]
@@ -16,6 +17,13 @@ tests:
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ENVS, value: "prod,dev"}}
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_TRUSTED_PROXIES, value: "10.42.0.0/16,192.0.2.7"}}
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_INGRESS_CLASSES, value: "nginx=internet,private=internal"}}
+- it: gives the upstream-built packages as JSON
+  set:
+    scanner.upstreamPackages: [{name: "grafana(-enterprise)?", marker: grafana.com, cpes: ["grafana:grafana"]}]
+  asserts:
+  - contains:
+      path: "spec.template.spec.containers[0].env"
+      content: {name: PAINDASH_UPSTREAM_PACKAGES, value: '[{"cpes":["grafana:grafana"],"marker":"grafana.com","name":"grafana(-enterprise)?"}]'}
 - it: reads the database URL from its Secret, never in clear
   asserts:
   - contains:

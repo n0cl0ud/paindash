@@ -61,6 +61,7 @@ How each workload gets its exposure:
 | `PAINDASH_PULL_SECRET`<br><sub>`registry.pullSecret`</sub> | | a `.dockerconfigjson` file with the registry credentials (the chart mounts the Secret) |
 | `PAINDASH_ECR_REGISTRIES`<br><sub>`registry.ecrRegistries`</sub> | | Amazon ECR registries pulled with the pod's IAM role, through the ECR credential helper |
 | `PAINDASH_GRYPE_DB_URL`<br><sub>`scanner.grypeDbUrl`</sub> | grype's | vulnerability database listing, e.g. a mirror for air-gapped clusters |
+| `PAINDASH_UPSTREAM_PACKAGES`<br><sub>`scanner.upstreamPackages`</sub> | | more [packages built by their project](guide.md#packages-built-by-their-project), as JSON: `[{"name": "grafana", "marker": "grafana.com", "cpes": ["grafana:grafana"]}]`. `name` is a regular expression; `marker`, a part of the maintainer, vendor or version of these builds, can be left out when the name is enough; `cpes` are `vendor:product` in the NVD |
 | `PAINDASH_REMATCH_INTERVAL`<br><sub>`extraEnv`</sub> | `1h` | vulnerability database check; a new database rematches every running image |
 | `PAINDASH_SCAN_CONCURRENCY`<br><sub>`scanner.concurrency`</sub> | `2` | images scanned in parallel |
 | `PAINDASH_RETENTION`<br><sub>`retention`</sub> | `720h` | how long images that stopped running, and old events, are kept |

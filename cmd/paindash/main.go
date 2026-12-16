@@ -88,6 +88,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 
 	var source inventory.Source
 	var scanner scan.Scanner
+	rules := scan.RulesVersion
 	syncEvery := duration("PAINDASH_SYNC_INTERVAL", 30*time.Second)
 	rematchEvery := duration("PAINDASH_REMATCH_INTERVAL", time.Hour)
 	if demoMode {
@@ -100,7 +101,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if source, err = prometheusSource(envs); err != nil {
 			return err
 		}
-		scanner = &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE")}
+		cli, err := scannerCLI()
+		if err != nil {
+			return err
+		}
+		scanner, rules = cli, scan.Rules(cli.Upstream)
 		if u := os.Getenv("PAINDASH_GRYPE_DB_URL"); u != "" {
 			os.Setenv("GRYPE_DB_UPDATE_URL", u) // a mirror, for air-gapped clusters; inherited by grype
 		}
@@ -121,7 +126,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 	}
 	worker := &pipeline.Worker{
-		Scanner: scanner, Store: st, Hub: hub, Emit: emitter, Enricher: enricher, Log: log,
+		Scanner: scanner, Rules: rules, Store: st, Hub: hub, Emit: emitter, Enricher: enricher, Log: log,
 		Concurrency: intEnv("PAINDASH_SCAN_CONCURRENCY", 2), RematchEvery: rematchEvery,
 		PriorityEnv: envs[0], MaxAttempts: 3,
 		ProgressEvery: duration("PAINDASH_PROGRESS_INTERVAL", time.Minute),
@@ -317,10 +322,22 @@ func snapshot(ctx context.Context) error {
 	return tw.Flush()
 }
 
+// scannerCLI runs the syft and grype binaries.
+func scannerCLI() (*scan.CLI, error) {
+	extra, err := scan.ParseUpstream(os.Getenv("PAINDASH_UPSTREAM_PACKAGES"))
+	if err != nil {
+		return nil, fmt.Errorf("PAINDASH_UPSTREAM_PACKAGES: %w", err)
+	}
+	return &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE"), Upstream: extra}, nil
+}
+
 // scanOne runs the real scanner pipeline (syft, grype, parsing) on one image
 // reference and prints its findings, to debug registry access or a result.
 func scanOne(ctx context.Context, ref string) error {
-	s := &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE")}
+	s, err := scannerCLI()
+	if err != nil {
+		return err
+	}
 	built, err := s.UpdateDB(ctx)
 	if err != nil {
 		return err

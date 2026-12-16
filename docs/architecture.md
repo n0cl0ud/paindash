@@ -266,6 +266,11 @@ container daemon involved.
 - **Fix, per match.** Fixed versions are kept only when grype's fix state is `fixed`, with the version
   grype suggests for the installed one (it compares by the rules of the ecosystem). `not-fixed` and
   `wont-fix` are told apart.
+- **Upstream builds.** A package built by its project (`internal/scan/upstream.go`: a name, and a part
+  of the maintainer, vendor or version) gets a synthetic twin in the SBOM given to grype: the version
+  of the project, its CPEs, no distribution. What the twin matches is reported on the package itself,
+  and replaces what the distribution says of the same vulnerability. Twins are never stored.
+  `PAINDASH_UPSTREAM_PACKAGES` is part of the matching rules: changing it rematches every image.
 - **Go functions.** For a Go binary, grype drops the vulnerabilities whose advisory names functions that
   are not in the SBOM, and lists the ones that are: `findings.symbols`, public APIs first. Without names
   in the advisory, or without any function of the module in the binary, it falls back to the module

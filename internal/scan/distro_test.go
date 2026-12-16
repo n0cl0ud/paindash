@@ -20,9 +20,16 @@ func TestDistribution(t *testing.T) {
 		{`{}`, "", ""},
 	} {
 		sbom := []byte(`{"artifacts":[{"id":"a"}],"distro":` + tc.distro + `,"schema":{"version":"16"}}`)
-		name, out, err := distribution(sbom)
-		if err != nil || name != tc.name {
-			t.Errorf("%s: %q %v", tc.distro, name, err)
+		d, err := decode(sbom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name := d.distribution(); name != tc.name {
+			t.Errorf("%s: %q", tc.distro, name)
+		}
+		out, err := d.encode()
+		if err != nil {
+			t.Fatal(err)
 		}
 		var doc struct {
 			Artifacts []struct{ ID string }
@@ -33,7 +40,7 @@ func TestDistribution(t *testing.T) {
 			t.Errorf("%s: matched as %s (%v)", tc.distro, out, err)
 		}
 	}
-	if _, _, err := distribution([]byte("not json")); err == nil {
+	if _, err := decode([]byte("not json")); err == nil {
 		t.Error("accepted garbage")
 	}
 }
@@ -44,7 +51,7 @@ func TestEndOfLifeAlert(t *testing.T) {
 		`{"matches":[],"alertsByPackage":[{"package":{"name":"a"},"alerts":[{"type":"something-else"}]}]}`:             false,
 		`{"matches":[]}`: false,
 	} {
-		if res, err := ParseGrype([]byte(doc), nil); err != nil || res.DistroEOL != want {
+		if res, err := parseGrype([]byte(doc), nil, nil); err != nil || res.DistroEOL != want {
 			t.Errorf("%s: %v %v", doc, res.DistroEOL, err)
 		}
 	}

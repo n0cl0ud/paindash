@@ -37,6 +37,7 @@ type CLI struct {
 	Syft        string        // path to syft, default "syft"
 	Grype       string        // path to grype, default "grype"
 	SBOMTimeout time.Duration // pulling large images can be slow
+	Upstream    []Upstream    // packages to add to the built-in ones
 }
 
 func (c *CLI) SBOM(ctx context.Context, ref string) ([]byte, error) {
@@ -75,12 +76,13 @@ var otherPlatform = map[string]string{"amd64": "linux/arm64", "arm64": "linux/am
 
 func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	// Applied at match time so that stored SBOMs benefit on the next rematch.
-	sbom, _, err := PruneShadowedBinaries(sbom)
+	doc, err := decode(sbom)
 	if err != nil {
 		return Result{}, err
 	}
-	distro, sbom, err := distribution(sbom)
-	if err != nil {
+	doc.pruneShadowedBinaries()
+	distro, twins := doc.distribution(), doc.addUpstream(slices.Concat(upstreams, c.Upstream))
+	if sbom, err = doc.encode(); err != nil {
 		return Result{}, err
 	}
 	f, err := os.CreateTemp("", "sbom-*.json")
@@ -103,7 +105,7 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := ParseGrype(out, Catalogers(sbom))
+	res, err := parseGrype(out, doc.foundBy(), twins)
 	res.Distro = distro
 	return res, err
 }

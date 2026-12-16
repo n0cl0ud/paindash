@@ -23,16 +23,7 @@ type grypeOutput struct {
 				SuggestedVersion string `json:"suggestedVersion"`
 			} `json:"fix"`
 		} `json:"matchDetails"`
-		Artifact struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			Version   string `json:"version"`
-			Type      string `json:"type"`
-			PURL      string `json:"purl"`
-			Locations []struct {
-				Path string `json:"path"`
-			} `json:"locations"`
-		} `json:"artifact"`
+		Artifact sbomPackage `json:"artifact"`
 	} `json:"matches"`
 	AlertsByPackage []struct {
 		Alerts []struct {
@@ -66,12 +57,34 @@ type grypeCVSS struct {
 	} `json:"metrics"`
 }
 
-// ParseGrype converts grype JSON into matches. Advisories such as GHSA-... are
-// reported under their CVE alias when there is one, so EPSS and KEV (keyed by
-// CVE) apply and the same flaw is not counted twice across ecosystems.
-// foundBy maps SBOM package IDs to the syft cataloger that found them (nil
-// when unknown); it gives each match its identification source.
-func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
+// cve names a vulnerability, with its other IDs. Advisories such as GHSA-...
+// are reported under their CVE alias when there is one, so EPSS and KEV (keyed
+// by CVE) apply and the same flaw is not counted twice across ecosystems.
+func cve(v grypeVuln, related []grypeVuln) (id string, aliases []string) {
+	id, aliases = v.ID, []string{}
+	for _, r := range related {
+		if r.ID != "" && r.ID != v.ID {
+			aliases = append(aliases, r.ID)
+		}
+	}
+	if !strings.HasPrefix(id, "CVE-") {
+		for i, a := range aliases {
+			if strings.HasPrefix(a, "CVE-") {
+				aliases[i], id = id, a
+				break
+			}
+		}
+	}
+	sort.Strings(aliases)
+	return id, aliases
+}
+
+// parseGrype converts grype JSON into matches. foundBy maps SBOM package IDs to
+// the syft cataloger that found them (nil when unknown); it gives each match
+// its identification source. twins are the packages also matched on the version
+// of their project (addUpstream): what it finds is about them, and replaces
+// what the distribution says of the same vulnerability, in versions of its own.
+func parseGrype(data []byte, foundBy map[string]string, twins map[string]sbomPackage) (Result, error) {
 	var out grypeOutput
 	if err := json.Unmarshal(data, &out); err != nil {
 		return Result{}, fmt.Errorf("parse grype output: %w", err)
@@ -85,24 +98,23 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 			res.DistroEOL = res.DistroEOL || a.Type == "distro-eol"
 		}
 	}
+	type key struct{ vuln, pkg string }
+	upstream := map[key]bool{}
+	for _, m := range out.Matches {
+		if p, ok := twins[m.Artifact.ID]; ok {
+			id, _ := cve(m.Vulnerability, m.RelatedVulnerabilities)
+			upstream[key{id, p.ID}] = true
+		}
+	}
 	for _, m := range out.Matches {
 		v := m.Vulnerability
-		id := v.ID
-		aliases := []string{}
-		for _, r := range m.RelatedVulnerabilities {
-			if r.ID != "" && r.ID != v.ID {
-				aliases = append(aliases, r.ID)
-			}
+		id, aliases := cve(v, m.RelatedVulnerabilities)
+		if upstream[key{id, m.Artifact.ID}] {
+			continue
 		}
-		if !strings.HasPrefix(id, "CVE-") {
-			for i, a := range aliases {
-				if strings.HasPrefix(a, "CVE-") {
-					aliases[i], id = id, a
-					break
-				}
-			}
+		if p, ok := twins[m.Artifact.ID]; ok {
+			m.Artifact = p
 		}
-		sort.Strings(aliases)
 
 		// The vulnerability is shared by every image that has it: its score and
 		// description must be the same whichever package was matched.
