@@ -7,6 +7,7 @@ web:
 
 build: web
 	go build -o bin/paindash ./cmd/paindash
+	go build -o bin/paindash-agent ./cmd/paindash-agent
 
 test: web/dist/index.html
 	go vet ./... && go test ./...

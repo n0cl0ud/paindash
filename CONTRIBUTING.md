@@ -36,7 +36,7 @@ and pitfalls.
 ## Releasing
 
 For maintainers. A release is a tag: CI builds the image once for both platforms, scans it, signs
-it, tags it, publishes the chart and drafts the GitHub release.
+it, tags it, publishes the chart, builds `paindash-agent` and drafts the GitHub release.
 
 1. `contribs/set-version 1.2.3`, then in `CHANGELOG.md` rename "Unreleased" to the version and
    introduce it in a sentence. Merge it as "Bump the version to 1.2.3".

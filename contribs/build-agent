@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/build-agent <version> <directory>
+# =============================================================================
+# Builds paindash-agent for every platform, with the checksums:
+#   paindash-agent-<version>-<os>-<arch>[.exe]
+#   paindash-agent-<version>.sha256
+# Anyone gets the same files from the same sources: the Go of go.mod, no cgo,
+# no local path, no date.
+#
+# Needs `go`, which fetches the version of go.mod by itself.
+# =============================================================================
+
+if [[ $# -ne 2 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Usage: $0 <version> <directory>" >&2
+  exit 2
+fi
+version="$1"
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+cd "$(dirname "$0")/.."
+
+export CGO_ENABLED=0
+files=()
+for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+  export GOOS="${target%/*}" GOARCH="${target#*/}"
+  file="paindash-agent-${version}-${GOOS}-${GOARCH}"
+  [[ ${GOOS} == windows ]] && file+=.exe
+  go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${version}" -o "${out}/${file}" ./cmd/paindash-agent
+  files+=("${file}")
+done
+(cd "${out}" && sha256sum "${files[@]}" > "paindash-agent-${version}.sha256")
+
+echo "✓ ${out}/paindash-agent-${version}-*" >&2

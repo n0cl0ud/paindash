@@ -474,7 +474,8 @@ format and conventions may change.
 | Per vulnerability | **Fix prompt** in the finding drawer, when a fix exists | that vulnerability, in every image of the environment that has it (within the scope filters) |
 
 **Copy prompt** copies it; when the browser blocks the clipboard, the text is selected for a manual
-copy. "Pull requests on" lists the repositories the agent will touch.
+copy. "Pull requests on" lists the repositories the agent will touch. An agent on your computer can also
+fetch the work by itself: [Fixing with coding agents](fixing.md).
 
 ### What it asks
 

@@ -183,6 +183,14 @@ something, that cannot be silencing a vulnerability.
 **Implies.** No scopes to choose, and no token for exceptions: recording one takes a person. In `oidc`
 and `pomerium` modes, the tokens of someone who leaves live until revoked or expired.
 
+### 27. The MCP server runs on the computer of the user
+**Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads
+`/api/v1`. It uses the official Go SDK. Its answers are short, and it has no tool that changes anything.
+**Why.** An MCP server inside paindash would need OAuth in every authentication mode, and to be reachable
+by the agent. A local one only needs the token of the user, and the API is there for everything else.
+**Implies.** One more artifact to release, and to keep compatible: it relies on the additive contract of
+`/api/v1`, whose reference files are also its tests.
+
 ### 18. Session expiry reloads the page
 **Decision.** On a 401 or a login redirect, reload once (not more than once a minute, never while
 the exception form is open); otherwise show a banner.

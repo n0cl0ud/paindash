@@ -65,6 +65,10 @@ helm upgrade --install paindash oci://ghcr.io/${owner}/charts/paindash --version
 
 This chart, and the chart and plain manifests attached below, pull the image by its digest. There are no down migrations: back up the database before upgrading.
 
+## Agent
+
+\`paindash-agent\`, attached below, gives the fix tasks to coding agents: [how to install and verify it](${repo}/blob/v${version}/docs/fixing.md#install).
+
 [Try it in one command](${repo}#try-it-in-one-command) · [Install on Kubernetes](${repo}/blob/v${version}/deploy/README.md) · [Configuration reference](${repo}/blob/v${version}/docs/configuration.md)
 
 ## Changes

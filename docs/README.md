@@ -16,6 +16,8 @@ a redeploy.
 | Document | For |
 |---|---|
 | [**User guide**](guide.md) | Concepts, a tour of the UI, fix prompts, workflows, Prometheus metrics, API, FAQ |
+| [**Fixing with coding agents**](fixing.md) | `paindash-agent`, its installation, and what to watch for |
+| [**API**](api.md) | `/api/v1` for scripts: contract, tokens, fix tasks, examples |
 
 ## Run
 

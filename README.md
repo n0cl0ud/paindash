@@ -76,6 +76,8 @@ Then open http://localhost:8080.
   are fixed in their source repository (from their OCI `source` and `revision` labels),
   third-party ones bumped in your manifests, or pinned to the image already fixed in an earlier
   environment.
+- **Coding agents** can fetch the work by themselves: `paindash-agent` serves the fix tasks, one per
+  pull request, over MCP ([how](docs/fixing.md)), and [`/api/v1`](docs/api.md) serves them to scripts.
 - **Exceptions as OpenVEX**: "not affected" statements with a justification, a scope and a
   mandatory expiry, exported as an OpenVEX document for auditors.
 

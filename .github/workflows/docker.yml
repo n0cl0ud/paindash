@@ -211,6 +211,17 @@ jobs:
       run: contribs/package-release "${VERSION}" "${IMAGE}@${DIGEST}" dist
       timeout-minutes: 2
 
+    - name: Setup Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+      timeout-minutes: 3
+
+    - name: Build paindash-agent
+      run: contribs/build-agent "${VERSION}" dist
+      timeout-minutes: 5
+
     - name: Login to GitHub Container Registry
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
@@ -231,6 +242,13 @@ jobs:
         digest=$(contribs/push-chart "dist/paindash-${VERSION}.tgz" "${charts}")
         cosign sign --yes "${charts}/paindash@${digest}"
       timeout-minutes: 5
+
+    # The checksums cover every platform: one signature is enough.
+    - name: Sign the checksums of paindash-agent
+      run: |
+        cosign sign-blob --yes --bundle "dist/paindash-agent-${VERSION}.sha256.sigstore.json" \
+          "dist/paindash-agent-${VERSION}.sha256"
+      timeout-minutes: 2
 
     # A draft: a maintainer reads it, completes it and publishes it.
     - name: Draft the GitHub release

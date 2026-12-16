@@ -31,7 +31,8 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 
 | Path | What |
 |---|---|
-| `cmd/paindash` | entry point: configuration from `PAINDASH_*` env vars, wiring, `snapshot`, `scan` and `hash-password` subcommands |
+| `cmd/paindash` | entry point: configuration from `PAINDASH_*` env vars, wiring, `snapshot`, `scan`, `hash-password` and `token` subcommands |
+| `cmd/paindash-agent`, `internal/agent` | client of `/api/v1` on a user's computer: sign-in through the browser, MCP server on stdio; tested against `internal/api/testdata/v1` |
 | `internal/inventory` | `Source` interface; `Prometheus` reads kube-state-metrics series, attributes pods to workloads, derives exposure |
 | `internal/pipeline` | `Syncer` (inventory every 30 s, events), `Worker` (scan queue, hourly DB check, rematch, retries), `Enricher` (KEV, EPSS) |
 | `internal/scan` | syft/grype CLIs, SBOM pruning and match rules (`RulesVersion`), registry auth, OCI provenance labels |
@@ -40,7 +41,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `internal/fix` | fix prompts for coding agents; their text is compared with `testdata/*.md` (`go test ./internal/fix -update`, then read the diff) |
 | `internal/api` | HTTP API, SSE stream, exceptions (OpenVEX), history, `/metrics` |
 | `internal/demo` | simulated clusters, scanner and DB (`CVE-2099-*`), history backfill |
-| `internal/auth` | who is calling: Pomerium JWT assertions, or paindash's own sessions (OpenID Connect, local accounts) and their `/auth/` pages |
+| `internal/auth` | who is calling: Pomerium JWT assertions, or paindash's own sessions (OpenID Connect, local accounts) and their `/auth/` pages, or API tokens, which only read `/api/v1` |
 | `web/src` | React 19 + TypeScript + Tailwind 4 + TanStack Query; `api/` (types mirror `internal/model`), `views/`, `components/`, `lib/` |
 | `deploy/` | Helm chart, plain manifests, install guide |
 | `tools/` | Go modules that pin syft and grype, built from source in the Dockerfile |

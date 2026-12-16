@@ -1,7 +1,8 @@
 # API for scripts and agents
 
 `/api/v1` gives scripts and coding agents what the UI shows: what runs, what is vulnerable in it, and
-the work to do, one pull request at a time. It is read-only.
+the work to do, one pull request at a time. It is read-only. For a coding agent on your computer,
+[paindash-agent](fixing.md#paindash-agent) wraps it.
 
 **Contents:** [Contract](#contract) · [Authentication](#authentication) · [Endpoints](#endpoints) ·
 [Fix tasks](#fix-tasks) · [Findings](#findings) · [Examples](#examples)

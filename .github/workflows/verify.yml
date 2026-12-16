@@ -83,6 +83,11 @@ jobs:
       run: go test -race ./...
       timeout-minutes: 10
 
+    # As a release does: a platform that does not build shows up here.
+    - name: Build the agent for every platform
+      run: contribs/build-agent 0.0.0 "${RUNNER_TEMP}/agent"
+      timeout-minutes: 5
+
     # Version pinned, module checksum verified by the Go checksum database.
     - name: Vulnerability audit (govulncheck)
       run: |

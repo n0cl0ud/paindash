@@ -42,6 +42,8 @@ The latest release.
 - **API tokens.** Shown once, stored as a SHA-256 hash, 90 days at most. They only read `/api/v1/`: no
   token can record an exception. Those of a local account end with it; with OpenID Connect or Pomerium,
   revoke the ones of someone who leaves (`paindash token revoke <user>`).
+- **paindash-agent** runs on a user's computer with such a token, kept in a file that only they can read.
+  It sends it to that paindash only, over https, and never prints it.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on port 9090 without
   authentication, on a Service of their own that stays inside the cluster: never route it. The
   chart's optional NetworkPolicy closes it to everyone but your Prometheus.
@@ -67,7 +69,8 @@ for artifact in paindash:$VERSION charts/paindash:$VERSION; do
 done
 ```
 
-The first signed release is 0.1.3. The digest printed is the one to deploy: `image.digest` in the
+`paindash-agent` is verified by [its checksums](docs/fixing.md#install). The first signed release is
+0.1.3. The digest printed is the one to deploy: `image.digest` in the
 chart, already set in the published one. The provenance and the SBOM are attached to the image:
 `docker buildx imagetools inspect ghcr.io/n0cl0ud/paindash:$VERSION --format '{{json .Provenance}}'`
 (or `.SBOM`).
