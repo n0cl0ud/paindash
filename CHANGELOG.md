@@ -17,6 +17,9 @@
 - Fixes per installed version: the fix of one distribution release is no longer offered to a package
   of another. Findings without a fix say whether one is expected ("no fix yet"), excluded ("won't fix")
   or unknown.
+- **CronJobs** stay in the inventory between their runs, with the last image they ran: their
+  vulnerabilities, the counts and the history no longer blink at every run. This uses one more
+  kube-state-metrics series, `kube_cronjob_info`.
 - **End-of-life OS:** a badge on the workloads whose distribution gets no more fixes, with a filter and
   the `paindash_workload_eol` metric. Their findings read "end-of-life OS" instead of "no fix".
 - Fix: two images saved at the same time could block each other in the database and lose a scan.

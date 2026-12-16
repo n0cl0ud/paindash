@@ -72,6 +72,8 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
   owner series. When an owner series is missing (deleted before its pods, or not scraped yet) the
   owner is inferred from the controller-made name (`<deploy>-<pod-template-hash>`,
   `<cronjob>-<minutes>`); a standalone ReplicaSet stays one.
+- **CronJobs** have no pod between two runs: the syncer keeps their last image while
+  `kube_cronjob_info` has them (`keepCronJobs`).
 - **Findings are per env**: a finding merges every container of the env with that vuln and package.
   Workload pages request a workload-scoped view (`wl=ns/name`) so versions and locations are its own.
 - **Promotion hints** are filtered server-side to earlier envs of `PAINDASH_PROMOTION`

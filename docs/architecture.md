@@ -118,6 +118,7 @@ Every sync runs instant queries (`/api/v1/query`) against the Prometheus-compati
 |---|---|
 | `kube_pod_container_info`, `kube_pod_init_container_info` | containers, image as deployed (`image_spec`), digest pulled (`image_id`) |
 | `kube_pod_owner`, `kube_replicaset_owner`, `kube_job_owner` | workload attribution |
+| `kube_cronjob_info` | CronJobs that exist, between their runs |
 | `kube_service_status_load_balancer_ingress`, `kube_ingress_info`, `kube_ingress_path`, `kube_traefik_ingressroute{,tcp,udp}_{entrypoint,service}`, `kube_endpointslice_endpoints`, `kube_endpoint_address`, `kube_pod_info` | exposure |
 
 - **Environments and clusters** come from two series labels (`PAINDASH_ENV_LABEL`, default `env`;
@@ -154,6 +155,10 @@ The sync then diffs the snapshot with the stored `containers`:
 - **Removed** rows are deleted. Images no longer run by any container get `retired_at`; they come
   back to life if the digest runs again.
 - **Exposure changes** update the rows in place.
+- **A CronJob between two runs** keeps the last image of each of its containers (`keepCronJobs`): its
+  pods live as long as a job runs, and a few finished jobs are kept. The rows go when its
+  `kube_cronjob_info` series does (CronJob deleted), when it runs a newer image, or when its pods no
+  longer have that container. Without that series, CronJobs come and go with their pods.
 - **A cluster absent from the snapshot** keeps its rows for 15 minutes (scrape gap, store restart)
   before they count as removed.
 - **The very first sync** is quiet: one "Initial inventory: N workloads, M images to scan" event per
@@ -161,7 +166,7 @@ The sync then diffs the snapshot with the stored `containers`:
   progress event per environment every minute, and "Initial scan complete" at the end.
 - Afterwards, one **`deployed`** event per changed workload, comparing the new image with the
   previous one of the same workload container when both are scanned, and one **`removed`** event
-  per workload gone (Jobs and CronJobs excepted: they come and go with each run, and a run of an
+  per workload gone (Jobs and CronJobs excepted: they can come and go with each run, and a run of an
   image they already ran is not news).
 - New digests **wake the scan workers**; the affected environments are invalidated.
 

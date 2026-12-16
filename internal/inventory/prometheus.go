@@ -62,7 +62,21 @@ type Prometheus struct {
 	Log     *slog.Logger
 
 	exposureAvailable bool
-	warned            map[string]bool // warnings already logged
+	cronJobs          map[model.WorkloadRef]bool
+	cronPods          map[model.WorkloadRef]map[string]bool // containers of the pods they have
+	warned            map[string]bool                       // warnings already logged
+}
+
+// BetweenRuns reports whether c, absent from the last snapshot, belongs to a
+// CronJob that still exists: its pods only live while a job runs, and as long
+// as it keeps finished jobs. The containers that a running pod has not started
+// yet have no digest: they count too, unlike the ones that it does not have.
+func (t *Prometheus) BetweenRuns(c model.Container) bool {
+	if !t.cronJobs[c.WorkloadRef] {
+		return false
+	}
+	names, running := t.cronPods[c.WorkloadRef]
+	return !running || names[c.Container]
 }
 
 // ExposureAvailable reports whether the last snapshot found routing metrics
@@ -84,8 +98,8 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 	}
 	// Init containers run images too (often small tools such as busybox that
 	// never show up as regular containers): they are part of the inventory.
-	var series [5][]map[string]string
-	for i, metric := range []string{"kube_pod_container_info", "kube_pod_init_container_info", "kube_pod_owner", "kube_replicaset_owner", "kube_job_owner"} {
+	var series [6][]map[string]string
+	for i, metric := range []string{"kube_pod_container_info", "kube_pod_init_container_info", "kube_pod_owner", "kube_replicaset_owner", "kube_job_owner", "kube_cronjob_info"} {
 		res, err := t.query(ctx, metric+sel)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", metric, err)
@@ -96,7 +110,12 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	cs := resolve(append(series[0], series[1]...), series[2], series[3], series[4], t.envLabel(), t.clusterLabel())
+	var cs []resolved
+	cs, t.cronPods = resolve(append(series[0], series[1]...), series[2], series[3], series[4], t.envLabel(), t.clusterLabel())
+	t.cronJobs = map[model.WorkloadRef]bool{}
+	for _, s := range series[5] {
+		t.cronJobs[model.WorkloadRef{Cluster: s[t.clusterLabel()], Namespace: s["namespace"], Kind: "CronJob", Name: s["cronjob"]}] = true
+	}
 	for i := range cs {
 		e := model.ExposureNone
 		for _, pod := range cs[i].pods { // replicas could differ during a rollout
@@ -448,7 +467,8 @@ func exported(series []map[string]string, clusterLabel, nameLabel string) map[ob
 
 // resolve turns kube-state-metrics series into containers attributed to their
 // top-level workload: Pod -> ReplicaSet -> Deployment, Pod -> Job -> CronJob.
-func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, envLabel, clusterLabel string) []resolved {
+// cronPods names the containers of the CronJobs that have pods, started or not.
+func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, envLabel, clusterLabel string) (out []resolved, cronPods map[model.WorkloadRef]map[string]bool) {
 	pods := ownerMap(podOwners, clusterLabel, "pod")
 	rss := ownerMap(rsOwners, clusterLabel, "replicaset")
 	jobs := ownerMap(jobOwners, clusterLabel, "job_name")
@@ -456,12 +476,9 @@ func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, env
 	jobSeen := exported(jobOwners, clusterLabel, "job_name")
 
 	seen := map[string]int{}
-	var out []resolved
+	cronPods = map[model.WorkloadRef]map[string]bool{}
 	for _, s := range containers {
 		digest, ref := parseImageID(s["image_id"], s["image_spec"])
-		if digest == "" {
-			continue // container not started yet, or runtime without digest
-		}
 		c := model.Container{
 			Env:       s[envLabel],
 			Container: s["container"],
@@ -494,6 +511,15 @@ func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, env
 				}
 			}
 		}
+		if c.Kind == "CronJob" {
+			if cronPods[c.WorkloadRef] == nil {
+				cronPods[c.WorkloadRef] = map[string]bool{}
+			}
+			cronPods[c.WorkloadRef][c.Container] = true
+		}
+		if digest == "" {
+			continue // container not started yet, or runtime without digest
+		}
 		if i, ok := seen[c.Key()]; ok {
 			out[i].pods = append(out[i].pods, pk)
 		} else {
@@ -501,7 +527,7 @@ func resolve(containers, podOwners, rsOwners, jobOwners []map[string]string, env
 			out = append(out, resolved{Container: c, pods: []objKey{pk}})
 		}
 	}
-	return out
+	return out, cronPods
 }
 
 // resolved is a container with the pods running it, to attach exposure.

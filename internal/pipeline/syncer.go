@@ -118,6 +118,12 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		}
 	}
 
+	if src, ok := s.Source.(interface {
+		BetweenRuns(model.Container) bool
+	}); ok {
+		keepCronJobs(prev, cur, src.BetweenRuns)
+	}
+
 	var added, removed, exposed []model.Container
 	for k, c := range cur {
 		p, ok := prev[k]
@@ -178,6 +184,29 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		s.Hub.Invalidate(e)
 	}
 	return nil
+}
+
+// keepCronJobs adds to cur the last image that each container of a CronJob ran,
+// until the CronJob is deleted or runs a newer one: its pods come and go, and
+// its vulnerabilities would with them.
+func keepCronJobs(prev, cur map[string]model.Container, betweenRuns func(model.Container) bool) {
+	runs := map[string]bool{}
+	for _, c := range cur {
+		runs[c.SlotKey()] = true
+	}
+	last := map[string]model.Container{}
+	for k, c := range prev {
+		if _, ok := cur[k]; ok || runs[c.SlotKey()] || !betweenRuns(c) {
+			continue
+		}
+		// Several when two jobs ran different images at the same time.
+		if l, ok := last[c.SlotKey()]; !ok || c.FirstSeen.After(l.FirstSeen) || c.FirstSeen.Equal(l.FirstSeen) && c.Digest > l.Digest {
+			last[c.SlotKey()] = c
+		}
+	}
+	for _, c := range last {
+		cur[c.Key()] = c
+	}
 }
 
 func (s *Syncer) announceInitial(ctx context.Context, snapshot []model.Container) {

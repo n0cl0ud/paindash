@@ -31,7 +31,7 @@ Every cluster to inventory runs kube-state-metrics, and its series are queryable
 
 | For | Series |
 |---|---|
-| Inventory | `kube_pod_container_info`, `kube_pod_init_container_info`, `kube_pod_owner`, `kube_replicaset_owner`, `kube_job_owner` |
+| Inventory | `kube_pod_container_info`, `kube_pod_init_container_info`, `kube_pod_owner`, `kube_replicaset_owner`, `kube_job_owner`, `kube_cronjob_info` |
 | Exposure | `kube_service_status_load_balancer_ingress`, `kube_ingress_info`, `kube_ingress_path`, the optional [`kube_traefik_*`](#exposure-data) series |
 | From Services to pods | `kube_endpointslice_endpoints`, or `kube_endpoint_address` with `kube_pod_info` |
 

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/n0cl0ud/paindash/internal/model"
 )
 
 func TestResolveOwners(t *testing.T) {
@@ -39,7 +41,7 @@ func TestResolveOwners(t *testing.T) {
 		{"cluster": cl, "namespace": "orders", "job_name": "report-28800", "owner_kind": "CronJob", "owner_name": "report", "owner_is_controller": "true"},
 	}
 
-	got := resolve(containers, podOwners, rsOwners, jobOwners, "env", "cluster")
+	got, _ := resolve(containers, podOwners, rsOwners, jobOwners, "env", "cluster")
 	if len(got) != 3 {
 		t.Fatalf("got %d containers: %+v", len(got), got)
 	}
@@ -83,7 +85,7 @@ func TestResolveMissingOwners(t *testing.T) {
 	rsOwners := []map[string]string{
 		{"cluster": cl, "namespace": "default", "replicaset": "manual-rs", "owner_kind": "<none>", "owner_name": "<none>"},
 	}
-	got := resolve(containers, podOwners, rsOwners, nil, "env", "cluster")
+	got, _ := resolve(containers, podOwners, rsOwners, nil, "env", "cluster")
 	want := []string{"Deployment/web", "ReplicaSet/cache-6b7c9", "CronJob/report", "ReplicaSet/manual-rs"}
 	if len(got) != len(want) {
 		t.Fatalf("got %d containers: %+v", len(got), got)
@@ -170,6 +172,43 @@ func TestNewClientCA(t *testing.T) {
 	for _, f := range []string{junk, filepath.Join(dir, "missing.pem")} {
 		if _, err := NewClient(f); err == nil {
 			t.Errorf("%s: no error", f)
+		}
+	}
+}
+
+// Between two runs, a CronJob keeps the containers of its last one.
+func TestBetweenRuns(t *testing.T) {
+	info := func(name string) map[string]string {
+		return lbl("namespace", "batch", "cronjob", name, "schedule", "0 3 * * *", "concurrency_policy", "Allow", "timezone", "local")
+	}
+	starting := podContainer("batch", "export-29957205-abcde", "main")
+	starting["image_id"] = "" // the init container runs first
+	srv := fakePrometheus(t, map[string][]map[string]string{
+		"kube_pod_container_info":      {podContainer("web", "front-0", "front"), starting},
+		"kube_pod_init_container_info": {podContainer("batch", "export-29957205-abcde", "init")},
+		"kube_pod_owner":               {lbl("namespace", "batch", "pod", "export-29957205-abcde", "owner_kind", "Job", "owner_name", "export-29957205")},
+		"kube_job_owner":               {lbl("namespace", "batch", "job_name", "export-29957205", "owner_kind", "CronJob", "owner_name", "export")},
+		"kube_cronjob_info":            {info("export"), info("report")},
+	})
+	defer srv.Close()
+	p := &Prometheus{URL: srv.URL}
+	cs, err := p.Snapshot(context.Background())
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	for _, tc := range []struct {
+		kind, name, container string
+		want                  bool
+	}{
+		{"CronJob", "report", "main", true},     // no pod now
+		{"CronJob", "export", "main", true},     // its pod has not started it yet
+		{"CronJob", "export", "sidecar", false}, // its pod does not have it anymore
+		{"CronJob", "deleted", "main", false},
+		{"Deployment", "report", "main", false},
+	} {
+		c := model.Container{Container: tc.container, WorkloadRef: model.WorkloadRef{Cluster: "prod-1", Namespace: "batch", Kind: tc.kind, Name: tc.name}}
+		if got := p.BetweenRuns(c); got != tc.want {
+			t.Errorf("%s %s/%s: %v", tc.kind, tc.name, tc.container, got)
 		}
 	}
 }

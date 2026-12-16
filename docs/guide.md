@@ -64,8 +64,9 @@ namespace, kind and name:
 - Pod → ReplicaSet → **Deployment**; Pod → Job → **CronJob**;
 - **StatefulSet**, **DaemonSet**, a standalone **Job** or **ReplicaSet**, or a bare **Pod**.
 
-Init containers are part of the inventory. The scope filters call a `namespace/name` pair a
-**component**: the same component can run on several clusters of an environment.
+Init containers are part of the inventory. A CronJob stays listed between its runs, with the last
+image it ran, until it is deleted. The scope filters call a `namespace/name` pair a **component**: the
+same component can run on several clusters of an environment.
 
 ### Image and digest
 
