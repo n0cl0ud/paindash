@@ -1,0 +1,55 @@
+suite: configuration
+templates: [deployment.yaml]
+values: [../ci/pomerium.yaml]
+tests:
+- it: leaves the defaults of the binary alone
+  asserts:
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ENVS}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ENRICH}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_TRUSTED_PROXIES}}
+- it: joins lists and maps
+  set:
+    envs: [prod, dev]
+    auth.trustedProxies: [10.42.0.0/16, 192.0.2.7]
+    exposure.ingressClasses: {nginx: internet, private: internal}
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ENVS, value: "prod,dev"}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_TRUSTED_PROXIES, value: "10.42.0.0/16,192.0.2.7"}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_INGRESS_CLASSES, value: "nginx=internet,private=internal"}}
+- it: reads the database URL from its Secret, never in clear
+  asserts:
+  - contains:
+      path: "spec.template.spec.containers[0].env"
+      content:
+        name: PAINDASH_DATABASE_URL
+        valueFrom: {secretKeyRef: {name: RELEASE-NAME-paindash-db, key: url}}
+- it: pulls the image by digest when it is given
+  set: {image.tag: "1.2.3", image.digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+  asserts:
+  - equal:
+      path: "spec.template.spec.containers[0].image"
+      value: ghcr.io/n0cl0ud/paindash:1.2.3@sha256:1111111111111111111111111111111111111111111111111111111111111111
+- it: never mounts a ServiceAccount token
+  asserts:
+  - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+
+- it: needs a database
+  set: {database.url: ""}
+  asserts:
+  - failedTemplate: {errorPattern: "needs PostgreSQL"}
+- it: needs a Prometheus API
+  set: {prometheus.url: ""}
+  asserts:
+  - failedTemplate: {errorPattern: "set prometheus.url"}
+- it: needs the settings of the default authentication mode
+  set: {auth.pomerium.audience: ""}
+  asserts:
+  - failedTemplate: {errorPattern: "auth.pomerium.jwksUrl and auth.pomerium.audience"}
+- it: needs the public URL of its own sessions
+  set: {auth.mode: local, auth.local.existingSecret: users}
+  asserts:
+  - failedTemplate: {errorPattern: "needs auth.publicUrl"}
+- it: needs the accounts of local mode
+  set: {auth.mode: local, auth.publicUrl: "https://paindash.example.com"}
+  asserts:
+  - failedTemplate: {errorPattern: "auth.local.existingSecret"}

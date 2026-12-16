@@ -502,7 +502,7 @@ untrusted:
 ## Prometheus metrics
 
 `GET /metrics` on the internal port (`:9090` by default, never authenticated: keep it off every
-route). The Helm chart can create a ServiceMonitor. Values are computed every 30 seconds in the
+route), behind the Service `paindash-metrics`. The Helm chart can create a ServiceMonitor. Values are computed every 30 seconds in the
 background; a scrape reads the last snapshot.
 
 | Metric | Labels | Value |

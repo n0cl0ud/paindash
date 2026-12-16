@@ -1,0 +1,8 @@
+database: {existingSecret: paindash-db}
+prometheus: {url: "http://prometheus:9090"}
+auth:
+  mode: local
+  publicUrl: https://paindash.example.com
+  local: {existingSecret: paindash-users}
+  trustedProxies: [10.42.0.0/16]
+  editorGroups: [sec]

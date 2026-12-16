@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# code: language=bash insertSpaces=true tabSize=2
+set -euo pipefail
+
+# =============================================================================
+# contribs/check-chart
+# =============================================================================
+# Checks the Helm chart and the plain manifests, as CI does (chart.yml):
+#   1. unit tests of the chart (deploy/helm/paindash/tests, helm-unittest);
+#   2. helm lint --strict and helm template with the default values plus each
+#      file of deploy/helm/paindash/ci; values.schema.json refuses a value it
+#      does not know, so a new value must be added there too;
+#   3. kubeconform on everything rendered and on deploy/kubernetes.
+#
+# Needs the `docker` CLI only. The sources go through stdin rather than a bind
+# mount, so that it also works with a remote or a virtual machine's daemon.
+# =============================================================================
+
+HELM=helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e
+KUBECONFORM=ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+KUBERNETES_VERSION=1.36.0
+# Schema of the ServiceMonitor, pinned by commit.
+CRDS=https://raw.githubusercontent.com/datreeio/CRDs-catalog/c8d113b36f975e6aa942b34a80a2074d242dea08
+
+cd "$(dirname "$0")/.."
+manifests=$(mktemp)
+trap 'rm -f "${manifests}"' EXIT
+
+# shellcheck disable=SC2016 # expanded in the container
+tar -C deploy/helm -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -euc '
+  mkdir /tmp/charts && cd /tmp/charts && tar -xf -
+  helm unittest --strict paindash >&2
+  for values in paindash/ci/*.yaml; do
+    echo "helm lint and template: ${values}" >&2
+    helm lint --strict --quiet paindash --values "${values}" >&2
+    echo "---"
+    helm template paindash paindash --namespace paindash --values "${values}"
+  done' > "${manifests}"
+
+{ cat "${manifests}"; echo "---"; cat deploy/kubernetes/*.yaml; } | docker run --rm -i "${KUBECONFORM}" \
+  -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
+  -schema-location default -schema-location "${CRDS}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+echo "✓ chart and manifests"

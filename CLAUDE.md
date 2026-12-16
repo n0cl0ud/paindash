@@ -19,7 +19,7 @@ make snapshot PROMETHEUS_URL=http://localhost:9090   # inventory seen through Pr
 paindash scan <repo@sha256:…>                         # syft + grype on one image
 paindash hash-password                                # bcrypt hash for PAINDASH_USERS_FILE (local accounts)
 docker compose --profile demo up --build              # the demo, fully in containers
-helm lint deploy/helm/paindash --set database.url=postgres://u:p@db/x --set prometheus.url=http://p:9090 --set auth.mode=disabled
+contribs/check-chart                                  # Helm unit tests, lint, kubeconform (needs Docker only)
 ```
 
 The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`, or the embed fails.
@@ -94,6 +94,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 
 ## Before you open a PR
 
-`make test`, `cd web && npm run build`, and for deploy changes `helm lint` + `kubeconform`. CI also
-runs govulncheck, `npm audit`, gitleaks, Trivy and actionlint. Update `docs/` (variables:
-`docs/configuration.md`, with `values.yaml`) when behavior or variables change, and `CHANGELOG.md`.
+`make test`, `cd web && npm run build`, and for deploy changes `contribs/check-chart` (a new value
+goes to `values.yaml` and `values.schema.json`). CI also runs govulncheck, `npm audit`, gitleaks,
+Trivy and actionlint. Update `docs/` (variables: `docs/configuration.md`, with `values.yaml`) when
+behavior or variables change, and `CHANGELOG.md`.

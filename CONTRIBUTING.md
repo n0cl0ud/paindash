@@ -20,8 +20,8 @@ and pitfalls.
 ## Pull requests
 
 - Keep them focused: one change, with its tests (next to the code, table-driven).
-- `make test` and `cd web && npm run build` must pass, and `helm lint` with kubeconform for deploy
-  changes. CI also runs govulncheck, `npm audit`, gitleaks, Trivy and actionlint.
+- `make test` and `cd web && npm run build` must pass, and `contribs/check-chart` for deploy
+  changes (Helm unit tests, lint, kubeconform; it only needs Docker). CI also runs govulncheck, `npm audit`, gitleaks, Trivy and actionlint.
 - UI changes: check them in the demo, in light and dark themes, on desktop and 390 px wide.
 - When behavior or variables change, update `docs/` (variables: `docs/configuration.md` and
   `values.yaml`) and `CHANGELOG.md`.

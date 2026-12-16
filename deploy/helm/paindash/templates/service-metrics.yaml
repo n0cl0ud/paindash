@@ -1,0 +1,20 @@
+# /metrics, /healthz and /readyz, without authentication: every workload with its
+# cluster, namespace and vulnerability counts. Always inside the cluster, whatever
+# service.type is, and never to be routed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "paindash.metricsName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "paindash.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "paindash.selectorLabels" . | nindent 4 }}
+  ports:
+  - name: metrics
+    port: 9090
+    targetPort: metrics
+    protocol: TCP

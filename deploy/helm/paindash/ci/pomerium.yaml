@@ -1,0 +1,7 @@
+# The smallest configuration, in the default authentication mode.
+database: {url: "postgres://u:p@db/x"}
+prometheus: {url: "http://prometheus:9090"}
+auth:
+  pomerium:
+    jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
+    audience: paindash.example.com

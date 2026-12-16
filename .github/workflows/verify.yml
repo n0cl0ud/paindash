@@ -177,6 +177,12 @@ jobs:
         "$(go env GOPATH)/bin/actionlint"
       timeout-minutes: 5
 
+  # -- deploy ------------------------------------------------------------------
+
+  chart:
+    name: chart
+    uses: ./.github/workflows/chart.yml
+
   # -- docker ------------------------------------------------------------------
 
   docker-build:

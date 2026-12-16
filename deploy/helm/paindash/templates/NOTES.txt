@@ -47,5 +47,6 @@ the pod's ephemeral storage (raise resources.limits.ephemeral-storage by ~5Gi).
 {{- end }}
 {{- if .Values.ingress.enabled }}
 
-The Ingress routes to port 8080 only. Port 9090 (/metrics, probes) must stay internal.
+The Ingress routes to port 8080 only. Port 9090 (/metrics, probes) has its own Service,
+{{ include "paindash.metricsName" . }}, which must stay internal.
 {{- end }}

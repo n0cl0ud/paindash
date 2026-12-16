@@ -1,0 +1,32 @@
+---
+name: Chart
+# Helm chart and plain manifests: unit tests, lint, kubeconform. Called by
+# verify.yml on every PR and main build; also runs on its own for the pushes to
+# main that only touch deploy/, which docker.yml ignores.
+on:
+  workflow_call: {}
+  push:
+    branches: [main]
+    paths:
+    - deploy/**
+    - contribs/check-chart
+
+permissions:
+  contents: read
+
+jobs:
+
+  chart:
+    name: chart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+      timeout-minutes: 2
+
+    - name: Unit tests, helm lint, kubeconform
+      run: contribs/check-chart
+      timeout-minutes: 5

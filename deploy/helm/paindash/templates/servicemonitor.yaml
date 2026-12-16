@@ -13,6 +13,7 @@ spec:
   selector:
     matchLabels:
       {{- include "paindash.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
   endpoints:
   - port: metrics
     path: /metrics

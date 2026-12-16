@@ -11,6 +11,11 @@
   Behind a reverse proxy, set `PAINDASH_TRUSTED_PROXIES` (`auth.trustedProxies`).
 - syft and grype run with a reduced environment: the database URL and the other secrets of paindash
   no longer reach them.
+- **Chart and manifests:** the metrics port (9090) moves to a Service of its own,
+  `<name>-metrics`, always `ClusterIP`, so that publishing the UI no longer publishes the metrics. A
+  scrape configuration that names the Service must follow; the chart's ServiceMonitor does.
+- Chart: optional NetworkPolicy (`networkPolicy`), and a schema that refuses unknown or mistyped
+  values.
 - CI audits the functions that the built syft and grype link (govulncheck), on top of Trivy.
 
 ## 0.1.2

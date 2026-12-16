@@ -1,0 +1,13 @@
+# Required settings given through extraEnv and envFrom instead of their values.
+extraEnv:
+- name: PAINDASH_PROMETHEUS_URL
+  valueFrom:
+    secretKeyRef: {name: paindash-prometheus, key: url}
+- name: PGHOST
+  value: db.example.com
+- name: PAINDASH_POMERIUM_JWKS_URL
+  value: https://authenticate.example.com/.well-known/pomerium/jwks.json
+- name: PAINDASH_POMERIUM_AUDIENCE
+  value: paindash.example.com
+envFrom:
+- secretRef: {name: paindash-pg}

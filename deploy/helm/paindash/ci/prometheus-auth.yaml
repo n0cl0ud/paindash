@@ -1,0 +1,18 @@
+# A Prometheus API with a token, a private CA and a tenant header.
+database: {existingSecret: paindash-db}
+prometheus:
+  url: https://thanos-querier.monitoring.svc:9091
+  bearerTokenFile: /var/run/secrets/paindash/token
+  caFile: /var/run/secrets/paindash/ca.crt
+  headers: {X-Scope-OrgID: tenant-1}
+extraVolumes:
+- name: prometheus-auth
+  projected:
+    sources:
+    - serviceAccountToken: {path: token, expirationSeconds: 3600}
+    - configMap:
+        name: prometheus-ca
+        items: [{key: ca.crt, path: ca.crt}]
+extraVolumeMounts:
+- {name: prometheus-auth, mountPath: /var/run/secrets/paindash, readOnly: true}
+auth: {mode: disabled}

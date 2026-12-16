@@ -17,6 +17,11 @@
 {{- end }}
 {{- end }}
 
+{{/* Name of the Service of the metrics port, within 63 characters too. */}}
+{{- define "paindash.metricsName" -}}
+{{- printf "%s-metrics" (include "paindash.fullname" . | trunc 55 | trimSuffix "-") }}
+{{- end }}
+
 {{- define "paindash.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
@@ -106,6 +111,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- if and (eq .Values.auth.mode "local") (not .Values.auth.local.existingSecret) }}
 {{- fail "auth.mode local needs auth.local.existingSecret: a Secret holding the accounts file (paindash hash-password)" }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+{{- if not .Values.networkPolicy.httpFrom }}
+{{- fail "networkPolicy.enabled needs networkPolicy.httpFrom: who may reach the UI, e.g. the namespace of the Ingress controller" }}
+{{- end }}
+{{- if and .Values.serviceMonitor.enabled (not .Values.networkPolicy.metricsFrom) }}
+{{- fail "serviceMonitor.enabled with networkPolicy.enabled needs networkPolicy.metricsFrom: the namespace of Prometheus, or its scrapes are blocked" }}
+{{- end }}
 {{- end }}
 {{- range $class, $level := .Values.exposure.ingressClasses }}
 {{- if not (has $level (list "internet" "internal")) }}

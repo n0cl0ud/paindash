@@ -1,0 +1,40 @@
+# Every optional resource, and a Service published outside the cluster.
+fullnameOverride: paindash-with-a-name-long-enough-to-be-cut-in-its-metrics
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+imagePullSecrets: [{name: regcred}]
+database: {url: "postgres://u:p@db/x", maxConns: 8}
+prometheus: {url: "http://prometheus:9090", defaultEnv: prod, defaultCluster: main}
+envs: [prod, staging]
+promotion: [staging, prod]
+exposure:
+  publicEntrypoints: [web, websecure]
+  ingressClasses: {nginx: internet, nginx-internal: internal}
+auth:
+  pomerium:
+    jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
+    audience: paindash.example.com
+registry: {pullSecret: regcred, ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]}
+scanner: {concurrency: 4, grypeDbUrl: "https://mirror.example.com/listing.json"}
+enrichment: {enabled: false}
+fixPrompt: {githubOwners: [acme], gitopsRepo: acme/gitops}
+retention: 240h
+persistence: {storageClass: "-"}
+service: {type: LoadBalancer, annotations: {example.com/scheme: internal}}
+ingress:
+  enabled: true
+  className: nginx
+  tls: [{secretName: paindash-tls, hosts: [paindash.example.com]}]
+networkPolicy:
+  enabled: true
+  httpFrom:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+  metricsFrom:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+  extraEgress:
+  - to: [{ipBlock: {cidr: 10.0.0.10/32}}]
+    ports: [{port: 5000, protocol: TCP}]
+serviceMonitor: {enabled: true, interval: 60s, scrapeTimeout: 10s, labels: {release: kps}}
+podAnnotations: {example.com/a: b}
+podLabels: {team: security}
+nodeSelector: {kubernetes.io/arch: arm64}
+tolerations: [{key: dedicated, operator: Exists}]

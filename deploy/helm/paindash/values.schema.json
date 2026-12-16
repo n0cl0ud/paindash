@@ -1,0 +1,220 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paindash chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object"},
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {"type": "string"},
+        "tag": {"type": ["string", "number"]},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array", "items": {"type": "object"}},
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string"},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {"type": "string"},
+        "existingSecret": {"type": "string"},
+        "existingSecretKey": {"type": "string"},
+        "maxConns": {"type": ["string", "integer"]}
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {"type": "string"},
+        "envLabel": {"type": "string"},
+        "clusterLabel": {"type": "string"},
+        "defaultEnv": {"type": "string"},
+        "defaultCluster": {"type": "string"},
+        "bearerTokenFile": {"type": "string"},
+        "caFile": {"type": "string"},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "envs": {"type": "array", "items": {"type": "string"}},
+    "promotion": {"type": "array", "items": {"type": "string"}},
+    "exposure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "publicEntrypoints": {"type": "array", "items": {"type": "string"}},
+        "ingressClasses": {"type": "object", "additionalProperties": {"enum": ["internet", "internal"]}}
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["pomerium", "oidc", "local", "disabled"]},
+        "publicUrl": {"type": "string"},
+        "sessionTtl": {"type": "string"},
+        "oidc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "issuer": {"type": "string"},
+            "clientId": {"type": "string"},
+            "existingSecret": {"type": "string"},
+            "existingSecretKey": {"type": "string"},
+            "scopes": {"type": "array", "items": {"type": "string"}},
+            "groupsClaim": {"type": "string"}
+          }
+        },
+        "local": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"existingSecret": {"type": "string"}, "existingSecretKey": {"type": "string"}}
+        },
+        "trustedProxies": {"type": "array", "items": {"type": "string"}},
+        "pomerium": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "jwksUrl": {"type": "string"},
+            "audience": {"type": "string"},
+            "issuer": {"type": "string"}
+          }
+        },
+        "allowedGroups": {"type": "array", "items": {"type": "string"}},
+        "editorGroups": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "registry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pullSecret": {"type": "string"},
+        "ecrRegistries": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "scanner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"concurrency": {"type": ["string", "integer"]}, "grypeDbUrl": {"type": "string"}}
+    },
+    "enrichment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}}
+    },
+    "fixPrompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "githubOwners": {"type": "array", "items": {"type": "string"}},
+        "gitopsRepo": {"type": "string"}
+      }
+    },
+    "retention": {"type": "string"},
+    "demo": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+    "extraEnv": {"type": "array", "items": {"type": "object"}},
+    "envFrom": {"type": "array", "items": {"type": "object"}},
+    "extraVolumes": {"type": "array", "items": {"type": "object"}},
+    "extraVolumeMounts": {"type": "array", "items": {"type": "object"}},
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "existingClaim": {"type": "string"},
+        "storageClass": {"type": "string"},
+        "size": {"type": ["string", "integer"]}
+      }
+    },
+    "scratch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"sizeLimit": {"type": ["string", "integer"]}}
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "host": {"type": "string"},
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {"type": "string"},
+                    "pathType": {"enum": ["Exact", "Prefix", "ImplementationSpecific"]}
+                  },
+                  "required": ["path"]
+                }
+              }
+            },
+            "required": ["host", "paths"]
+          }
+        },
+        "tls": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "httpFrom": {"type": "array", "items": {"type": "object"}},
+        "metricsFrom": {"type": "array", "items": {"type": "object"}},
+        "egressPorts": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
+        "extraEgress": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "interval": {"type": "string"},
+        "scrapeTimeout": {"type": "string"}
+      }
+    },
+    "podSecurityContext": {"type": "object"},
+    "securityContext": {"type": "object"},
+    "resources": {"type": "object"},
+    "podAnnotations": {"type": "object", "additionalProperties": {"type": "string"}},
+    "podLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+    "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+    "tolerations": {"type": "array", "items": {"type": "object"}},
+    "affinity": {"type": "object"}
+  }
+}

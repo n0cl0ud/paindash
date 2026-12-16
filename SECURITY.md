@@ -34,7 +34,8 @@ The latest release.
   records exceptions. `PAINDASH_AUTH=disabled` is for local use or a trusted authenticating proxy
   only.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on port 9090 without
-  authentication: never route it.
+  authentication, on a Service of their own that stays inside the cluster: never route it. The
+  chart's optional NetworkPolicy closes it to everyone but your Prometheus.
 - **Supply chain.** syft and grype are built from pinned sources; every base image and CI action is
   pinned by digest; images are scanned before they are pushed and carry SLSA provenance and an
   SBOM.

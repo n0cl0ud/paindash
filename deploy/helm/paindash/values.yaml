@@ -161,7 +161,7 @@ scratch:
   sizeLimit: 10Gi
 
 service:
-  # Service type; the metrics port is on the same Service, keep it internal.
+  # Type of the Service of the UI and API (port 8080). /metrics has its own, <name>-metrics, always ClusterIP.
   type: ClusterIP
   # Service annotations.
   annotations: {}
@@ -181,6 +181,19 @@ ingress:
       pathType: Prefix
   # TLS entries (secretName, hosts).
   tls: []
+
+networkPolicy:
+  # Creates a NetworkPolicy for the pod, for a network plugin that enforces them. The kubelet's probes always pass.
+  enabled: false
+  # Who may reach the UI and API (port 8080): a NetworkPolicyPeer list, e.g. the namespace of the Ingress controller; required when enabled.
+  httpFrom: []
+  # Who may reach /metrics (port 9090): a NetworkPolicyPeer list, e.g. the monitoring namespace; empty: nobody.
+  metricsFrom: []
+  # TCP ports the pod may connect to, on any address, besides DNS: HTTPS (registries, grype DB, CISA, FIRST, identity provider),
+  # PostgreSQL and Prometheus. Behind a Service, the port of its pods.
+  egressPorts: [443, 5432, 9090]
+  # Extra egress rules (NetworkPolicyEgressRule list).
+  extraEgress: []
 
 serviceMonitor:
   # Creates a Prometheus Operator ServiceMonitor for the metrics port.

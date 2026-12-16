@@ -178,8 +178,48 @@ spec:
     port: 8080
     targetPort: http
     protocol: TCP
-  # /metrics, /healthz and /readyz: never route it through the proxy.
+---
+# /metrics, /healthz and /readyz, without authentication: every workload with its
+# cluster, namespace and vulnerability counts. Keep it inside the cluster, off
+# every route.
+apiVersion: v1
+kind: Service
+metadata:
+  name: paindash-metrics
+  namespace: paindash
+  labels:
+    app.kubernetes.io/name: paindash
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: paindash
+  ports:
   - name: metrics
     port: 9090
     targetPort: metrics
     protocol: TCP
+---
+# EDIT, if the network plugin enforces NetworkPolicies: who may reach the UI (8080)
+# and the metrics (9090), and the ports of PostgreSQL and Prometheus (of their
+# pods, behind a Service). The kubelet's probes always pass.
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: paindash
+#   namespace: paindash
+# spec:
+#   podSelector:
+#     matchLabels:
+#       app.kubernetes.io/name: paindash
+#   policyTypes: [Ingress, Egress]
+#   ingress:
+#   - from:
+#     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: pomerium}}
+#     ports: [{port: 8080, protocol: TCP}]
+#   - from:
+#     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+#     ports: [{port: 9090, protocol: TCP}]
+#   egress:
+#   - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+#   - ports: [{port: 443, protocol: TCP}, {port: 5432, protocol: TCP}, {port: 9090, protocol: TCP}]

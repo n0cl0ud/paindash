@@ -252,6 +252,25 @@ images (and their blob storage), the grype DB (`grype.anchore.io`, or `scanner.g
 Pomerium JWKS or the OpenID Connect provider, and, unless `enrichment.enabled=false`,
 `www.cisa.gov` (KEV) and `api.first.org` (EPSS).
 
+### Network policy
+
+The chart can create a NetworkPolicy, for a network plugin that enforces them. It says who reaches
+the UI and who reaches the metrics, and limits what the pod connects to:
+
+```yaml
+networkPolicy:
+  enabled: true
+  httpFrom:                          # the UI and API, port 8080: the Ingress controller, Pomerium...
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+  metricsFrom:                       # /metrics, port 9090; nobody when empty
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+  egressPorts: [443, 5432, 9090]     # HTTPS, PostgreSQL, Prometheus; DNS is always allowed
+```
+
+`egressPorts` are TCP ports on any address. Behind a Service, give the port of its pods rather than
+the Service's (`10902` for a Thanos Query, for example). `extraEgress` adds full rules, e.g. for a
+registry on another port, or port 80 of `169.254.169.254` when ECR pulls use the node's IAM role.
+
 ## Install with Helm
 
 **Check first** what paindash will see, with a one-off pod that prints the inventory read from
@@ -331,7 +350,7 @@ fails, with a message saying what is missing, without a database (`database.url`
 ## Install with kubectl
 
 [`kubernetes/paindash.yaml`](kubernetes/paindash.yaml) holds the Namespace, ServiceAccount, cache
-PersistentVolumeClaim, Deployment and Service. Replace the placeholders (`PROMETHEUS_URL`,
+PersistentVolumeClaim, Deployment and the two Services (UI, metrics). Replace the placeholders (`PROMETHEUS_URL`,
 `POMERIUM_JWKS_URL`, `POMERIUM_AUDIENCE`) and review the lines marked `EDIT`, then:
 
 ```sh
@@ -482,12 +501,14 @@ authentication...).
 
 > [!WARNING]
 > Then **anyone who reaches port 8080 can read everything and record exceptions**, attributed to
-> "anonymous": only the proxy may reach it. Restrict it with a NetworkPolicy, and never expose the
-> Service directly.
+> "anonymous": only the proxy may reach it. Restrict it with a [NetworkPolicy](#network-policy),
+> and never expose the Service directly.
 
 > [!CAUTION]
-> Port 9090 (`/metrics`, `/healthz`, `/readyz`) is never authenticated, in any mode: keep it off
-> every route.
+> Port 9090 (`/metrics`, `/healthz`, `/readyz`) is never authenticated, in any mode, and its metrics
+> name every workload with its critical, high and KEV counts. It has its own Service
+> (`paindash-metrics`), always `ClusterIP`: keep it off every route, and close it to the other pods of
+> the cluster with a [NetworkPolicy](#network-policy).
 
 ## Exposure classification
 

@@ -681,7 +681,9 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   - `PAINDASH_AUTH=disabled` serves anyone reaching the port and records exceptions as `anonymous`:
     only for local use or behind a trusted authenticating proxy.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on a separate port
-  (`PAINDASH_INTERNAL_LISTEN`, `:9090`) without authentication: never route it.
+  (`PAINDASH_INTERNAL_LISTEN`, `:9090`) without authentication: never route it. The chart and the
+  manifests give it a Service of its own, always `ClusterIP`, so that publishing the UI does not
+  publish it.
 - **Browser hardening.** A strict Content-Security-Policy (`default-src 'self'`,
   `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`.
   Writes require `Content-Type: application/json` and refuse cross-site requests (`Sec-Fetch-Site`),
