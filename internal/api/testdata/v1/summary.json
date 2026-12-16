@@ -1,0 +1,24 @@
+{
+  "env": "prod",
+  "kev": 3,
+  "criticalFixable": 2,
+  "bySeverity": {
+    "Critical": 4,
+    "High": 8,
+    "Low": 9,
+    "Medium": 10,
+    "Negligible": 0,
+    "Unknown": 0
+  },
+  "workloads": 11,
+  "workloadsAffected": 10,
+  "workloadsAffectedInternet": 3,
+  "images": {
+    "total": 11,
+    "scanned": 11,
+    "pending": 0,
+    "failed": 0
+  },
+  "suspect": 1,
+  "excepted": 0
+}

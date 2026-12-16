@@ -45,7 +45,9 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `deploy/` | Helm chart, plain manifests, install guide |
 | `tools/` | Go modules that pin syft and grype, built from source in the Dockerfile |
 
-`web/src/api/types.ts` is the API contract: keep it in sync with `internal/model/model.go`.
+`web/src/api/types.ts` is the contract of the UI's API: keep it in sync with `internal/model/model.go`.
+`/api/v1` (`internal/api/v1.go`, `docs/api.md`) is another one, for users' scripts: fields are only ever
+added. `internal/api/testdata/v1` shows what a change does to it.
 
 ## Conventions
 

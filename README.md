@@ -201,6 +201,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 |---|---|
 | [**User guide**](docs/guide.md) | Concepts, a tour of the UI, fix prompts, workflows, metrics, API, FAQ |
 | [**Deploying paindash**](deploy/README.md) | Prerequisites, Helm and kubectl, authentication, exposure, upgrades |
+| [**API**](docs/api.md) | `/api/v1` for scripts and agents: fix tasks, findings, what runs from a repository |
 | [**Configuration**](docs/configuration.md) | Every `PAINDASH_*` variable, its default and its Helm value |
 | [**How paindash works**](docs/architecture.md) | Inventory, scanning, data model, live feed, history, security model, limits |
 | [**Design decisions**](docs/decisions.md) | Why paindash is built the way it is, and what each choice implies |

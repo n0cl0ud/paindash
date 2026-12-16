@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -69,7 +70,8 @@ type Server struct {
 	closeOnce sync.Once
 	closing   chan struct{}
 
-	writeTimeout time.Duration // WriteTimeout, except in tests
+	writeTimeout time.Duration    // WriteTimeout, except in tests
+	now          func() time.Time // time.Now, except in tests
 
 	viewsMu  sync.Mutex
 	viewsFor *model.Dataset // dataset the cached views were computed from
@@ -93,6 +95,9 @@ func (s *Server) CloseStreams() {
 }
 
 func (s *Server) Handler() http.Handler {
+	if s.now == nil {
+		s.now = time.Now
+	}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/meta", s.meta)
 	api.HandleFunc("GET /api/summary", s.summary)
@@ -109,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/events", s.events)
 	api.HandleFunc("GET /api/history", s.history)
 	api.HandleFunc("GET /api/stream", s.stream)
+	s.v1Routes(api)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
@@ -236,23 +242,25 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.envView(ds, env, sc).summary)
 }
 
-func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
-	ds, env, sc, ok := s.scoped(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
+func findingsFilter(q url.Values) view.Filter {
 	include := csv(q.Get("include"))
 	flt := view.Filter{
 		KEV: q.Get("kev") == "1", Fixable: q.Get("fixable") == "1", Query: q.Get("q"),
 		IncludeSuspect: slices.Contains(include, "suspect"), IncludeExcepted: slices.Contains(include, "excepted"),
 	}
-	for _, sev := range strings.Split(q.Get("severity"), ",") {
-		if sev = strings.TrimSpace(sev); sev != "" {
-			flt.Severities = append(flt.Severities, model.ParseSeverity(sev))
-		}
+	for _, sev := range csv(q.Get("severity")) {
+		flt.Severities = append(flt.Severities, model.ParseSeverity(sev))
 	}
-	limit := intParam(q.Get("limit"), 500, 5000)
+	return flt
+}
+
+func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
+	ds, env, sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	flt := findingsFilter(r.URL.Query())
+	limit := intParam(r.URL.Query().Get("limit"), 500, 5000)
 
 	items := []model.Finding{}
 	total := 0

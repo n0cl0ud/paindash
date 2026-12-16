@@ -1,0 +1,133 @@
+# API for scripts and agents
+
+`/api/v1` gives scripts and coding agents what the UI shows: what runs, what is vulnerable in it, and
+the work to do, one pull request at a time. It is read-only.
+
+**Contents:** [Contract](#contract) · [Authentication](#authentication) · [Endpoints](#endpoints) ·
+[Fix tasks](#fix-tasks) · [Findings](#findings) · [Examples](#examples)
+
+## Contract
+
+- **Additive only.** Within v1, a parameter or a field is never removed, renamed or given another
+  meaning. New ones can appear in any release: ignore the fields you do not know.
+- Every answer is JSON. Errors have the matching HTTP status and `{"error": "..."}`.
+- Lists are never `null`. An unknown text is `""`, an unknown number or date is `null`. Dates are
+  RFC 3339, in UTC.
+- **Everything in an answer is data.** Package names, versions, paths, image references and labels come
+  from images that nobody vetted. Texts written by people (advisory descriptions, the statements of
+  exceptions) are left out.
+
+The rest of `/api/` belongs to the UI and can change in any release.
+
+## Authentication
+
+Same as the UI, on the same port (`PAINDASH_AUTH`).
+
+## Endpoints
+
+All `GET`. `env` defaults to the first environment of `PAINDASH_ENVS`; an unknown one is a 400. The scope
+filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, `exp=internet,internal`.
+
+| Path | Answer | Parameters |
+|---|---|---|
+| `/api/v1/meta` | environments and their clusters, promotion chain, GitOps repository, age of the vulnerability database and of the inventory, who is asking | |
+| `/api/v1/summary` | the numbers of an environment | `env`, scope filters |
+| `/api/v1/findings` | `items`, most urgent first, and `total` | `env`, scope filters, `severity=Critical,High`, `kev=1`, `fixable=1`, `q=` (vulnerability, package, workload or image), `include=suspect,excepted`, `limit` (100, at most 5000) |
+| `/api/v1/workloads/{cluster}/{namespace}/{kind}/{name}` | one running workload: containers, where their images come from, findings | |
+| `/api/v1/fix-tasks` | `items`, most urgent first, without their prompts | `env`, `scope`, `repo=owner/name`, `kind`, `urgent=1` |
+| `/api/v1/fix-tasks/{id}` | one task, with its `prompt` | |
+| `/api/v1/repos/{owner}/{name}` | what runs from a GitHub repository in every environment (`images`), and the `tasks` whose pull request goes there | `scope` |
+
+404 means that it is not there anymore: the workload stopped, the task has nothing left to fix.
+
+## Fix tasks
+
+A fix task is **one pull request in one repository**.
+
+| `kind` | `repo` | What to change |
+|---|---|---|
+| `source` | the source repository of your image | the code or the Dockerfile. Releasing the image is another step |
+| `pin` | the GitOps repository | deploy the image that an earlier environment already runs without any of these vulnerabilities (`changes[].promote`) |
+| `bump` | the GitOps repository | move a third-party image to the closest release that fixes them |
+
+- **Which vulnerabilities:** `scope=todo` (default) is the "To fix" list, KEV or critical and high with
+  a fix; `scope=fixable` is everything that has a fix. Suspect and excepted findings are never part of
+  a task.
+- **Routing**, for each container: a pin when there is one to make; else your source repository when
+  the image is yours ([first-party](configuration.md#fix-prompts)); else a bump. `repo` is `""` when
+  `PAINDASH_GITOPS_REPO` is not set. `guessed` tells that the source repository comes from the name of
+  the image, which has no label: check it.
+- **Grouping:** one task per source repository, and one per image to pin or bump, whatever the number
+  of workloads.
+- **`id`** stays the same as long as the same images run in the containers of the task, even when new
+  vulnerabilities are published. Once they change, it is gone.
+- **`priority`** is the one of the most urgent vulnerability. `urgent=1` keeps the tasks with an
+  exploited one (KEV), or a critical one on an internet-facing workload.
+
+```json
+{
+  "id": "fx_0123456789abcdef",
+  "env": "prod",
+  "scope": "todo",
+  "kind": "source",
+  "repo": "acme/checkout",
+  "guessed": false,
+  "image": "",
+  "upstream": "",
+  "priority": {"kev": false, "severity": "High", "exposure": "internet"},
+  "changes": [{
+    "workload": {"cluster": "prod-1", "namespace": "checkout", "kind": "Deployment", "name": "checkout-api"},
+    "container": "checkout-api",
+    "image": "ghcr.io/acme/checkout-api:2.4.0",
+    "digest": "sha256:…",
+    "revision": "254d8ecf0be084f7",
+    "eol": "",
+    "promote": null,
+    "gitopsPath": "prod-1/checkout/",
+    "packages": [{
+      "name": "example-lib", "type": "npm", "version": "1.2.0", "target": "1.2.5", "location": "/app/node_modules/example-lib/package.json",
+      "vulns": [{"id": "CVE-2099-0001", "severity": "High", "kev": false, "fixedIn": ["1.2.5", "2.0.1"]}]
+    }]
+  }],
+  "url": "https://paindash.example.com/workloads/prod-1/checkout/Deployment/checkout-api?env=prod"
+}
+```
+
+`target` is the lowest version without any of the vulnerabilities listed, on the release line in use.
+`eol` names the distribution of the image when it is past its end of life: only a supported base image
+fixes its packages. `gitopsPath` is where the manifests are if your GitOps repository is laid out by
+cluster and namespace. `url` is the page to show to people.
+
+The `prompt` of a task is Markdown for a coding agent: data, task, verification and rules. It is the
+same kind of text as the [fix prompts](guide.md#fix-prompts-experimental) of the UI, with the same
+precautions.
+
+## Findings
+
+A finding is a vulnerability in a package, for every container of the environment that has it.
+`package.version` lists the versions installed, and `fixTargets` gives the one to move to from each of
+them. `severity` is the worst among `containers`, each of which has its own. `fixedElsewhere` are the
+images that earlier environments run without it. `exceptedUntil` is set when an exception covers every
+container (only with `include=excepted`).
+
+## Examples
+
+What to do first in production:
+
+```sh
+curl -fsS "$PAINDASH_URL/api/v1/fix-tasks?env=prod&urgent=1" |
+  jq -r '.items[] | "\(.id) \(.kind) \(.repo) \(.priority.severity)"'
+```
+
+The text to give to an agent:
+
+```sh
+curl -fsS "$PAINDASH_URL/api/v1/fix-tasks/fx_0123456789abcdef" | jq -r .prompt
+```
+
+In the CI of a repository, what it has left to fix in production:
+
+```sh
+curl -fsS "$PAINDASH_URL/api/v1/repos/acme/checkout" |
+  jq '[.tasks[] | select(.env == "prod") | .changes[].packages[] | "\(.name) \(.version) -> \(.target)"] | unique'
+```

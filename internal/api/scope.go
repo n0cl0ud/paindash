@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/n0cl0ud/paindash/internal/fix"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/view"
 )
@@ -16,6 +17,8 @@ import (
 // The lists are sorted and without duplicates, so that equal scopes share
 // their views.
 type scope struct{ ns, wl, exp []string }
+
+var noScope scope
 
 func parseScope(q url.Values) (scope, error) {
 	sc := scope{set(q.Get("ns")), set(q.Get("wl")), set(q.Get("exp"))}
@@ -63,6 +66,13 @@ type envView struct {
 	findings  []model.Finding
 	summary   model.Summary
 	workloads []model.Workload
+
+	todo, fixable taskList // of the whole env
+}
+
+type taskList struct {
+	once  sync.Once
+	tasks []fix.Task
 }
 
 // envView returns the views of env under a scope.

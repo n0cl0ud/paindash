@@ -1,0 +1,221 @@
+{
+  "env": "prod",
+  "cluster": "prod-1",
+  "namespace": "analytics",
+  "kind": "CronJob",
+  "name": "nightly-export",
+  "url": "http://example.com/workloads/prod-1/analytics/CronJob/nightly-export?env=prod",
+  "exposure": "none",
+  "lastChangeAt": "2026-12-16T10:00:00Z",
+  "bySeverity": {
+    "Critical": 1,
+    "High": 0,
+    "Low": 1,
+    "Medium": 2,
+    "Negligible": 0,
+    "Unknown": 0
+  },
+  "kev": 0,
+  "fixable": 2,
+  "containers": [
+    {
+      "name": "nightly-export",
+      "image": "registry.demo.local/acme/nightly-export:1.5.0",
+      "digest": "sha256:ed17f06ee16d5b905a7c1ede23d5bf4687b7ad594a61d336ccc2d7684f2891fd",
+      "distro": "debian 10.13",
+      "distroEol": true,
+      "origin": {
+        "firstParty": true,
+        "repo": "acme/analytics",
+        "revision": "9b91addd2dfa12a7",
+        "guessed": false
+      }
+    }
+  ],
+  "findings": [
+    {
+      "id": "CVE-2099-0037",
+      "aliases": [],
+      "url": "#",
+      "severity": "Critical",
+      "cvss": 9.29518556414859,
+      "epss": 0.1915876225536652,
+      "epssPercentile": 0.7663504902146608,
+      "kev": false,
+      "kevAddedAt": null,
+      "package": {
+        "name": "openssl",
+        "version": "1.7.0",
+        "type": "deb",
+        "purl": "pkg:deb/debian/openssl@1.7.0"
+      },
+      "fixedIn": [],
+      "fixTargets": {},
+      "fixState": "not-fixed",
+      "exposure": "none",
+      "firstSeen": "2026-12-16T10:00:00Z",
+      "location": "/var/lib/dpkg/status",
+      "symbols": [],
+      "suspect": false,
+      "exceptedUntil": null,
+      "containers": [
+        {
+          "cluster": "prod-1",
+          "namespace": "analytics",
+          "kind": "CronJob",
+          "name": "nightly-export",
+          "container": "nightly-export",
+          "image": "registry.demo.local/acme/nightly-export:1.5.0",
+          "digest": "sha256:ed17f06ee16d5b905a7c1ede23d5bf4687b7ad594a61d336ccc2d7684f2891fd",
+          "exposure": "none",
+          "severity": "Critical",
+          "versions": [
+            "1.7.0"
+          ],
+          "eolDistro": "debian 10.13"
+        }
+      ],
+      "fixedElsewhere": []
+    },
+    {
+      "id": "CVE-2099-0017",
+      "aliases": [],
+      "url": "#",
+      "severity": "Medium",
+      "cvss": 4.565416624935909,
+      "epss": 0.052811085752906585,
+      "epssPercentile": 0.21124434301162634,
+      "kev": false,
+      "kevAddedAt": null,
+      "package": {
+        "name": "requests",
+        "version": "1.8.0",
+        "type": "python",
+        "purl": "pkg:pypi/requests@1.8.0"
+      },
+      "fixedIn": [
+        "1.11.0"
+      ],
+      "fixTargets": {
+        "1.8.0": "1.11.0"
+      },
+      "fixState": "fixed",
+      "exposure": "none",
+      "firstSeen": "2026-12-16T10:00:00Z",
+      "location": "/usr/lib/python3/site-packages/requests",
+      "symbols": [],
+      "suspect": false,
+      "exceptedUntil": null,
+      "containers": [
+        {
+          "cluster": "prod-1",
+          "namespace": "analytics",
+          "kind": "CronJob",
+          "name": "nightly-export",
+          "container": "nightly-export",
+          "image": "registry.demo.local/acme/nightly-export:1.5.0",
+          "digest": "sha256:ed17f06ee16d5b905a7c1ede23d5bf4687b7ad594a61d336ccc2d7684f2891fd",
+          "exposure": "none",
+          "severity": "Medium",
+          "versions": [
+            "1.8.0"
+          ],
+          "eolDistro": ""
+        }
+      ],
+      "fixedElsewhere": []
+    },
+    {
+      "id": "CVE-2099-0019",
+      "aliases": [],
+      "url": "#",
+      "severity": "Medium",
+      "cvss": 4.692996149653686,
+      "epss": 0.0010552951165947258,
+      "epssPercentile": 0.004221180466378903,
+      "kev": false,
+      "kevAddedAt": null,
+      "package": {
+        "name": "openssl",
+        "version": "1.7.0",
+        "type": "deb",
+        "purl": "pkg:deb/debian/openssl@1.7.0"
+      },
+      "fixedIn": [],
+      "fixTargets": {},
+      "fixState": "not-fixed",
+      "exposure": "none",
+      "firstSeen": "2026-12-16T10:00:00Z",
+      "location": "/var/lib/dpkg/status",
+      "symbols": [],
+      "suspect": false,
+      "exceptedUntil": null,
+      "containers": [
+        {
+          "cluster": "prod-1",
+          "namespace": "analytics",
+          "kind": "CronJob",
+          "name": "nightly-export",
+          "container": "nightly-export",
+          "image": "registry.demo.local/acme/nightly-export:1.5.0",
+          "digest": "sha256:ed17f06ee16d5b905a7c1ede23d5bf4687b7ad594a61d336ccc2d7684f2891fd",
+          "exposure": "none",
+          "severity": "Medium",
+          "versions": [
+            "1.7.0"
+          ],
+          "eolDistro": "debian 10.13"
+        }
+      ],
+      "fixedElsewhere": []
+    },
+    {
+      "id": "CVE-2099-0034",
+      "aliases": [],
+      "url": "#",
+      "severity": "Low",
+      "cvss": 2.306661610937086,
+      "epss": 0.0417911703096637,
+      "epssPercentile": 0.1671646812386548,
+      "kev": false,
+      "kevAddedAt": null,
+      "package": {
+        "name": "urllib3",
+        "version": "1.5.0",
+        "type": "python",
+        "purl": "pkg:pypi/urllib3@1.5.0"
+      },
+      "fixedIn": [
+        "1.9.0"
+      ],
+      "fixTargets": {
+        "1.5.0": "1.9.0"
+      },
+      "fixState": "fixed",
+      "exposure": "none",
+      "firstSeen": "2026-12-16T10:00:00Z",
+      "location": "/usr/lib/python3/site-packages/urllib3",
+      "symbols": [],
+      "suspect": false,
+      "exceptedUntil": null,
+      "containers": [
+        {
+          "cluster": "prod-1",
+          "namespace": "analytics",
+          "kind": "CronJob",
+          "name": "nightly-export",
+          "container": "nightly-export",
+          "image": "registry.demo.local/acme/nightly-export:1.5.0",
+          "digest": "sha256:ed17f06ee16d5b905a7c1ede23d5bf4687b7ad594a61d336ccc2d7684f2891fd",
+          "exposure": "none",
+          "severity": "Low",
+          "versions": [
+            "1.5.0"
+          ],
+          "eolDistro": ""
+        }
+      ],
+      "fixedElsewhere": []
+    }
+  ]
+}

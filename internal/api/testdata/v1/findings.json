@@ -1,0 +1,126 @@
+{
+  "items": [
+    {
+      "id": "CVE-2099-0007",
+      "aliases": [],
+      "url": "#",
+      "severity": "Critical",
+      "cvss": 9.02286210469642,
+      "epss": 0.005238764259606478,
+      "epssPercentile": 0.02095505703842591,
+      "kev": false,
+      "kevAddedAt": null,
+      "package": {
+        "name": "golang.org/x/net",
+        "version": "1.5.0, 1.6.0, 1.7.0",
+        "type": "go-module",
+        "purl": "pkg:golang/golang.org/x/net@v1.5.0"
+      },
+      "fixedIn": [
+        "1.9.0"
+      ],
+      "fixTargets": {
+        "1.5.0": "1.9.0",
+        "1.6.0": "1.9.0",
+        "1.7.0": "1.9.0"
+      },
+      "fixState": "fixed",
+      "exposure": "internet",
+      "firstSeen": "2026-12-16T10:00:00Z",
+      "location": "/usr/local/bin/app",
+      "symbols": [
+        "golang.org/x/net/http2.Conn.Close",
+        "golang.org/x/net/http2.NewClient",
+        "golang.org/x/net/http2.Server.Serve",
+        "golang.org/x/net/http2.Transport.RoundTrip",
+        "golang.org/x/net/http2.framer.readMetaFrame",
+        "golang.org/x/net/http2.serverConn.processHeaders"
+      ],
+      "suspect": false,
+      "exceptedUntil": null,
+      "containers": [
+        {
+          "cluster": "prod-1",
+          "namespace": "catalog",
+          "kind": "StatefulSet",
+          "name": "catalog",
+          "container": "catalog",
+          "image": "registry.demo.local/acme/catalog:1.3.0",
+          "digest": "sha256:bcc22c6954226e87f5ad3bd39b24b752be1ed26f838b0dd06c91ca517365f40a",
+          "exposure": "none",
+          "severity": "Critical",
+          "versions": [
+            "1.5.0"
+          ],
+          "eolDistro": ""
+        },
+        {
+          "cluster": "prod-1",
+          "namespace": "edge",
+          "kind": "Deployment",
+          "name": "edge-api",
+          "container": "edge-api",
+          "image": "registry.demo.local/acme/edge-api:1.4.0",
+          "digest": "sha256:ed7a77dc2baa8a737982433f707dfc2291d699298e1be961939da36ef7e2fccf",
+          "exposure": "internet",
+          "severity": "Critical",
+          "versions": [
+            "1.7.0"
+          ],
+          "eolDistro": ""
+        },
+        {
+          "cluster": "prod-1",
+          "namespace": "ingress",
+          "kind": "Deployment",
+          "name": "traefik",
+          "container": "traefik",
+          "image": "registry.demo.local/traefik/traefik:1.3.0",
+          "digest": "sha256:363e05b30413ba3cab1bc9495bad19d1f3abd0365acafb3609d21d7072295357",
+          "exposure": "internet",
+          "severity": "Critical",
+          "versions": [
+            "1.5.0"
+          ],
+          "eolDistro": ""
+        },
+        {
+          "cluster": "prod-1",
+          "namespace": "kube-system",
+          "kind": "DaemonSet",
+          "name": "kube-proxy",
+          "container": "kube-proxy",
+          "image": "registry.demo.local/kubernetes/kube-proxy:1.3.0",
+          "digest": "sha256:4212a08d4b6cec358b5138d83983e1c7b9d943f741d5b901ea531bc61c71ee6f",
+          "exposure": "none",
+          "severity": "Critical",
+          "versions": [
+            "1.6.0"
+          ],
+          "eolDistro": ""
+        }
+      ],
+      "fixedElsewhere": [
+        {
+          "env": "dev",
+          "cluster": "dev-1",
+          "image": "registry.demo.local/acme/edge-api:1.7.0",
+          "digest": "sha256:bc4b63458857d829d629fdc406e1a7c223c417d845e4457202dcfb8d2e02a104"
+        },
+        {
+          "env": "dev",
+          "cluster": "dev-1",
+          "image": "registry.demo.local/kubernetes/kube-proxy:1.6.0",
+          "digest": "sha256:4264065c416c891ffcf10de4fc279abd876a70b04600000533892080d1b4f698"
+        },
+        {
+          "env": "test",
+          "cluster": "test-1",
+          "image": "registry.demo.local/acme/edge-api:1.6.0",
+          "digest": "sha256:0aabb14880f7d65a5a0a59660b7f6209c0ec0466cc98849059233b92aa2d39c6"
+        }
+      ]
+    }
+  ],
+  "total": 1
+}

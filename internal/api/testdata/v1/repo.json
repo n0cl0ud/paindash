@@ -1,0 +1,255 @@
+{
+  "images": [
+    {
+      "env": "prod",
+      "cluster": "prod-1",
+      "namespace": "edge",
+      "kind": "Deployment",
+      "name": "edge-api",
+      "container": "edge-api",
+      "image": "registry.demo.local/acme/edge-api:1.4.0",
+      "digest": "sha256:ed7a77dc2baa8a737982433f707dfc2291d699298e1be961939da36ef7e2fccf",
+      "exposure": "internet",
+      "firstParty": true,
+      "revision": "",
+      "guessed": true
+    },
+    {
+      "env": "test",
+      "cluster": "test-1",
+      "namespace": "edge",
+      "kind": "Deployment",
+      "name": "edge-api",
+      "container": "edge-api",
+      "image": "registry.demo.local/acme/edge-api:1.6.0",
+      "digest": "sha256:0aabb14880f7d65a5a0a59660b7f6209c0ec0466cc98849059233b92aa2d39c6",
+      "exposure": "internet",
+      "firstParty": true,
+      "revision": "",
+      "guessed": true
+    },
+    {
+      "env": "dev",
+      "cluster": "dev-1",
+      "namespace": "edge",
+      "kind": "Deployment",
+      "name": "edge-api",
+      "container": "edge-api",
+      "image": "registry.demo.local/acme/edge-api:1.7.0",
+      "digest": "sha256:bc4b63458857d829d629fdc406e1a7c223c417d845e4457202dcfb8d2e02a104",
+      "exposure": "internet",
+      "firstParty": true,
+      "revision": "",
+      "guessed": true
+    }
+  ],
+  "repo": "acme/edge-api",
+  "tasks": [
+    {
+      "id": "fx_f22aa5d660a78862",
+      "env": "prod",
+      "scope": "todo",
+      "kind": "source",
+      "repo": "acme/edge-api",
+      "guessed": true,
+      "image": "",
+      "upstream": "",
+      "priority": {
+        "kev": false,
+        "severity": "Critical",
+        "exposure": "internet"
+      },
+      "changes": [
+        {
+          "workload": {
+            "cluster": "prod-1",
+            "namespace": "edge",
+            "kind": "Deployment",
+            "name": "edge-api"
+          },
+          "container": "edge-api",
+          "image": "registry.demo.local/acme/edge-api:1.4.0",
+          "digest": "sha256:ed7a77dc2baa8a737982433f707dfc2291d699298e1be961939da36ef7e2fccf",
+          "revision": "",
+          "eol": "",
+          "promote": null,
+          "gitopsPath": "prod-1/edge/",
+          "packages": [
+            {
+              "name": "openssl",
+              "type": "deb",
+              "version": "1.6.0",
+              "target": "1.10.0",
+              "location": "/var/lib/dpkg/status",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0037",
+                  "severity": "Critical",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.10.0"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "golang.org/x/net",
+              "type": "go-module",
+              "version": "1.7.0",
+              "target": "1.9.0",
+              "location": "/usr/local/bin/app",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0007",
+                  "severity": "Critical",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.9.0"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "google.golang.org/grpc",
+              "type": "go-module",
+              "version": "1.5.0",
+              "target": "1.6.0",
+              "location": "/usr/local/bin/app",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0028",
+                  "severity": "High",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.6.0"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "url": "http://example.com/workloads/prod-1/edge/Deployment/edge-api?env=prod"
+    },
+    {
+      "id": "fx_a87eb6795c7d0a92",
+      "env": "test",
+      "scope": "todo",
+      "kind": "source",
+      "repo": "acme/edge-api",
+      "guessed": true,
+      "image": "",
+      "upstream": "",
+      "priority": {
+        "kev": true,
+        "severity": "Critical",
+        "exposure": "internet"
+      },
+      "changes": [
+        {
+          "workload": {
+            "cluster": "test-1",
+            "namespace": "edge",
+            "kind": "Deployment",
+            "name": "edge-api"
+          },
+          "container": "edge-api",
+          "image": "registry.demo.local/acme/edge-api:1.6.0",
+          "digest": "sha256:0aabb14880f7d65a5a0a59660b7f6209c0ec0466cc98849059233b92aa2d39c6",
+          "revision": "",
+          "eol": "",
+          "promote": null,
+          "gitopsPath": "test-1/edge/",
+          "packages": [
+            {
+              "name": "openssl",
+              "type": "deb",
+              "version": "1.8.0",
+              "target": "1.12.0",
+              "location": "/var/lib/dpkg/status",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0001",
+                  "severity": "Critical",
+                  "kev": true,
+                  "fixedIn": [
+                    "1.12.0"
+                  ]
+                },
+                {
+                  "id": "CVE-2099-0037",
+                  "severity": "Critical",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.10.0"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "url": "http://example.com/workloads/test-1/edge/Deployment/edge-api?env=test"
+    },
+    {
+      "id": "fx_1a6b49314804e72f",
+      "env": "dev",
+      "scope": "todo",
+      "kind": "source",
+      "repo": "acme/edge-api",
+      "guessed": true,
+      "image": "",
+      "upstream": "",
+      "priority": {
+        "kev": true,
+        "severity": "Critical",
+        "exposure": "internet"
+      },
+      "changes": [
+        {
+          "workload": {
+            "cluster": "dev-1",
+            "namespace": "edge",
+            "kind": "Deployment",
+            "name": "edge-api"
+          },
+          "container": "edge-api",
+          "image": "registry.demo.local/acme/edge-api:1.7.0",
+          "digest": "sha256:bc4b63458857d829d629fdc406e1a7c223c417d845e4457202dcfb8d2e02a104",
+          "revision": "",
+          "eol": "",
+          "promote": null,
+          "gitopsPath": "dev-1/edge/",
+          "packages": [
+            {
+              "name": "openssl",
+              "type": "deb",
+              "version": "1.9.0",
+              "target": "1.12.0",
+              "location": "/var/lib/dpkg/status",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0001",
+                  "severity": "Critical",
+                  "kev": true,
+                  "fixedIn": [
+                    "1.12.0"
+                  ]
+                },
+                {
+                  "id": "CVE-2099-0037",
+                  "severity": "Critical",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.10.0"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "url": "http://example.com/workloads/dev-1/edge/Deployment/edge-api?env=dev"
+    }
+  ]
+}

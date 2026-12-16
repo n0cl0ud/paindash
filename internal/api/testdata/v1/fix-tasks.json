@@ -1,0 +1,160 @@
+{
+  "items": [
+    {
+      "id": "fx_ef67e89a28b64f9a",
+      "env": "prod",
+      "scope": "todo",
+      "kind": "pin",
+      "repo": "acme/gitops",
+      "guessed": false,
+      "image": "registry.demo.local/acme/checkout-api",
+      "upstream": "",
+      "priority": {
+        "kev": true,
+        "severity": "High",
+        "exposure": "internal"
+      },
+      "changes": [
+        {
+          "workload": {
+            "cluster": "prod-1",
+            "namespace": "checkout",
+            "kind": "Deployment",
+            "name": "checkout-api"
+          },
+          "container": "checkout-api",
+          "image": "registry.demo.local/acme/checkout-api:1.4.0",
+          "digest": "sha256:a90412519350dfe679f6142805ce823c0b6a75ca369487ff2975b706af5d5c2a",
+          "revision": "254d8ecf0be084f7",
+          "eol": "",
+          "promote": {
+            "env": "dev",
+            "cluster": "dev-1",
+            "image": "registry.demo.local/acme/checkout-api:1.7.0",
+            "digest": "sha256:c14b62ee4d8d5b17961e3e6eafce1da182966b88e8e6b707d114aad32cc63117"
+          },
+          "gitopsPath": "prod-1/checkout/",
+          "packages": [
+            {
+              "name": "netty-codec-http",
+              "type": "java-archive",
+              "version": "1.5.0",
+              "target": "1.7.0",
+              "location": "/app/lib/netty-codec-http-1.5.0.jar",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0003",
+                  "severity": "High",
+                  "kev": true,
+                  "fixedIn": [
+                    "1.7.0"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "jackson-databind",
+              "type": "java-archive",
+              "version": "1.4.0",
+              "target": "1.5.0",
+              "location": "/app/lib/jackson-databind-1.4.0.jar",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0022",
+                  "severity": "High",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.5.0"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "spring-web",
+              "type": "java-archive",
+              "version": "1.5.0",
+              "target": "1.7.0",
+              "location": "/app/lib/spring-web-1.5.0.jar",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0041",
+                  "severity": "High",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.7.0"
+                  ]
+                },
+                {
+                  "id": "CVE-2099-0023",
+                  "severity": "High",
+                  "kev": false,
+                  "fixedIn": [
+                    "1.6.0"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "url": "http://example.com/workloads/prod-1/checkout/Deployment/checkout-api?env=prod"
+    },
+    {
+      "id": "fx_162265107fd02c9d",
+      "env": "prod",
+      "scope": "todo",
+      "kind": "pin",
+      "repo": "acme/gitops",
+      "guessed": false,
+      "image": "registry.demo.local/opensearchproject/data-prepper",
+      "upstream": "",
+      "priority": {
+        "kev": true,
+        "severity": "High",
+        "exposure": "none"
+      },
+      "changes": [
+        {
+          "workload": {
+            "cluster": "prod-1",
+            "namespace": "search",
+            "kind": "Deployment",
+            "name": "data-prepper"
+          },
+          "container": "data-prepper",
+          "image": "registry.demo.local/opensearchproject/data-prepper:1.5.0",
+          "digest": "sha256:af3793a0cc79f3c3c4bbc6512455de939e31a2e219cff6c71595eef61313b260",
+          "revision": "",
+          "eol": "",
+          "promote": {
+            "env": "test",
+            "cluster": "test-1",
+            "image": "registry.demo.local/opensearchproject/data-prepper:1.6.0",
+            "digest": "sha256:e51f0701d7ec95ff23979a9edab6e54234756a45117a315e1a51b02b2d07f74e"
+          },
+          "gitopsPath": "prod-1/search/",
+          "packages": [
+            {
+              "name": "netty-codec-http",
+              "type": "java-archive",
+              "version": "1.6.0",
+              "target": "1.7.0",
+              "location": "/app/lib/netty-codec-http-1.6.0.jar",
+              "vulns": [
+                {
+                  "id": "CVE-2099-0003",
+                  "severity": "High",
+                  "kev": true,
+                  "fixedIn": [
+                    "1.7.0"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "url": "http://example.com/workloads/prod-1/search/Deployment/data-prepper?env=prod"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "envs": [
+    {
+      "name": "prod",
+      "clusters": [
+        "prod-1"
+      ]
+    },
+    {
+      "name": "test",
+      "clusters": [
+        "test-1"
+      ]
+    },
+    {
+      "name": "dev",
+      "clusters": [
+        "dev-1"
+      ]
+    },
+    {
+      "name": "ops",
+      "clusters": [
+        "ops-1"
+      ]
+    }
+  ],
+  "promotion": [
+    "dev",
+    "test",
+    "prod"
+  ],
+  "gitopsRepo": "acme/gitops",
+  "vulnDb": {
+    "builtAt": null,
+    "checkedAt": null
+  },
+  "inventory": {
+    "lastSyncAt": null
+  },
+  "user": ""
+}

@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/n0cl0ud/paindash/internal/fix"
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -58,8 +57,8 @@ func (s *Server) workloadPrompt(w http.ResponseWriter, r *http.Request) {
 	d, settings := s.workloadDetail(ds, env, ref), s.fixSettings()
 	page := s.page(r, workloadPath(ref), url.Values{"env": {env}})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"prompt": fix.WorkloadPrompt(d, scope, settings, page, time.Now()),
-		"repos":  nonNil(fix.WorkloadRepos(d, scope, settings)),
+		"prompt": fix.WorkloadPrompt(d, scope, settings, page, s.now()),
+		"repos":  nonNilStrings(fix.WorkloadRepos(d, scope, settings)),
 	})
 }
 
@@ -84,17 +83,10 @@ func (s *Server) vulnPrompt(w http.ResponseWriter, r *http.Request) {
 		settings := s.fixSettings()
 		page := s.page(r, "/vulns", sc.query(url.Values{"env": {env}, "q": {f.VulnID}}))
 		writeJSON(w, http.StatusOK, map[string]any{
-			"prompt": fix.VulnPrompt(f, env, origins, settings, page, time.Now()),
-			"repos":  nonNil(fix.VulnRepos(f, origins, settings)),
+			"prompt": fix.VulnPrompt(f, env, origins, settings, page, s.now()),
+			"repos":  nonNilStrings(fix.VulnRepos(f, origins, settings)),
 		})
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found in this environment"})
-}
-
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }

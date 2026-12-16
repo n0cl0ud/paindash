@@ -56,6 +56,10 @@ func (w world) workload(env, name string) model.WorkloadDetail {
 	return model.WorkloadDetail{}
 }
 
+func (w world) tasks(env string, scope Scope) []Task {
+	return Tasks(view.EachWorkload(w.ds, env, settings.Promotion, acme), env, scope, settings)
+}
+
 func (w world) vuln(env, id string) (f model.Finding, origins map[string]model.ImageOrigin) {
 	w.t.Helper()
 	origins = map[string]model.ImageOrigin{}
@@ -82,7 +86,19 @@ func TestGolden(t *testing.T) {
 		f, origins := w.vuln(env, id)
 		return VulnPrompt(f, env, origins, settings, page+"/vulns?env="+env+"&q="+id, at)
 	}
+	task := func(env, kind, where string, scope Scope) string {
+		for _, x := range w.tasks(env, scope) {
+			if x.Kind == kind && (x.Repo == where || x.Image == where) {
+				return TaskPrompt(x, settings, page+"/?env="+env, at)
+			}
+		}
+		t.Fatalf("no %s of %s in %s", kind, where, env)
+		return ""
+	}
 	for name, got := range map[string]string{
+		"task-source":      task("prod", Source, "acme/checkout", Fixable),
+		"task-pin":         task("prod", Pin, demo.Registry+"/acme/checkout-api", Todo),
+		"task-bump":        task("prod", Bump, demo.Registry+"/opensearchproject/opensearch", Todo),
 		"workload-source":  workload("test", "checkout-api", Todo),
 		"workload-pin":     workload("prod", "checkout-api", Todo),
 		"workload-bump":    workload("ops", "grafana", Fixable),

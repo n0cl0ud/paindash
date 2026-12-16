@@ -617,9 +617,10 @@ The last two only fire while paindash is scraped: pair them with an alert on `up
 
 ## API
 
-The UI's JSON API, on the public port behind the same authentication as the UI. **It is an
-internal API: paths, parameters and payloads may change between releases.** For integrations, prefer
-the Prometheus metrics and the OpenVEX export.
+For scripts and agents, use [`/api/v1`](api.md): a documented, additive-only contract.
+
+The table below is the UI's own JSON API, on the same port and behind the same authentication. **It is
+internal: paths, parameters and payloads may change between releases.**
 
 | Method | Path | Purpose |
 |---|---|---|

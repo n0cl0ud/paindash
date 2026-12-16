@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`/api/v1`**, a read-only API for scripts and agents, with an additive-only contract
+  ([docs/api.md](docs/api.md)). Its **fix tasks** group the work of an environment into pull requests:
+  fix a source repository, pin an image that an earlier environment already runs, or bump a
+  third-party one. Each has a stable ID, a priority, and a prompt.
 - **Fix prompts** are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`.
   `GET /api/origins`, which the UI no longer needs, is gone. The prompt of a vulnerability gives each
   image the fix of the version it has, and leaves alone the images that no version fixes yet. On a

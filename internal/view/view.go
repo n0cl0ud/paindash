@@ -3,6 +3,7 @@
 package view
 
 import (
+	"iter"
 	"regexp"
 	"slices"
 	"sort"
@@ -43,15 +44,67 @@ func Scope(ds *model.Dataset, namespaces, workloads, exposures []string) *model.
 // package are one row to fix, so they are merged ("1.4.0, 1.5.0"); what each
 // version and each container has of its own is kept.
 func Findings(ds *model.Dataset, env string) []model.Finding {
+	var cs []*model.Container
+	for i := range ds.Containers {
+		if ds.Containers[i].Env == env {
+			cs = append(cs, &ds.Containers[i])
+		}
+	}
+	return newFinder(ds).find(env, cs)
+}
+
+// EachWorkload yields the workloads of env with their own findings (neither
+// suspect nor excepted), as if each was alone in scope, and where their images
+// come from; not their counts. One at a time: together, the findings of a large
+// env take much more room than merged.
+func EachWorkload(ds *model.Dataset, env string, chain []string, fp FirstParty) iter.Seq[model.WorkloadDetail] {
+	return func(yield func(model.WorkloadDetail) bool) {
+		containers := map[model.WorkloadRef][]*model.Container{}
+		var order []model.WorkloadRef
+		for i := range ds.Containers {
+			c := &ds.Containers[i]
+			if c.Env != env {
+				continue
+			}
+			if containers[c.WorkloadRef] == nil {
+				order = append(order, c.WorkloadRef)
+			}
+			containers[c.WorkloadRef] = append(containers[c.WorkloadRef], c)
+		}
+		finder := newFinder(ds)
+		for _, ref := range order {
+			d := model.WorkloadDetail{Workload: model.Workload{WorkloadRef: ref, Env: env, Exposure: model.ExposureNone}}
+			for _, c := range containers[ref] {
+				o := Origin(c.Image, c.Source, c.Revision, fp)
+				d.Workload.Exposure = model.WiderExposure(d.Workload.Exposure, c.Exposure)
+				d.Workload.Containers = append(d.Workload.Containers, model.WorkloadContainer{Name: c.Container, Image: c.Image, Digest: c.Digest, Distro: c.Distro, DistroEOL: c.DistroEOL, Origin: &o})
+			}
+			sort.SliceStable(d.Workload.Containers, func(i, j int) bool { return d.Workload.Containers[i].Name < d.Workload.Containers[j].Name })
+			d.Findings = slices.DeleteFunc(finder.find(env, containers[ref]), func(f model.Finding) bool { return !(Filter{}).Match(f) })
+			KeepPromotions(d.Findings, env, chain)
+			if !yield(d) {
+				return
+			}
+		}
+	}
+}
+
+// finder turns rows into findings. Its indexes cover every env.
+type finder struct {
+	ds      *model.Dataset
+	hasVuln map[string]map[string]bool
+	promo   map[string][]model.Container
+}
+
+func newFinder(ds *model.Dataset) finder { return finder{ds, vulnIndex(ds), promotionIndex(ds)} }
+
+// find returns the findings of containers of env, most urgent first.
+func (fd finder) find(env string, containers []*model.Container) []model.Finding {
 	type key struct{ vuln, pkg, typ string }
 	groups := map[key]*group{}
 	var order []key
-
-	for _, c := range ds.Containers {
-		if c.Env != env {
-			continue
-		}
-		rows := ds.Findings[c.Digest]
+	for _, c := range containers {
+		rows := fd.ds.Findings[c.Digest]
 		for i := range rows {
 			f := &rows[i]
 			k := key{f.VulnID, f.Pkg.Name, f.Pkg.Type}
@@ -61,16 +114,14 @@ func Findings(ds *model.Dataset, env string) []model.Finding {
 				groups[k] = g
 				order = append(order, k)
 			}
-			g.add(c, f, rowSeverity(ds, f))
+			g.add(*c, f, rowSeverity(fd.ds, f))
 		}
 	}
 
-	hasVuln := vulnIndex(ds)
-	promo := promotionIndex(ds)
 	out := make([]model.Finding, 0, len(order))
 	for _, k := range order {
-		f := groups[k].finding(ds.Vulns[k.vuln])
-		applyExceptions(&f, ds.Exceptions)
+		f := groups[k].finding(fd.ds.Vulns[k.vuln])
+		applyExceptions(&f, fd.ds.Exceptions)
 		f.Exposure, f.Severity = model.ExposureNone, f.Workloads[0].Severity
 		for _, w := range f.Workloads {
 			f.Exposure = model.WiderExposure(f.Exposure, w.Exposure)
@@ -78,7 +129,7 @@ func Findings(ds *model.Dataset, env string) []model.Finding {
 				f.Severity = w.Severity
 			}
 		}
-		f.Promotion = promotionHints(env, &f, promo, hasVuln)
+		f.Promotion = promotionHints(env, &f, fd.promo, fd.hasVuln)
 		sort.Slice(f.Workloads, func(i, j int) bool {
 			return f.Workloads[i].WorkloadRef.Key()+f.Workloads[i].Container < f.Workloads[j].WorkloadRef.Key()+f.Workloads[j].Container
 		})

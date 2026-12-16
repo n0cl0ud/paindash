@@ -17,11 +17,13 @@ import (
 // demoServer serves the demo from memory.
 func demoServer(t *testing.T) *Server {
 	t.Helper()
-	ds, err := demo.Dataset(time.Now())
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	ds, err := demo.Dataset(at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := testServer(ds)
+	s.now = func() time.Time { return at }
 	s.Envs, s.Promotion, s.GitOpsRepo = []string{"prod", "test", "dev", "ops"}, []string{"dev", "test", "prod"}, "acme/gitops"
 	s.FirstParty = view.FirstParty{Owners: []string{"acme"}, Registries: []string{demo.Registry}}
 	return s
