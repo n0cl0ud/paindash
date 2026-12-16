@@ -11,6 +11,7 @@ The Data section comes from image scanners (syft, grype) and vulnerability datab
 
 - Image: `registry.demo.local/acme/nightly-export:1.5.0`, digest `sha256:ed17f06ee16d5b905a7c1ede23d5bf4687b7ad594a61d336ccc2d7684f2891fd`
 - Source: https://github.com/acme/analytics, built from commit `9b91addd2dfa12a7`
+- Distribution: `debian 10.13`, past its end of life: its packages get no more fixes, CVE-2099-0037 included
 
 | Package | Type | Installed | Fixed in (minimum) | Found in | Vulnerabilities |
 |---|---|---|---|---|---|
@@ -23,6 +24,7 @@ Fix each container as follows:
 
 - **`nightly-export`**: fix it in `acme/analytics` (`gh repo clone acme/analytics`). Branch from the default branch; the image was built from `9b91addd2dfa12a7`, so if the default branch already fixes some of these, say so instead of redoing it.
   - Python: bump it in the requirements or pyproject, and in the lockfile if any.
+  - Base image: `debian 10.13` is past its end of life. Move the final stage to a supported release of the distribution, whatever else you bump, and check that the application still works on it.
   - Releasing and deploying the fixed image is a separate step: don't do it.
 
 ## Verify
@@ -39,7 +41,3 @@ Fix each container as follows:
 - Only work in the repos the Task points to.
 - If something can't be fixed, say so in the PR and in your final summary instead of working around it.
 - Finish with the URLs of the pull requests.
-
-## Not in scope
-
-No fix available yet, leave them: CVE-2099-0037. If one is not exploitable here, it gets an exception in paindash.

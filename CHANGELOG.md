@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Fix prompts are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`. The text is
-  the same. `GET /api/origins`, which the UI no longer needs, is gone.
+- **Fix prompts** are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`.
+  `GET /api/origins`, which the UI no longer needs, is gone. The prompt of a vulnerability gives each
+  image the fix of the version it has, and leaves alone the images that no version fixes yet. On a
+  distribution past its end of life, prompts ask for a supported base image.
 
 ## 0.2.0
 

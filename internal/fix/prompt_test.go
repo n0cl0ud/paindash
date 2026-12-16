@@ -166,6 +166,59 @@ func TestRouting(t *testing.T) {
 	}
 }
 
+// Each image gets the fix of the version that it has, never the one of another
+// release of the distribution, or what else fixes it.
+func TestEachImageItsFix(t *testing.T) {
+	f := finding("CVE-2099-0001", "1.5", "2.5")
+	f.Package = model.Package{Name: "openssl", Type: "deb", Version: "1.0, 2.0, 3.0"}
+	f.FixTargets, f.UnfixedVersions = map[string]string{"1.0": "1.5", "2.0": "2.5"}, []string{"3.0"}
+	origins := map[string]model.ImageOrigin{}
+	for _, i := range []struct{ name, version, eol string }{{"one", "1.0", ""}, {"two", "2.0", ""}, {"wait", "3.0", ""}, {"old", "3.0", "debian 10.13"}, {"unknown", "", ""}} {
+		a := model.AffectedContainer{Container: "c", Image: i.name + ":1", Digest: i.name, EOLDistro: i.eol}
+		if i.version != "" {
+			a.Versions = []string{i.version}
+		}
+		f.Workloads = append(f.Workloads, a)
+		origins[i.name] = model.ImageOrigin{FirstParty: true, Repo: "acme/" + i.name}
+	}
+	if got := VulnRepos(f, origins, settings); !slices.Equal(got, []string{"acme/one", "acme/two", "acme/old", "acme/unknown"}) {
+		t.Errorf("pull requests on %v", got)
+	}
+	_, data, _ := strings.Cut(VulnPrompt(f, "prod", origins, settings, "", at), "## Data")
+	for _, want := range []string{
+		"- Installed: `openssl` 1.0, fixed in `1.5`\n", "Bump `openssl` to `1.5` (the fix of the release line in use) or later, for `one:1`.",
+		"- Installed: `openssl` 2.0, fixed in `2.5`\n", "Bump `openssl` to `2.5` (the fix of the release line in use) or later, for `two:1`.",
+		"- Installed: `openssl` 3.0, no fix yet\n", "- `wait:1`: leave it, no version fixes CVE-2099-0001 there yet.",
+		"- Installed: `openssl` 3.0, from `debian 10.13`, past its end of life: no fix will come\n", "  - `old:1`: `debian 10.13` is past its end of life. Move",
+		"- Installed: `openssl`, fixed in `1.5` or `2.5`\n", "Bump `openssl` to `1.5` or `2.5` (the fix of the release line in use) or later, for `unknown:1`.",
+	} {
+		if !strings.Contains(data, want) {
+			t.Errorf("no %q in\n%s", want, data)
+		}
+	}
+	if n := strings.Count(data, "Bump `openssl`"); n != 3 {
+		t.Errorf("%d bumps, want 3", n)
+	}
+
+	// A container on such a distribution: what no fix will come for is not left
+	// for later.
+	ref := model.WorkloadRef{Name: "api"}
+	place := []model.AffectedContainer{{WorkloadRef: ref, Container: "c", Digest: "old", EOLDistro: "debian 10.13"}}
+	stuck, lib, later := finding("CVE-STUCK"), finding("CVE-LIB", "2"), finding("CVE-LATER")
+	stuck.Workloads, lib.Workloads, later.Workloads = place, place, []model.AffectedContainer{{WorkloadRef: ref, Container: "c", Digest: "old"}}
+	d := model.WorkloadDetail{Findings: []model.Finding{stuck, lib, later}, Workload: model.Workload{WorkloadRef: ref, Exposure: model.ExposureNone,
+		Containers: []model.WorkloadContainer{{Name: "c", Digest: "old", Distro: "debian 10.13", DistroEOL: true, Origin: &model.ImageOrigin{FirstParty: true, Repo: "acme/api"}}}}}
+	prompt := WorkloadPrompt(d, Fixable, settings, "", at)
+	for _, want := range []string{
+		"- Distribution: `debian 10.13`, past its end of life: its packages get no more fixes, CVE-STUCK included\n",
+		"  - Base image: `debian 10.13` is past its end of life. Move", "No fix available yet, leave them: CVE-LATER. If",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("no %q in\n%s", want, prompt)
+		}
+	}
+}
+
 func TestScoped(t *testing.T) {
 	low, kev, suspect, excepted := finding("CVE-LOW", "2"), finding("CVE-KEV"), finding("CVE-SUSPECT", "2"), finding("CVE-EXCEPTED", "2")
 	low.Severity, kev.Severity, kev.KEV, suspect.Suspect, excepted.Exception = model.Low, model.Medium, true, true, &model.Exception{}

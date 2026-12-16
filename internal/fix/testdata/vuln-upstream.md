@@ -17,18 +17,21 @@ Found in `/usr/local/bin/app` (path in one of the images).
 
 - Digest: `sha256:363e05b30413ba3cab1bc9495bad19d1f3abd0365acafb3609d21d7072295357`
 - Upstream project: https://github.com/traefik/traefik
+- Installed: `golang.org/x/net` 1.5.0, fixed in `1.9.0`
 - Runs in: `ingress/traefik` (Deployment on ops-1, container `traefik`)
 
 ### Image `registry.demo.local/kubernetes/kube-proxy:1.3.0` (third-party)
 
 - Digest: `sha256:4212a08d4b6cec358b5138d83983e1c7b9d943f741d5b901ea531bc61c71ee6f`
 - Upstream project: https://github.com/kubernetes/kubernetes
+- Installed: `golang.org/x/net` 1.6.0, fixed in `1.9.0`
 - Runs in: `kube-system/kube-proxy` (DaemonSet on ops-1, container `kube-proxy`)
 
 ### Image `registry.demo.local/pomerium/pomerium:1.4.0` (third-party)
 
 - Digest: `sha256:9031550975cdc148d2d7fd7c049b55076bd0409582d8ff4b005efa0fe398e4d6`
 - Upstream project: https://github.com/pomerium/pomerium
+- Installed: `golang.org/x/net` 1.6.0, fixed in `1.9.0`
 - Runs in: `pomerium/pomerium` (Deployment on ops-1, container `pomerium`)
 
 ## Task

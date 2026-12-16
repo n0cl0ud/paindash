@@ -142,6 +142,26 @@ func targets(f model.Finding) []string {
 	return out
 }
 
+// targetsOf are the versions to move to from the ones installed in an image:
+// the fix of one release of a distribution is no fix for another.
+func targetsOf(f model.Finding, installed []string) []string {
+	if len(installed) == 0 {
+		return targets(f) // not known
+	}
+	var out []string
+	for _, v := range installed {
+		if t := f.FixTargets[v]; t != "" {
+			out = appendNew(out, t)
+		} else {
+			for _, t := range f.FixedInByVersion[v] { // none above it
+				out = appendNew(out, t)
+			}
+		}
+	}
+	versions.Sort(out)
+	return out
+}
+
 // pkg is a package to bump, with the vulnerabilities that go with it.
 type pkg struct {
 	name, typ, version, location, target string
@@ -160,6 +180,9 @@ type slot struct {
 	pkgs     []*pkg
 	promote  *model.PromotionHint // the image of an earlier env, without any of the findings
 	partial  []candidate
+	// Severe ones that no fix will come for: its distribution is past its end
+	// of life.
+	stuck []model.Finding
 }
 
 // latestFirst orders hints: the API keeps the ones of earlier envs only, and
@@ -182,6 +205,14 @@ func slots(d model.WorkloadDetail, work []model.Finding, chain []string) []slot 
 		if len(s.findings) == 0 {
 			continue
 		}
+		for _, f := range d.Findings {
+			if live(f) && !hasFix(f) && (f.KEV || severe(f)) && slices.ContainsFunc(f.Workloads, func(a model.AffectedContainer) bool {
+				return a.WorkloadRef == d.Workload.WorkloadRef && a.Container == c.Name && a.Digest == c.Digest && a.EOLDistro != ""
+			}) {
+				s.stuck = append(s.stuck, f)
+			}
+		}
+		slices.SortStableFunc(s.stuck, byPriority)
 		hints := []candidate{}
 		for _, f := range s.findings {
 			i := slices.IndexFunc(s.pkgs, func(p *pkg) bool {
@@ -288,6 +319,13 @@ func dataSection(s slot) []string {
 		fmt.Sprintf("- Image: %s, digest %s", code(s.c.Image, 200), code(s.c.Digest, 80)),
 	}
 	lines = append(lines, originLines(s.c.Origin)...)
+	if s.c.DistroEOL {
+		line := fmt.Sprintf("- Distribution: %s, past its end of life: its packages get no more fixes", code(s.c.Distro, 60))
+		if len(s.stuck) > 0 {
+			line += fmt.Sprintf(", %s included", idList(s.stuck))
+		}
+		lines = append(lines, line)
+	}
 	if p := s.promote; p != nil {
 		lines = append(lines, fmt.Sprintf("- Already fixed in %s: it runs %s (%s) without any of these vulnerabilities", text(p.Env), code(p.Image, 200), code(p.Digest, 80)))
 	}
@@ -374,6 +412,25 @@ func cloneLine(o *model.ImageOrigin) string {
 	return s
 }
 
+// rebaseLine is the only fix for the packages of a distribution past its end
+// of life.
+func rebaseLine(distro string) string {
+	return fmt.Sprintf("%s is past its end of life. Move the final stage to a supported release of the distribution, whatever else you bump, and check that the application still works on it.", code(distro, 60))
+}
+
+// idList names vulnerabilities, the first 12 of them.
+func idList(fs []model.Finding) string {
+	var ids []string
+	for _, f := range fs {
+		ids = appendNew(ids, safe(f.VulnID, 40))
+	}
+	s := strings.Join(ids[:min(len(ids), 12)], ", ")
+	if len(ids) > 12 {
+		s += fmt.Sprintf(" and %d more", len(ids)-12)
+	}
+	return s
+}
+
 const deployLine = "  - Releasing and deploying the fixed image is a separate step: don't do it."
 
 // manifests says where the manifests that deploy an image live.
@@ -433,7 +490,11 @@ func taskSection(s slot, env string, chain []string, where string) []string {
 	for _, p := range s.pkgs {
 		pkgs = append(pkgs, model.Package{Name: p.name, Type: p.typ})
 	}
-	lines = append(append(lines, indent(bumpHints(pkgs))...), deployLine)
+	lines = append(lines, indent(bumpHints(pkgs))...)
+	if s.c.DistroEOL {
+		lines = append(lines, "  - Base image: "+rebaseLine(s.c.Distro))
+	}
+	lines = append(lines, deployLine)
 	for _, p := range s.partial {
 		lines = append(lines, fmt.Sprintf("  - %s already runs an image without %d of these: check how it differs, it may show the way.", text(p.hint.Env), p.fixes))
 	}
@@ -508,17 +569,14 @@ func WorkloadPrompt(d model.WorkloadDetail, scope Scope, s Settings, pageURL str
 		out = append(out, taskSection(sl, w.Env, s.Promotion, where)...)
 	}
 	out = append(out, outro...)
+	for _, sl := range list { // a new base image fixes them
+		noFix = slices.DeleteFunc(noFix, func(f model.Finding) bool {
+			return slices.ContainsFunc(sl.stuck, func(s model.Finding) bool { return s.VulnID == f.VulnID && s.Package == f.Package })
+		})
+	}
 	if len(noFix) > 0 {
-		var ids []string
-		for _, f := range noFix {
-			ids = appendNew(ids, safe(f.VulnID, 40))
-		}
-		more := ""
-		if len(ids) > 12 {
-			more = fmt.Sprintf(" and %d more", len(ids)-12)
-		}
 		out = append(out, "", "## Not in scope", "",
-			fmt.Sprintf("No fix available yet, leave them: %s%s. If one is not exploitable here, it gets an exception in paindash.", strings.Join(ids[:min(len(ids), 12)], ", "), more))
+			fmt.Sprintf("No fix available yet, leave them: %s. If one is not exploitable here, it gets an exception in paindash.", idList(noFix)))
 	}
 	return strings.Join(out, "\n") + "\n"
 }
@@ -529,6 +587,41 @@ type img struct {
 	origin        *model.ImageOrigin
 	places        []model.AffectedContainer
 	promote       *model.PromotionHint
+	versions      []string // of the package
+	targets       []string // the versions to move to from these, none without a fix
+	eol           string   // its distribution, when it is past its end of life and the package is one of its own
+}
+
+// waiting: nothing to change yet, no version fixes the ones it has.
+func (i *img) waiting() bool { return i.promote == nil && len(i.targets) == 0 && i.eol == "" }
+
+// installed says what an image has, and the fix of that.
+func (i *img) installed(name string) string {
+	line := fmt.Sprintf("- Installed: %s", code(name, maxText))
+	if len(i.versions) > 0 {
+		line += " " + safe(strings.Join(i.versions, ", "), 80)
+	}
+	switch {
+	case i.eol != "":
+		line += fmt.Sprintf(", from %s, past its end of life", code(i.eol, 60))
+		if len(i.targets) == 0 {
+			line += ": no fix will come"
+		}
+	case len(i.targets) == 0:
+		line += ", no fix yet"
+	}
+	if len(i.targets) > 0 {
+		line += ", fixed in " + codes(i.targets)
+	}
+	return line
+}
+
+func codes(versions []string) string {
+	out := make([]string, len(versions))
+	for i, v := range versions {
+		out[i] = code(v, 60)
+	}
+	return strings.Join(out, " or ")
 }
 
 func images(f model.Finding, origins map[string]model.ImageOrigin, chain []string) []*img {
@@ -544,8 +637,13 @@ func images(f model.Finding, origins map[string]model.ImageOrigin, chain []strin
 			out = append(out, x)
 		}
 		out[i].places = append(out[i].places, a)
+		for _, v := range a.Versions {
+			out[i].versions = appendNew(out[i].versions, v)
+		}
+		out[i].eol = cmp.Or(out[i].eol, a.EOLDistro)
 	}
 	for _, x := range out {
+		x.targets = targetsOf(f, x.versions)
 		var hints []model.PromotionHint
 		for _, h := range f.Promotion {
 			if repository(h.Image) == repository(x.image) {
@@ -565,7 +663,9 @@ func images(f model.Finding, origins map[string]model.ImageOrigin, chain []strin
 func VulnRepos(f model.Finding, origins map[string]model.ImageOrigin, s Settings) []string {
 	var out []string
 	for _, i := range images(f, origins, s.Promotion) {
-		out = appendNew(out, destination(i.origin, i.promote != nil, s))
+		if !i.waiting() {
+			out = appendNew(out, destination(i.origin, i.promote != nil, s))
+		}
 	}
 	return out
 }
@@ -592,7 +692,7 @@ func VulnPrompt(f model.Finding, env string, origins map[string]model.ImageOrigi
 	}
 	for _, i := range imgs {
 		out = append(out, "", fmt.Sprintf("### Image %s (%s)", code(i.image, 200), builder(i.origin)), "", "- Digest: "+code(i.digest, 80))
-		out = append(out, originLines(i.origin)...)
+		out = append(append(out, originLines(i.origin)...), i.installed(f.Package.Name))
 		var places []string
 		for _, a := range i.places {
 			places = append(places, fmt.Sprintf("%s (%s on %s, container %s)", code(a.Namespace+"/"+a.Name, maxText), kind(a.WorkloadRef), text(a.Cluster), code(a.Container, maxText)))
@@ -608,31 +708,45 @@ func VulnPrompt(f model.Finding, env string, origins map[string]model.ImageOrigi
 	// that it builds.
 	var repos []string
 	for _, i := range imgs {
-		if i.promote == nil && ours(i.origin) {
+		if i.promote == nil && ours(i.origin) && !i.waiting() {
 			repos = appendNew(repos, i.origin.Repo)
 		}
 	}
 	for _, repo := range repos {
 		var o *model.ImageOrigin
-		var refs, revs, to []string
+		var refs, revs, to, rebase []string
 		for _, i := range imgs {
-			if i.promote == nil && ours(i.origin) && i.origin.Repo == repo {
-				o = cmp.Or(o, i.origin)
+			if i.promote != nil || !ours(i.origin) || i.origin.Repo != repo || i.waiting() {
+				continue
+			}
+			o = cmp.Or(o, i.origin)
+			if i.origin.Revision != "" {
+				revs = appendNew(revs, code(i.origin.Revision, maxText))
+			}
+			if i.eol != "" {
+				rebase = append(rebase, fmt.Sprintf("%s: %s", code(i.image, 200), rebaseLine(i.eol)))
+			}
+			if len(i.targets) > 0 {
 				refs = append(refs, code(i.image, 200))
-				if i.origin.Revision != "" {
-					revs = appendNew(revs, code(i.origin.Revision, maxText))
+				for _, t := range i.targets {
+					to = appendNew(to, t)
 				}
 			}
 		}
-		for _, t := range targets(f) {
-			to = append(to, code(t, 60))
+		line := fmt.Sprintf("- Fix it in %s.", cloneLine(o))
+		if len(to) > 0 {
+			versions.Sort(to)
+			line += fmt.Sprintf(" Bump %s to %s (the fix of the release line in use) or later, for %s.", code(f.Package.Name, maxText), codes(to), strings.Join(refs, ", "))
 		}
-		line := fmt.Sprintf("- Fix it in %s. Bump %s to %s (the fix of the release line in use) or later, for %s. Branch from the default branch",
-			cloneLine(o), code(f.Package.Name, maxText), strings.Join(to, " or "), strings.Join(refs, ", "))
+		line += " Branch from the default branch"
 		if len(revs) > 0 {
 			line += fmt.Sprintf("; built from %s, so if the default branch already fixes it, say so instead of redoing it", strings.Join(revs, ", "))
 		}
-		out = append(append(append(out, line+"."), indent(bumpHints([]model.Package{f.Package}))...), deployLine)
+		out = append(out, line+".")
+		if len(to) > 0 {
+			out = append(out, indent(bumpHints([]model.Package{f.Package}))...)
+		}
+		out = append(append(out, indent(rebase)...), deployLine)
 	}
 	for _, i := range imgs {
 		var refs []model.WorkloadRef
@@ -642,6 +756,8 @@ func VulnPrompt(f model.Finding, env string, origins map[string]model.ImageOrigi
 		switch {
 		case i.promote != nil:
 			out = append(out, fmt.Sprintf("- %s: %s, %s", code(i.image, 200), manifests(s.GitOpsRepo, refs), pinLine(*i.promote, env, s.Promotion)))
+		case i.waiting():
+			out = append(out, fmt.Sprintf("- %s: leave it, no version fixes %s there yet.", code(i.image, 200), id))
 		case !ours(i.origin):
 			out = append(out, fmt.Sprintf("- %s: %s, %s", code(i.image, 200), manifests(s.GitOpsRepo, refs), bumpLine(i.origin)))
 		}
