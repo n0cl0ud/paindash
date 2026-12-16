@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+The work to do, ready to hand over: fix tasks, one per pull request, for scripts through `/api/v1` and
+for coding agents through `paindash-agent`.
+
+Before upgrading, back up the database (the schema changes), and expect this:
+
+- **Everyone signs in again once** (`oidc` and `local`).
+- **With OpenID Connect, sessions last 1 hour by default** instead of 12. The UI renews them by itself;
+  `PAINDASH_SESSION_TTL` (`auth.sessionTtl`) sets another duration.
+- **`GET /api/origins` is gone.** It was for the UI, which no longer needs it. Scripts now have an API of
+  their own, `/api/v1`.
+
+Fixing:
 
 - **`/api/v1`**, a read-only API for scripts and agents, with an additive-only contract
   ([docs/api.md](docs/api.md)). Its **fix tasks** group the work of an environment into pull requests:
@@ -8,20 +21,24 @@
   third-party one. Each has a stable ID, a priority, and a prompt.
 - **`paindash-agent`**, a small program that gives the fix tasks to a coding agent over MCP: "fix the most
   urgent task of prod" ([docs/fixing.md](docs/fixing.md)). Signed binaries for Linux, macOS and Windows.
-- Documentation: [fixing with coding agents](docs/fixing.md) (where a fix goes, the labels to put on your
-  images), an [operations runbook](docs/operations.md), and the [threats](SECURITY.md#threats) considered.
+- **Fix prompts** are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`. The
+  prompt of a vulnerability gives each image the fix of the version it has, and leaves alone the images
+  that no version fixes yet. On a distribution past its end of life, prompts ask for a supported base
+  image.
+
+Access:
+
 - **API tokens** for scripts and agents, in every authentication mode: made and revoked in the UI
   (**API tokens**) or with `paindash token`, 90 days at most, stored as a hash. They only read `/api/v1/`.
   Behind Pomerium, that path needs [a route of its own](deploy/README.md#scripts-behind-pomerium).
-- **Sessions** (`oidc` and `local`) end when the user signs out: a copied cookie no longer works, and the
-  live streams stop. The key that seals them can come from a file, `PAINDASH_SESSION_KEY_FILE`
-  (`auth.sessionKey`), instead of the database, and be rotated without signing anyone out. With OpenID
-  Connect they now last **1 hour by default** instead of 12, which bounds how long someone removed from
-  the provider stays in; the UI renews them by itself. Everyone signs in again once after the upgrade.
-- **Fix prompts** are built by the server: `GET /api/workloads/.../prompt` and `GET /api/prompt`.
-  `GET /api/origins`, which the UI no longer needs, is gone. The prompt of a vulnerability gives each
-  image the fix of the version it has, and leaves alone the images that no version fixes yet. On a
-  distribution past its end of life, prompts ask for a supported base image.
+- **Sessions** end when the user signs out: a copied cookie no longer works, and the live streams stop.
+- **The key that seals the sessions** can come from a file, `PAINDASH_SESSION_KEY_FILE`
+  (`auth.sessionKey`), instead of the database, and be rotated without signing anyone out.
+
+Documentation:
+
+- [Fixing with coding agents](docs/fixing.md): where a fix goes, the labels to put on your images.
+- An [operations runbook](docs/operations.md), and the [threats](SECURITY.md#threats) considered.
 
 ## 0.2.0
 
