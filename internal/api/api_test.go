@@ -16,6 +16,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/live"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store"
+	"github.com/n0cl0ud/paindash/internal/view"
 )
 
 // testServer serves a dataset from memory: no request may reach the store.
@@ -159,5 +160,22 @@ func TestStreamOutlivesTimeouts(t *testing.T) {
 	if res, err := http.Get(slow.URL); err == nil {
 		t.Errorf("a response past its deadline: %d", res.StatusCode)
 		res.Body.Close()
+	}
+}
+
+// A registry that has images named like ours is told about once.
+func TestHintRegistries(t *testing.T) {
+	var logs strings.Builder
+	s := testServer(nil)
+	s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	s.FirstParty = view.FirstParty{Owners: []string{"acme"}, Registries: []string{"ghcr.io"}}
+	ds := &model.Dataset{}
+	for _, image := range []string{"ghcr.io/acme/api:1", "cache.example/ghcr/acme/api:1", "cache.example/ghcr/acme/web:2", "nginx:1"} {
+		ds.Containers = append(ds.Containers, model.Container{Image: image})
+	}
+	s.hintRegistries(ds)
+	s.hintRegistries(ds)
+	if n := strings.Count(logs.String(), "\n"); n != 1 || !strings.Contains(logs.String(), "prefix=cache.example/ghcr ") {
+		t.Errorf("%d lines: %s", n, logs.String())
 	}
 }

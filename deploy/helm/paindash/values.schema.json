@@ -143,6 +143,11 @@
       "additionalProperties": false,
       "properties": {
         "githubOwners": {"type": "array", "items": {"type": "string"}},
+        "firstPartyRegistries": {"type": "array", "items": {"type": "string", "pattern": "^[^/]+$"}},
+        "pullThroughPrefixes": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[^/]+(/[^/]+)+/?$"}
+        },
         "gitopsRepo": {"type": "string"}
       }
     },

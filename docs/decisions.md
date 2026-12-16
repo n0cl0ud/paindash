@@ -182,8 +182,9 @@ any coding agent: fix, verify, one PR per repo, one-line commits without trailer
 **Why.** The fix is usually a dependency or base image bump an agent does well; the dashboard has
 all the context.
 **Safety.** Scanner data is sanitized and fenced as data; advisory descriptions (external free text)
-are left out. First-party is decided from the image path (`ghcr.io/<owner>/…`), never from a label,
-so a third-party image never sends anyone to edit a repo. The source repo and commit come from the
+are left out. First-party is decided from where the image is pulled (`ghcr.io/<owner>/…`, or a
+declared cache of it), never from a label or from the path on another registry, so a third-party
+image never sends anyone to edit a repo. The source repo and commit come from the
 OCI `source` and `revision` labels, guessed from the image name otherwise (and flagged).
 
 ## Packaging

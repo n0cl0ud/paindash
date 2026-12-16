@@ -135,6 +135,12 @@ enrichment:
 fixPrompt:
   # GitHub owners whose images are built in-house: the fix prompt fixes them in their source repo.
   githubOwners: []
+  # Registries where those images are pushed (binary default [ghcr.io]). The same path on any other
+  # registry is somebody else's.
+  firstPartyRegistries: []
+  # Pull-through caches of those registries, as host/prefix, e.g.
+  # 123456789012.dkr.ecr.us-east-1.amazonaws.com/ghcr
+  pullThroughPrefixes: []
   # GitOps repository ("owner/name") where the fix prompt bumps third-party images.
   gitopsRepo: ""
 

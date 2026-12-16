@@ -19,7 +19,11 @@ scanner:
   grypeDbUrl: "https://mirror.example.com/listing.json"
   upstreamPackages: [{name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}]
 enrichment: {enabled: false}
-fixPrompt: {githubOwners: [acme], gitopsRepo: acme/gitops}
+fixPrompt:
+  githubOwners: [acme]
+  firstPartyRegistries: [ghcr.io, "registry.example.com:5000"]
+  pullThroughPrefixes: [123456789012.dkr.ecr.us-east-1.amazonaws.com/ghcr]
+  gitopsRepo: acme/gitops
 retention: 240h
 persistence: {storageClass: "-"}
 service: {type: LoadBalancer, annotations: {example.com/scheme: internal}}

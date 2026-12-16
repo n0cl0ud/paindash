@@ -38,6 +38,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/pipeline"
 	"github.com/n0cl0ud/paindash/internal/scan"
 	"github.com/n0cl0ud/paindash/internal/store"
+	"github.com/n0cl0ud/paindash/internal/view"
 	"github.com/n0cl0ud/paindash/web"
 )
 
@@ -138,15 +139,23 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	srv := &api.Server{Store: st, Hub: hub, Envs: envs, Source: source.Name(), Demo: demoMode, Log: log,
-		HTTPS:      strings.HasPrefix(os.Getenv("PAINDASH_PUBLIC_URL"), "https://"),
-		Owners:     list(os.Getenv("PAINDASH_GITHUB_OWNERS")),
+		HTTPS: strings.HasPrefix(os.Getenv("PAINDASH_PUBLIC_URL"), "https://"),
+		FirstParty: view.FirstParty{
+			Owners:     list(os.Getenv("PAINDASH_GITHUB_OWNERS")),
+			Registries: list(env("PAINDASH_FIRST_PARTY_REGISTRIES", "ghcr.io")),
+			Mirrors:    list(os.Getenv("PAINDASH_PULL_THROUGH_PREFIXES")),
+		},
 		GitOpsRepo: os.Getenv("PAINDASH_GITOPS_REPO"),
 		Promotion:  list(env("PAINDASH_PROMOTION", "dev,test,prod")),
 	}
+	if err := srv.FirstParty.Validate(); err != nil {
+		return fmt.Errorf("PAINDASH_FIRST_PARTY_REGISTRIES, PAINDASH_PULL_THROUGH_PREFIXES: %w", err)
+	}
 	if demoMode {
 		// The simulated images of the fictitious "acme" org are its own.
-		if len(srv.Owners) == 0 {
-			srv.Owners, srv.GitOpsRepo = []string{"acme"}, cmp.Or(srv.GitOpsRepo, "acme/gitops")
+		srv.FirstParty.Registries = append(srv.FirstParty.Registries, demo.Registry)
+		if len(srv.FirstParty.Owners) == 0 {
+			srv.FirstParty.Owners, srv.GitOpsRepo = []string{"acme"}, cmp.Or(srv.GitOpsRepo, "acme/gitops")
 		}
 		srv.HistoryEvery = 20 * time.Second
 		srv.HistoryBackfill = func(env string, first model.HistoryPoint) []model.HistoryPoint {

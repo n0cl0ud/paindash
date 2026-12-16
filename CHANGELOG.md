@@ -27,6 +27,11 @@
   kube-state-metrics series, `kube_cronjob_info`.
 - **End-of-life OS:** a badge on the workloads whose distribution gets no more fixes, with a filter and
   the `paindash_workload_eol` metric. Their findings read "end-of-life OS" instead of "no fix".
+- **First-party images:** an image is yours when it is pulled from `<registry>/<owner>/...`, for one of
+  `PAINDASH_GITHUB_OWNERS` on one of `PAINDASH_FIRST_PARTY_REGISTRIES` (default `ghcr.io`). The owner's
+  name anywhere else in a path used to be enough: a fix prompt could send an agent to a repository
+  guessed from somebody else's image. **If your images go through a pull-through cache, declare it** in
+  `PAINDASH_PULL_THROUGH_PREFIXES` (`fixPrompt.pullThroughPrefixes`); the log names the ones to check.
 - Fix: two images saved at the same time could block each other in the database and lose a scan.
 - Fix: the "no longer apply" events counted the vulnerabilities gone from one image even when another
   image of the environment still had them.

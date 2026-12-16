@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -14,30 +15,88 @@ var (
 	revisionRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 )
 
-// Origin tells where to fix an image. It is first-party when its path is under
-// one of owners (ghcr.io/<owner>/..., or <cache>/ghcr/<owner>/... through a
-// pull-through cache): the path, not the label, decides, so that a third-party
-// image never sends anyone to edit a repo. The source repo then comes from the
-// OCI source label if it is one of ours, else is guessed from the image name.
-// For a third-party image, the label names the upstream project.
-func Origin(image, source, revision string, owners []string) model.ImageOrigin {
-	var o model.ImageOrigin
-	path := imagePath(image)
-	owner, name := "", ""
-	for _, ow := range owners {
-		for i := 0; i < 2 && i+1 < len(path) && owner == ""; i++ {
-			if strings.EqualFold(path[i], ow) {
-				owner, name = ow, path[i+1]
-			}
+// FirstParty tells the images built in-house: <registry>/<owner>/<name>, for
+// one of our GitHub owners, on a registry where only they can push that path.
+type FirstParty struct {
+	Owners     []string
+	Registries []string // hosts, e.g. ghcr.io
+	Mirrors    []string // host and path prefixes of their pull-through caches, e.g. cache.example/ghcr
+}
+
+var (
+	hostRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?$`)
+	mirrorRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9._-]+)*$`)
+)
+
+// Validate normalizes the hosts and prefixes, and refuses what could never be
+// the start of an image reference, such as a URL.
+func (fp *FirstParty) Validate() error {
+	for i, h := range fp.Registries {
+		if fp.Registries[i] = strings.ToLower(h); !hostRe.MatchString(fp.Registries[i]) {
+			return fmt.Errorf("registry %q: want a host, such as ghcr.io", h)
 		}
 	}
+	for i, m := range fp.Mirrors {
+		if fp.Mirrors[i] = strings.TrimRight(strings.ToLower(m), "/"); !mirrorRe.MatchString(fp.Mirrors[i]) {
+			return fmt.Errorf("prefix %q: want a host and a path, such as cache.example/ghcr", m)
+		}
+	}
+	return nil
+}
+
+// split returns the owner and the name of an image of ours, "" for the others.
+func (fp FirstParty) split(image string) (owner, name string) {
+	host, path := splitImage(image)
+	if !slices.Contains(fp.Registries, host) {
+		ref := host + "/" + strings.Join(path, "/")
+		i := slices.IndexFunc(fp.Mirrors, func(m string) bool { return strings.HasPrefix(ref, m+"/") })
+		if i < 0 {
+			return "", ""
+		}
+		path = strings.Split(strings.TrimPrefix(ref, fp.Mirrors[i]+"/"), "/")
+	}
+	if i := fp.owner(path[0]); i >= 0 && len(path) > 1 {
+		return fp.Owners[i], path[1]
+	}
+	return "", ""
+}
+
+func (fp FirstParty) owner(segment string) int {
+	return slices.IndexFunc(fp.Owners, func(o string) bool { return strings.EqualFold(o, segment) })
+}
+
+// Unlisted returns where an image with the name of one of our owners comes
+// from, when that place is not listed: a pull-through cache to declare, or
+// somebody else's registry.
+func (fp FirstParty) Unlisted(image string) (prefix string, ok bool) {
+	if owner, _ := fp.split(image); owner != "" {
+		return "", false
+	}
+	host, path := splitImage(image)
+	for i := 0; i < 2 && i+1 < len(path); i++ {
+		if fp.owner(path[i]) >= 0 {
+			return strings.Join(append([]string{host}, path[:i]...), "/"), true
+		}
+	}
+	return "", false
+}
+
+// Origin tells where to fix an image. The place it is pulled from decides
+// whether it is first-party, never its labels nor the rest of its path, so
+// that a third-party image never sends anyone to edit a repo. The source repo
+// then comes from the OCI source label if it is one of ours, else is guessed
+// from the image name. For a third-party image, the label names the upstream
+// project.
+func Origin(image, source, revision string, fp FirstParty) model.ImageOrigin {
+	var o model.ImageOrigin
+	owner, name := fp.split(image)
 	o.FirstParty = owner != ""
 
 	repoOwner, repoName := githubRepo(source)
 	if repoOwner == "" {
 		repoOwner = owner // "https://github.com//name": the owner got lost
 	}
-	ours := slices.ContainsFunc(owners, func(ow string) bool { return strings.EqualFold(ow, repoOwner) })
+	ours := fp.owner(repoOwner) >= 0
 	if repoOwner != "" && repoName != "" && (ours || !o.FirstParty) {
 		o.Repo = repoOwner + "/" + repoName
 		if r := strings.ToLower(revision); revisionRe.MatchString(r) {
@@ -49,9 +108,9 @@ func Origin(image, source, revision string, owners []string) model.ImageOrigin {
 	return o
 }
 
-// imagePath splits an image reference into its repository path, without the
-// registry host, tag and digest: "ghcr.io/acme/x:1" -> [acme x].
-func imagePath(image string) []string {
+// splitImage splits an image reference into its registry host and repository
+// path, without the tag and digest: "ghcr.io/acme/x:1" -> ghcr.io, [acme x].
+func splitImage(image string) (host string, path []string) {
 	if i := strings.Index(image, "@"); i >= 0 {
 		image = image[:i]
 	}
@@ -61,9 +120,9 @@ func imagePath(image string) []string {
 		parts[len(parts)-1] = last[:i]
 	}
 	if len(parts) > 1 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
-		parts = parts[1:]
+		return strings.ToLower(parts[0]), parts[1:]
 	}
-	return parts
+	return "docker.io", parts
 }
 
 // githubRepo extracts the owner and name of a GitHub repo URL. owner is ""

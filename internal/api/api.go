@@ -34,9 +34,9 @@ type Server struct {
 	UI     fs.FS                           // built web/dist, nil if absent
 	Log    *slog.Logger
 
-	// Owners are the GitHub owners whose images we build, GitOpsRepo the repo
-	// of the cluster manifests ("owner/name"): where the fix prompt sends fixes.
-	Owners     []string
+	// FirstParty tells the images we build, GitOpsRepo is the repo of the
+	// cluster manifests ("owner/name"): where the fix prompt sends fixes.
+	FirstParty view.FirstParty
 	GitOpsRepo string
 	// Promotion is the order fixes travel through the envs (e.g. dev, test,
 	// prod): only an earlier env's image can be promoted to a later one.
@@ -58,8 +58,9 @@ type Server struct {
 
 	mu         sync.Mutex
 	cached     *model.Dataset
-	cachedAt   int64     // store version of the cached dataset
-	cachedTime time.Time // when it was loaded
+	cachedAt   int64           // store version of the cached dataset
+	cachedTime time.Time       // when it was loaded
+	unlisted   map[string]bool // registries already told about, see hintRegistries
 
 	closeOnce sync.Once
 	closing   chan struct{}
@@ -133,7 +134,26 @@ func (s *Server) dataset(ctx context.Context) (*model.Dataset, error) {
 		return nil, err
 	}
 	s.cached, s.cachedAt, s.cachedTime = ds, v, time.Now()
+	s.hintRegistries(ds)
 	return ds, nil
+}
+
+// hintRegistries tells once about each place, not listed as ours, that images
+// under the name of one of our GitHub owners come from.
+func (s *Server) hintRegistries(ds *model.Dataset) {
+	for _, c := range ds.Containers {
+		prefix, ok := s.FirstParty.Unlisted(c.Image)
+		if !ok || s.unlisted[prefix] {
+			continue
+		}
+		if s.unlisted == nil {
+			s.unlisted = map[string]bool{}
+		}
+		s.unlisted[prefix] = true
+		s.Log.Warn("images named like ours come from a registry that is not listed, treated as third-party: "+
+			"if it caches yours, add it to PAINDASH_PULL_THROUGH_PREFIXES, or to PAINDASH_FIRST_PARTY_REGISTRIES if you push there",
+			"prefix", prefix, "image", c.Image)
+	}
 }
 
 func (s *Server) envInfos(ds *model.Dataset) []model.EnvInfo {
@@ -284,7 +304,7 @@ func (s *Server) workload(w http.ResponseWriter, r *http.Request) {
 	for i, wc := range detail.Workload.Containers {
 		for _, c := range ds.Containers {
 			if c.WorkloadRef == ref && c.Container == wc.Name && c.Digest == wc.Digest {
-				o := view.Origin(c.Image, c.Source, c.Revision, s.Owners)
+				o := view.Origin(c.Image, c.Source, c.Revision, s.FirstParty)
 				detail.Workload.Containers[i].Origin = &o
 				break
 			}
@@ -309,7 +329,7 @@ func (s *Server) origins(w http.ResponseWriter, r *http.Request) {
 	out := map[string]model.ImageOrigin{}
 	for _, c := range ds.Containers {
 		if _, ok := out[c.Digest]; !ok {
-			out[c.Digest] = view.Origin(c.Image, c.Source, c.Revision, s.Owners)
+			out[c.Digest] = view.Origin(c.Image, c.Source, c.Revision, s.FirstParty)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})

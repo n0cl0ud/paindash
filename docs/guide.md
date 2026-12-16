@@ -494,7 +494,9 @@ also lists the urgent vulnerabilities that have no fix yet, to leave alone.
 
 | Variable | Effect |
 |---|---|
-| `PAINDASH_GITHUB_OWNERS` | GitHub owners whose images you build. An image is first-party when the first or second segment of its repository path is one of them: `ghcr.io/<owner>/…`, or `<cache host>/<prefix>/<owner>/…` behind a pull-through cache. Its repo comes from the `org.opencontainers.image.source` label when that is one of your repos, and is otherwise guessed from the image name (the agent is told to check it). |
+| `PAINDASH_GITHUB_OWNERS` | GitHub owners whose images you build. An image is first-party when it is pulled from `<registry>/<owner>/…`. Its repo comes from the `org.opencontainers.image.source` label when that is one of your repos, and is otherwise guessed from the image name (the agent is told to check it). |
+| `PAINDASH_FIRST_PARTY_REGISTRIES` | Where you push these images (default `ghcr.io`). Anybody can have a path named like yours on another registry: it is third-party, and paindash logs it once. |
+| `PAINDASH_PULL_THROUGH_PREFIXES` | Pull-through caches of these registries, as `host/prefix`: with `cache.example.com/ghcr`, `cache.example.com/ghcr/<owner>/…` is first-party too. |
 | `PAINDASH_GITOPS_REPO` | `owner/name` of the repository holding your manifests, where third-party images are bumped and images are pinned. Without it, the agent is told to search the manifests that deploy the image (GitOps repo, Helm values, Kustomize overlays). |
 
 The commit comes from the `org.opencontainers.image.revision` label. Without owners, every image is

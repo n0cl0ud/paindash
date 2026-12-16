@@ -322,7 +322,7 @@ exposure:
   publicEntrypoints: [web, websecure]
   ingressClasses: {nginx: internet, nginx-internal: internal}
 fixPrompt:
-  githubOwners: [acme]               # images built from these owners' repositories
+  githubOwners: [acme]               # ghcr.io/acme/... is built from these owners' repositories
   gitopsRepo: acme/gitops            # where third-party images are bumped
 serviceMonitor:
   enabled: true

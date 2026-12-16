@@ -20,7 +20,10 @@ import (
 	"github.com/n0cl0ud/paindash/internal/scan"
 )
 
-const registry = "registry.demo.local/"
+// Registry is where the simulated images come from.
+const Registry = "registry.demo.local"
+
+const registry = Registry + "/"
 
 var clusters = map[string]string{
 	"prod": "prod-1",

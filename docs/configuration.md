@@ -119,7 +119,9 @@ Each mode, with examples: [Authentication](../deploy/README.md#authentication).
 
 | Variable <sub>Helm value</sub> | Default | |
 |---|---|---|
-| `PAINDASH_GITHUB_OWNERS`<br><sub>`fixPrompt.githubOwners`</sub> | | GitHub owners whose images you build (`ghcr.io/<owner>/…`, also behind a pull-through cache): fixed in their source repo |
+| `PAINDASH_GITHUB_OWNERS`<br><sub>`fixPrompt.githubOwners`</sub> | | GitHub owners whose images you build (`ghcr.io/<owner>/…`): fixed in their source repo |
+| `PAINDASH_FIRST_PARTY_REGISTRIES`<br><sub>`fixPrompt.firstPartyRegistries`</sub> | `ghcr.io` | registries where you push them: the same path on any other registry is third-party |
+| `PAINDASH_PULL_THROUGH_PREFIXES`<br><sub>`fixPrompt.pullThroughPrefixes`</sub> | | pull-through caches of these registries, as `host/prefix`: `123456789012.dkr.ecr.us-east-1.amazonaws.com/ghcr` |
 | `PAINDASH_GITOPS_REPO`<br><sub>`fixPrompt.gitopsRepo`</sub> | | `owner/name` of the repository holding your manifests, where third-party images are bumped |
 
 ## Server
