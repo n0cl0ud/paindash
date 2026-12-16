@@ -32,8 +32,9 @@ const (
 // password is compared (reserve) and is forgotten when it succeeds, so that
 // parallel attempts cannot all slip under a limit. Past clientFails or
 // accountFails, an account is refused until the oldest failure is 15 minutes
-// old. Nothing locks every account: guesses spread over accounts only get
-// slower. Kept in memory: one replica.
+// old, but not to a browser that already signed in to it (device): guessing from
+// a few addresses must not keep its owner out. Nothing locks every account:
+// guesses spread over accounts only get slower. Kept in memory: one replica.
 type limiter struct {
 	mu       sync.Mutex
 	attempts []*attempt // of the last attemptWindow, oldest first
@@ -42,6 +43,7 @@ type limiter struct {
 
 type attempt struct {
 	client  netip.Addr
+	device  string            // of a browser that signed in to the account before, "" for the others
 	account [sha256.Size]byte // of the lowercase name: whoever tries chooses its length
 	at      time.Time
 	delay   time.Duration // to wait before the check
@@ -57,15 +59,16 @@ type refusal struct {
 func newLimiter() *limiter { return &limiter{now: time.Now} }
 
 // reserve counts an attempt of client on the account called name, to be ended
-// by failed, succeeded or dropped, or refuses it.
-func (l *limiter) reserve(client netip.Addr, name string) (*attempt, *refusal) {
+// by failed, succeeded or dropped, or refuses it. device is the one of a browser
+// known for this account: it only answers for its own failures.
+func (l *limiter) reserve(client netip.Addr, name, device string) (*attempt, *refusal) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	l.attempts = slices.DeleteFunc(l.attempts, func(x *attempt) bool { return now.Sub(x.at) >= attemptWindow })
 
-	a := &attempt{client: client, account: sha256.Sum256([]byte(strings.ToLower(name))), at: now, pending: true}
-	var onAccount, fromClient []*attempt // on the account, from everywhere and from client
+	a := &attempt{client: client, device: device, account: sha256.Sum256([]byte(strings.ToLower(name))), at: now, pending: true}
+	var onAccount, fromClient, fromDevice []*attempt // on the account, from everywhere, from client and from device
 	var pending, pendingClient int
 	lately := map[netip.Addr]int{}
 	for _, x := range l.attempts {
@@ -73,6 +76,9 @@ func (l *limiter) reserve(client netip.Addr, name string) (*attempt, *refusal) {
 			onAccount = append(onAccount, x)
 			if x.client == client {
 				fromClient = append(fromClient, x)
+			}
+			if device != "" && x.device == device {
+				fromDevice = append(fromDevice, x)
 			}
 		}
 		if x.pending {
@@ -85,10 +91,15 @@ func (l *limiter) reserve(client netip.Addr, name string) (*attempt, *refusal) {
 			lately[x.client]++
 		}
 	}
-	for _, f := range []struct {
+	type limit struct {
 		fails []*attempt
 		max   int
-	}{{fromClient, clientFails}, {onAccount, accountFails}} {
+	}
+	limits := []limit{{fromClient, clientFails}, {onAccount, accountFails}}
+	if device != "" {
+		limits = []limit{{fromDevice, clientFails}}
+	}
+	for _, f := range limits {
 		if len(f.fails) >= f.max {
 			wait := f.fails[0].at.Add(attemptWindow).Sub(now)
 			return nil, &refusal{fmt.Sprintf("Too many failed attempts. Try again in %d minute(s).", int(math.Ceil(wait.Minutes()))), wait}
@@ -124,7 +135,7 @@ func (l *limiter) succeeded(a *attempt) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.attempts = slices.DeleteFunc(l.attempts, func(x *attempt) bool {
-		return x == a || !x.pending && x.account == a.account && x.client == a.client
+		return x == a || !x.pending && x.account == a.account && (x.client == a.client || a.device != "" && x.device == a.device)
 	})
 }
 

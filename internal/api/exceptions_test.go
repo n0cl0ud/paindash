@@ -69,6 +69,18 @@ func TestExceptionInput(t *testing.T) {
 	}
 }
 
+// A name alone identifies nobody: it could be somebody else's.
+func TestIdentityNeedsASubject(t *testing.T) {
+	s := testServer(testDataset())
+	for _, u := range []model.User{{Email: "alice"}, {Subject: "idp|1"}} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		rec := httptest.NewRecorder()
+		if _, ok := s.identity(rec, r.WithContext(auth.WithUser(r.Context(), &u))); ok || rec.Code != http.StatusUnauthorized {
+			t.Errorf("%+v: %v %d", u, ok, rec.Code)
+		}
+	}
+}
+
 // Authentication that lets a request through without naming anyone signs no
 // exception as "anonymous": that is for PAINDASH_AUTH=disabled.
 func TestExceptionWithoutIdentity(t *testing.T) {

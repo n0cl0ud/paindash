@@ -262,8 +262,11 @@ type EnvInfo struct {
 }
 
 type User struct {
-	Email  string   `json:"email"`
-	Groups []string `json:"groups"`
+	// Email names the user: a verified address, or the closest thing that the
+	// provider gives. It can be somebody else's elsewhere: Subject never is.
+	Email   string   `json:"email"`
+	Subject string   `json:"-"`
+	Groups  []string `json:"groups"`
 	// CanEdit: may record and revoke exceptions (PAINDASH_EDITOR_GROUPS).
 	CanEdit bool `json:"canEdit"`
 	// Token: a script or an agent, with the API token of that user named
@@ -302,6 +305,7 @@ type APIToken struct {
 	Mode       string     `json:"-"`      // PAINDASH_AUTH it was made with: worthless in another
 	Groups     []string   `json:"-"`      // of the owner when it was made
 	Account    string     `json:"-"`      // local: fingerprint of the account
+	Subject    string     `json:"-"`      // User.Subject of the owner
 }
 
 type Meta struct {

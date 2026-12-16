@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -382,7 +383,7 @@ func TestTokenStore(t *testing.T) {
 	ctx, st := context.Background(), storetest.Open(t)
 	add := func(hash, owner string, ttl time.Duration) model.APIToken {
 		t.Helper()
-		tok, err := st.AddToken(ctx, []byte(hash), model.APIToken{Name: hash, Owner: owner, Mode: "oidc", Groups: []string{"sec"}, Account: "f", ExpiresAt: time.Now().Add(ttl)})
+		tok, err := st.AddToken(ctx, []byte(hash), model.APIToken{Name: hash, Owner: owner, Subject: "s|" + owner, Mode: "oidc", Groups: []string{"sec"}, Account: "f", ExpiresAt: time.Now().Add(ttl)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +409,7 @@ func TestTokenStore(t *testing.T) {
 			t.Errorf("%q: %+v %v", none, got, err)
 		}
 	}
-	if n, err := st.CountTokens(ctx, "alice"); err != nil || n != 1 {
+	if n, err := st.CountTokens(ctx, "s|alice"); err != nil || n != 1 {
 		t.Errorf("%d tokens that work, %v", n, err)
 	}
 	if _, err := st.Prune(ctx, time.Hour); err != nil { // the recently expired ones are still listed
@@ -425,17 +426,17 @@ func TestTokenStore(t *testing.T) {
 	if got, err := st.TokenByHash(ctx, []byte("a")); err != nil || got != nil {
 		t.Errorf("replaced, and still there: %+v %v", got, err)
 	}
-	if n, err := st.RevokeTokens(ctx, again.ID, "alice"); err != nil || n != 1 {
-		t.Errorf("%d %v", n, err)
+	if n, err := st.RevokeToken(ctx, again.ID, "s|alice"); err != nil || !n {
+		t.Errorf("%v %v", n, err)
 	}
 	a = add("a", "alice", time.Hour)
-	if n, err := st.RevokeTokens(ctx, a.ID, "bob"); err != nil || n != 0 {
-		t.Errorf("bob revoked %d of alice (%v)", n, err)
+	if n, err := st.RevokeToken(ctx, a.ID, "s|bob"); err != nil || n {
+		t.Errorf("bob revoked a token of alice (%v)", err)
 	}
-	if n, err := st.RevokeTokens(ctx, a.ID, "alice"); err != nil || n != 1 {
-		t.Errorf("%d %v", n, err)
+	if n, err := st.RevokeToken(ctx, a.ID, "s|alice"); err != nil || !n {
+		t.Errorf("%v %v", n, err)
 	}
-	if n, err := st.RevokeTokens(ctx, 0, "bob"); err != nil || n != 1 {
+	if n, err := st.RevokeTokensOf(ctx, "bob"); err != nil || n != 1 {
 		t.Errorf("all of bob: %d %v", n, err)
 	}
 	if left, err := st.Tokens(ctx, ""); err != nil || len(left) != 1 || left[0].Name != "b" {
@@ -510,6 +511,22 @@ func TestFixClaims(t *testing.T) {
 	if got, mine := claim("bob", "", "a@2"); !mine || got.By != "bob" || got.PullRequest != "" || lasts(got) != 24*time.Hour {
 		t.Errorf("after a deployment: %+v %v", got, mine)
 	}
+	for i := range store.MaxClaims {
+		if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: fmt.Sprint(i), Places: []string{"x"}, By: "carol", Via: fmt.Sprint("agent ", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "one more", Places: []string{"x"}, By: "carol"}); !errors.Is(err, store.ErrTooManyClaims) {
+		t.Errorf("carol claims everything: %v", err)
+	}
+	if _, mine, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "0", Places: []string{"x"}, By: "carol", Via: "agent 0"}); !mine || err != nil {
+		t.Errorf("renewed at the limit: %v %v", mine, err)
+	}
+	for i := range store.MaxClaims {
+		if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: fmt.Sprint(i)}); !ok || err != nil {
+			t.Errorf("%v %v", ok, err)
+		}
+	}
 	if all, err := st.FixClaims(ctx); err != nil || len(all) != 1 || all[0].By != "bob" || !slices.Equal(all[0].Places, []string{"a@2"}) {
 		t.Errorf("%+v %v", all, err)
 	}
@@ -518,5 +535,47 @@ func TestFixClaims(t *testing.T) {
 	}
 	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "nginx"}); !ok || err != nil {
 		t.Errorf("%v %v", ok, err)
+	}
+}
+
+// An image that kills the pod during its scan must not do it at every restart.
+func TestScanThatKillsThePod(t *testing.T) {
+	ctx, url := context.Background(), storetest.URL(t)
+	st, err := store.Open(ctx, url, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	db, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	c := model.Container{Env: "prod", Container: "app", Image: "bomb:1", Ref: "bomb@sha256:b", Digest: "sha256:b", WorkloadRef: model.WorkloadRef{Cluster: "c", Namespace: "n", Kind: "Pod", Name: "p"}}
+	if err := st.ApplyInventory(ctx, store.InventoryChange{Added: []model.Container{c}}); err != nil {
+		t.Fatal(err)
+	}
+	claims := 0
+	for range 10 { // restarts, as the pipeline starts
+		if _, err := st.ResetScanning(ctx, nil, 3, 6*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.RetryFailed(ctx); err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, ok, err := st.ClaimImage(ctx, "prod")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			claims++
+		}
+		// Time passes, less than it is left alone for.
+		if _, err := db.Exec(ctx, `UPDATE images SET retry_at = retry_at - interval '5 minutes'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if claims != 3 {
+		t.Errorf("scanned %d times, want 3", claims)
 	}
 }

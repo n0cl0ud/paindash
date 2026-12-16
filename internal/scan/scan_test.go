@@ -2,7 +2,9 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,5 +93,28 @@ func TestProvenance(t *testing.T) {
 		if src, rev := Provenance([]byte(sbom)); src != "" || rev != "" {
 			t.Errorf("%s: got %q %q", sbom, src, rev)
 		}
+	}
+}
+
+func TestLastBytes(t *testing.T) {
+	var l lastBytes
+	for range 3 {
+		if n, err := l.Write([]byte(strings.Repeat("x", 50<<10))); n != 50<<10 || err != nil {
+			t.Fatalf("%d %v", n, err)
+		}
+	}
+	if n, _ := l.Write([]byte(strings.Repeat("y", 100<<10) + "the cause")); n != 100<<10+9 || len(l.buf) != 64<<10 || !strings.HasSuffix(string(l.buf), "ythe cause") {
+		t.Errorf("%d, %d kept", n, len(l.buf))
+	}
+}
+
+// The output of a scanner is bounded, whatever an image makes it say.
+func TestCapped(t *testing.T) {
+	c := capped{max: 10}
+	if n, err := io.Copy(&c, strings.NewReader("0123456789")); n != 10 || err != nil || c.full {
+		t.Errorf("%d %v", n, err)
+	}
+	if _, err := io.Copy(&c, strings.NewReader("x")); !errors.Is(err, errTooLarge) || !c.full || c.buf.String() != "0123456789" {
+		t.Errorf("%v %q", err, c.buf.String())
 	}
 }

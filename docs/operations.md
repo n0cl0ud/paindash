@@ -84,7 +84,7 @@ In this order: is it in `paindash snapshot`? Does `paindash_inventory_skipped_co
 | `reason` | |
 |---|---|
 | `no_digest` | the image was loaded on the node, not pulled from a registry: there is nothing to scan |
-| `registry` | its registry is not in `PAINDASH_REGISTRY_ALLOW` |
+| `registry` | its registry is not in `PAINDASH_REGISTRY_ALLOW`, or, without that list, is local to the pod (`localhost`, loopback and link-local addresses) |
 | `invalid` | the image reference is malformed |
 
 A container that never started has no digest either, and shows up once it runs.
@@ -107,7 +107,8 @@ hours and at each restart.
 | `timeout`, `no such host`, `connection refused` | [egress](../deploy/README.md#network-egress), or a registry that is down |
 | `manifest unknown`, `404` | the image was deleted from the registry while it still runs: redeploy one that exists |
 | `no space left on device` | raise `scratch` and the ephemeral storage of `resources` |
-| `signal: killed` | memory: raise `resources.limits.memory` |
+| `signal: killed`, `paindash stopped during each…` | memory: raise `resources.limits.memory`. An image that stops the whole pod three times is left alone for 6 hours |
+| `more than 256 MB of output` | an abnormal image: look at what it contains |
 
 ### The "CVE DB" badge is a warning
 

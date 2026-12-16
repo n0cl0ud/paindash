@@ -164,7 +164,7 @@ func (w *Worker) unclaim(digest string) {
 func (w *Worker) requeueLost(ctx context.Context) {
 	w.claims.Lock()
 	defer w.claims.Unlock()
-	n, err := w.Store.ResetScanning(ctx, slices.Collect(maps.Keys(w.scanning)))
+	n, err := w.Store.ResetScanning(ctx, slices.Collect(maps.Keys(w.scanning)), w.MaxAttempts, retryEvery)
 	switch {
 	case err != nil:
 		w.Log.Warn("requeue lost scans", "err", err)
@@ -269,12 +269,13 @@ func (w *Worker) refreshSBOM(ctx context.Context) bool {
 	w.refreshing++
 	w.claims.Unlock()
 
+	// Before the scan: should it kill the pod, the next one starts with another.
+	if err := w.Store.DelaySBOM(ctx, digest, retryEvery); err != nil {
+		w.Log.Warn("delay sbom", "err", err)
+	}
 	ch, again, err := w.refresh(ctx, digest, ref)
 	if err != nil && ctx.Err() == nil {
 		w.Log.Warn("scan again: kept the previous results", "ref", ref, "err", err)
-		if err := w.Store.DelaySBOM(ctx, digest, retryEvery); err != nil {
-			w.Log.Warn("delay sbom", "err", err)
-		}
 	}
 
 	w.claims.Lock()

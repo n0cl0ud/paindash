@@ -495,7 +495,8 @@ out. A file with a malformed line is ignored: the previous accounts stay and a w
 - Putting a line back as it was revives its sessions that have not expired; a new password ends
   them for good.
 - **Rate limits:** after 5 wrong passwords in 15 minutes from one address, an account is refused to
-  that address until the first one is 15 minutes old; after 20 from all addresses, to everyone. No
+  that address until the first one is 15 minutes old; after 20 from all addresses, to everyone
+  but the browsers that already signed in to it, which have a limit of their own. No
   number of failures locks every account: above 10 attempts a minute from one address, or 30 from
   several, each one only waits longer (3 seconds at most). Attempts also queue for their check, 64 at
   most and 16 per address; the next ones get a 429.

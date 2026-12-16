@@ -44,15 +44,23 @@ func (p Policy) relevant(groups []string) []string {
 	return out
 }
 
-func (p Policy) user(email string, groups []string) *model.User {
+func (p Policy) user(email, subject string, groups []string) *model.User {
 	if groups == nil {
 		groups = []string{}
 	}
-	return &model.User{Email: email, Groups: groups, CanEdit: len(p.Editors) == 0 || intersects(groups, p.Editors)}
+	return &model.User{Email: email, Subject: subject, Groups: groups, CanEdit: len(p.Editors) == 0 || intersects(groups, p.Editors)}
 }
 
 func intersects(a, b []string) bool {
 	return slices.ContainsFunc(a, func(g string) bool { return slices.Contains(b, g) })
+}
+
+// subjectOf identifies a user for good: the issuer, and its own identifier.
+func subjectOf(issuer, id string) string {
+	if id == "" {
+		return ""
+	}
+	return issuer + "|" + id
 }
 
 // WithUser is the context of a request made by u.

@@ -30,7 +30,7 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := s.Store.Tokens(r.Context(), u.Email)
+	items, err := s.Store.Tokens(r.Context(), u.Subject)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -165,11 +165,11 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, errors.New("invalid id"))
 		return
 	}
-	n, err := s.Store.RevokeTokens(r.Context(), id, u.Email)
+	found, err := s.Store.RevokeToken(r.Context(), id, u.Subject)
 	switch {
 	case err != nil:
 		s.fail(w, err)
-	case n == 0:
+	case !found:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such token"})
 	default:
 		s.Log.Info("api token revoked", "user", u.Email, "token", id)

@@ -138,7 +138,7 @@ func TestAbandonedAttempt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done, waiting := make(chan error), make(chan struct{})
 	a.local.sleep = func(context.Context, time.Duration) error { close(waiting); return nil } // past its delay
-	at, refused := a.local.limiter.reserve(netip.MustParseAddr("198.51.100.1"), "alice")
+	at, refused := a.local.limiter.reserve(netip.MustParseAddr("198.51.100.1"), "alice", "")
 	if refused != nil {
 		t.Fatal(refused.msg)
 	}
@@ -172,7 +172,7 @@ func TestLimiter(t *testing.T) {
 	}
 	fail := func(t *testing.T, l *limiter, client netip.Addr, name string) time.Duration {
 		t.Helper()
-		at, refused := l.reserve(client, name)
+		at, refused := l.reserve(client, name, "")
 		if refused != nil {
 			t.Fatalf("%s on %s refused: %s", client, name, refused.msg)
 		}
@@ -186,7 +186,7 @@ func TestLimiter(t *testing.T) {
 			fail(t, l, a, "alice")
 			clk.t = clk.t.Add(time.Second)
 		}
-		if _, refused := l.reserve(a, "ALICE"); refused == nil || refused.wait != attemptWindow-clientFails*time.Second {
+		if _, refused := l.reserve(a, "ALICE", ""); refused == nil || refused.wait != attemptWindow-clientFails*time.Second {
 			t.Errorf("not refused until the oldest failure is out of the window: %+v", refused)
 		}
 		fail(t, l, b, "alice")
@@ -204,7 +204,7 @@ func TestLimiter(t *testing.T) {
 			}
 			fail(t, l, addr, "alice")
 		}
-		if _, refused := l.reserve(a, "alice"); refused == nil {
+		if _, refused := l.reserve(a, "alice", ""); refused == nil {
 			t.Error("no ceiling")
 		}
 		fail(t, l, a, "bob")
@@ -222,7 +222,7 @@ func TestLimiter(t *testing.T) {
 		for range clientFails - 1 {
 			fail(t, l, a, "alice")
 		}
-		at, refused := l.reserve(a, "alice")
+		at, refused := l.reserve(a, "alice", "")
 		if refused != nil {
 			t.Fatal(refused.msg)
 		}
@@ -306,5 +306,61 @@ func TestClientAddr(t *testing.T) {
 		if _, err := ParseProxies([]string{bad}); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// Guessing from a few addresses locks an account, but not for the browser of its
+// owner.
+func TestKnownBrowser(t *testing.T) {
+	a, clk, path := localSite(t, "alice:"+hash(t, "correct horse battery")+"\nbob:"+hash(t, "another passphrase")+"\n", Policy{})
+	a.local.limiter.now = clk.now
+	a.local.sleep = func(context.Context, time.Duration) error { return nil }
+	h := a.Middleware(echo)
+	known := newBrowser(h, site)
+	if rec := signIn(known, "alice", "correct horse battery", "/"); rec.StatusCode != http.StatusSeeOther {
+		t.Fatalf("%d", rec.StatusCode)
+	}
+	cookie := known.cookies[a.cookieName(deviceCookie)]
+	if cookie == nil || !cookie.HttpOnly || !cookie.Secure || strings.Contains(cookie.Value, "alice") {
+		t.Fatalf("%+v", cookie)
+	}
+	for i := range accountFails {
+		postFrom(h, fmt.Sprint("198.51.100.", i/4), "alice", "guess")
+	}
+	if code, _ := postFrom(h, "203.0.113.9", "alice", "correct horse battery"); code != http.StatusTooManyRequests {
+		t.Errorf("an unknown browser: %d", code)
+	}
+	if rec := signIn(known, "Alice", "correct horse battery", "/"); rec.StatusCode != http.StatusSeeOther {
+		t.Errorf("the browser of alice: %d", rec.StatusCode)
+	}
+	// It is no password, has a limit of its own, and is for one account.
+	for i := range clientFails {
+		if rec := signIn(known, "alice", "guess", "/"); rec.StatusCode != http.StatusUnauthorized {
+			t.Errorf("guess %d: %d", i, rec.StatusCode)
+		}
+	}
+	if rec := signIn(known, "alice", "correct horse battery", "/"); rec.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("after %d guesses: %d", clientFails, rec.StatusCode)
+	}
+	for i := range accountFails {
+		postFrom(h, fmt.Sprint("198.51.100.", 100+i/4), "bob", "guess")
+	}
+	if rec := signIn(known, "bob", "another passphrase", "/"); rec.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("bob, from the browser of alice: %d", rec.StatusCode)
+	}
+	// A new password: whoever knew the former one has no browser of alice.
+	r := httptest.NewRequest(http.MethodPost, site+"/auth/login", nil)
+	r.AddCookie(cookie)
+	if a.device(r, "alice") == "" {
+		t.Error("not known before")
+	}
+	now := clk.t
+	if clk.t = now.Add(deviceTTL + time.Hour); a.device(r, "alice") != "" {
+		t.Error("known for ever")
+	}
+	clk.t = now
+	edit(t, path, clk, "alice:"+hash(t, "a new passphrase")+"\n")
+	if a.device(r, "alice") != "" {
+		t.Error("still known with a new password")
 	}
 }

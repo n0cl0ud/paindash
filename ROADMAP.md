@@ -17,6 +17,11 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **Dependabot alerts ingestion**, to cross-check source-level alerts with what runs.
 - **CVE delta on GitOps pull requests**: comment the vulnerabilities an image bump adds or removes.
 
+- **Scanners in a container of their own**, with their own memory limit: an image that exhausts it would no
+  longer take the UI down with it.
+- **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
+  of the day the token was made, for 90 days at most.
+
 ## Known issues and limits
 
 - **Single replica only** (scan queue, history writer and grype cache assume one pod).

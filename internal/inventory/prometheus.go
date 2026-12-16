@@ -79,6 +79,9 @@ type Prometheus struct {
 	skipped           atomic.Pointer[map[string]int]
 }
 
+// maxAnswer is far above the series of a very large inventory (300 bytes each).
+const maxAnswer = 512 << 20
+
 // BetweenRuns reports whether c, absent from the last snapshot, belongs to a
 // CronJob that still exists: its pods only live while a job runs, and as long
 // as it keeps finished jobs. The containers that a running pod has not started
@@ -131,7 +134,7 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 		}
 		res.skipped[SkippedRegistry] += len(c.pods)
 		repo, _, _ := strings.Cut(c.Ref, "@")
-		t.warnOnce("registry/"+repo, "image left out: its registry is not in PAINDASH_REGISTRY_ALLOW", "image", repo)
+		t.warnOnce("registry/"+repo, "image left out: its registry is not in PAINDASH_REGISTRY_ALLOW, or is local to the pod", "image", repo)
 	}
 	if n := res.skipped[SkippedInvalid]; n > 0 {
 		t.warnOnce("invalid", "containers left out: their image is not an OCI reference", "containers", n)
@@ -419,7 +422,7 @@ func (t *Prometheus) query(ctx context.Context, q string) ([]map[string]string, 
 			} `json:"result"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(&body); err != nil {
 		return nil, fmt.Errorf("decode (HTTP %d): %w", resp.StatusCode, err)
 	}
 	if body.Status != "success" {

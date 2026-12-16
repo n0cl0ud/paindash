@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/fix"
 	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/store"
 )
 
 // v1Claim tells who works on a task. It hides nothing: the vulnerabilities
@@ -84,9 +86,12 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.PullRequest != "" {
-		m := pullRequest.FindStringSubmatch(in.PullRequest)
-		if m == nil || t.Repo != "" && !strings.EqualFold(m[1], t.Repo) {
-			badRequest(w, fmt.Errorf("pullRequest: want https://github.com/%s/pull/<number>", orPlaceholder(t.Repo)))
+		if t.Repo == "" {
+			badRequest(w, errors.New("pullRequest: paindash does not know the repository of this task (PAINDASH_GITOPS_REPO)"))
+			return
+		}
+		if m := pullRequest.FindStringSubmatch(in.PullRequest); m == nil || !strings.EqualFold(m[1], t.Repo) {
+			badRequest(w, fmt.Errorf("pullRequest: want https://github.com/%s/pull/<number>", t.Repo))
 			return
 		}
 	}
@@ -94,22 +99,17 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
 	c.By, c.Via, c.PullRequest = u.Email, u.TokenName, in.PullRequest
 	got, mine, err := s.Store.ClaimFix(r.Context(), c)
 	switch {
+	case errors.Is(err, store.ErrTooManyClaims):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 	case err != nil:
 		s.fail(w, err)
 	case !mine:
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "already claimed by " + got.By, "claim": toV1Claim(got)})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "already claimed by somebody else", "claim": toV1Claim(got)})
 	default:
 		s.Log.Info("fix task claimed", "user", u.Email, "token", u.TokenName, "task", t.ID, "pull_request", got.PullRequest)
 		s.Hub.Invalidate(t.Env)
 		writeJSON(w, http.StatusOK, map[string]any{"claim": toV1Claim(got)})
 	}
-}
-
-func orPlaceholder(repo string) string {
-	if repo == "" {
-		return "<owner>/<name>"
-	}
-	return repo
 }
 
 // releaseTask ends a claim: one's own, or anybody's for an editor.

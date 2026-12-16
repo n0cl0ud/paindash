@@ -59,9 +59,22 @@ func TestAllowed(t *testing.T) {
 		if got := allowed(list, ref); got != want {
 			t.Errorf("%s: %v", ref, got)
 		}
-		if !allowed(nil, ref) {
-			t.Errorf("%s: left out without a list", ref)
+		if allowed(nil, ref) == strings.HasPrefix(ref, "localhost") {
+			t.Errorf("%s: without a list", ref)
 		}
+	}
+	// What only the pod can reach is never a registry, unless it is listed.
+	for ref, want := range map[string]bool{
+		"localhost:5000/x@sha256:0": false, "LOCALHOST/x@sha256:0": false, "registry.localhost:80/x@sha256:0": false, "127.0.0.1:5432/x@sha256:0": false, "127.1.2.3/x@sha256:0": false,
+		"[::1]:5000/x@sha256:0": false, "169.254.169.254/latest/x@sha256:0": false, "[fe80::1]/x@sha256:0": false, "0.0.0.0:80/x@sha256:0": false, "[::ffff:127.0.0.1]:80/x@sha256:0": false,
+		"10.0.0.5:5000/x@sha256:0": true, "192.168.1.10/x@sha256:0": true, "localhost.example.com/x@sha256:0": true, "localhost@sha256:0": true,
+	} {
+		if got := allowed(nil, ref); got != want {
+			t.Errorf("%s without a list: %v", ref, got)
+		}
+	}
+	if !allowed([]string{"localhost:5000"}, "localhost:5000/x@sha256:0") {
+		t.Error("listed, and still left out")
 	}
 	for _, bad := range []string{"", "/acme", "https://ghcr.io", "ghcr.io//acme", "[ghcr.io"} {
 		if ValidateRegistries([]string{bad}) == nil {

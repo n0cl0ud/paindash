@@ -3,6 +3,8 @@ package inventory
 import (
 	"fmt"
 	"maps"
+	"net"
+	"net/netip"
 	"path"
 	"regexp"
 	"strings"
@@ -50,15 +52,18 @@ func parseImageID(imageID, imageSpec string) (digest, ref, skipped string) {
 }
 
 // allowed tells whether a reference is of one of the registries listed, when
-// there are some: a host, with wildcards, and maybe the start of a path.
+// there are some: a host, with wildcards, and maybe the start of a path. With no
+// list, every registry is but the ones of the pod itself and of its link (cloud
+// metadata): no cluster pulls from there what paindash could read too, and
+// whoever can write metrics chooses where syft connects.
 func allowed(registries []string, ref string) bool {
-	if len(registries) == 0 {
-		return true
-	}
 	name, _, _ := strings.Cut(ref, "@")
 	h, p, ok := strings.Cut(name, "/")
-	if !ok || !strings.ContainsAny(h, ".:") && h != "localhost" {
+	if !ok || !strings.ContainsAny(h, ".:") && !strings.EqualFold(h, "localhost") {
 		h, p = "docker.io", name
+	}
+	if len(registries) == 0 {
+		return !local(h)
 	}
 	for _, r := range registries {
 		rh, rp, sub := strings.Cut(strings.TrimRight(r, "/"), "/")
@@ -67,6 +72,18 @@ func allowed(registries []string, ref string) bool {
 		}
 	}
 	return false
+}
+
+// local tells whether a registry, host or host:port, is the pod or its link.
+func local(registry string) bool {
+	host := registry
+	if h, _, err := net.SplitHostPort(registry); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	a, err := netip.ParseAddr(host)
+	a = a.Unmap()
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && (a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified())
 }
 
 // ValidateRegistries refuses entries that could never match, such as a URL.

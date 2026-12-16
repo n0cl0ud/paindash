@@ -210,7 +210,7 @@ func sameSiteJSON(w http.ResponseWriter, r *http.Request) bool {
 // false once it has answered: nobody, or an API token, which only reads.
 func (s *Server) identity(w http.ResponseWriter, r *http.Request) (u model.User, ok bool) {
 	switch user := auth.UserFrom(r.Context()); {
-	case user == nil || user.Email == "":
+	case user == nil || user.Email == "" || user.Subject == "":
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no identity"})
 	case user.Token:
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "an API token only reads"})

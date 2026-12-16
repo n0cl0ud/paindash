@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +39,7 @@ func (s *tokenTable) TokenByHash(_ context.Context, hash []byte) (*model.APIToke
 
 func (s *tokenTable) ReplaceTokens(_ context.Context, by model.APIToken) error {
 	maps.DeleteFunc(s.rows, func(_ string, t model.APIToken) bool {
-		return t.Owner == by.Owner && t.Name == by.Name && t.ID != by.ID
+		return t.Subject == by.Subject && t.Name == by.Name && t.ID != by.ID
 	})
 	return s.err
 }
@@ -75,7 +76,7 @@ func TestTokens(t *testing.T) {
 	tokens := NewTokens(table, "local", a.policy, a, testLog)
 	tokens.now = clk.now
 	h := tokens.Middleware(whoami, a.Middleware(whoami))
-	ctx, alice := context.Background(), model.User{Email: "alice", Groups: []string{"sec"}, CanEdit: true}
+	ctx, alice := context.Background(), model.User{Email: "alice", Subject: "local|alice", Groups: []string{"sec"}, CanEdit: true}
 
 	token, tok, err := tokens.Create(ctx, alice, TokenRequest{Name: "  laptop ", Days: 30})
 	if err != nil || tok.Name != "laptop" || tok.Owner != "alice" || !tok.ExpiresAt.Equal(clk.t.Add(30*24*time.Hour)) {
@@ -187,7 +188,7 @@ func TestTokenRequests(t *testing.T) {
 	clk := &clock{time.Now()}
 	table := newTable(clk.now)
 	tokens := NewTokens(table, "pomerium", Policy{Allowed: []string{"sec"}}, nil, testLog)
-	u := model.User{Email: "alice@example.com", Groups: []string{"sec", "irrelevant"}}
+	u := model.User{Email: "alice@example.com", Subject: "idp|1", Groups: []string{"sec", "irrelevant"}}
 	for _, tc := range []struct {
 		name string
 		days int
@@ -214,7 +215,7 @@ func TestTokenExchange(t *testing.T) {
 	table := newTable(clk.now)
 	tokens := NewTokens(table, "oidc", Policy{}, nil, testLog)
 	tokens.now = clk.now
-	ctx, u := context.Background(), model.User{Email: "alice@example.com"}
+	ctx, u := context.Background(), model.User{Email: "alice@example.com", Subject: "idp|1"}
 	const verifier = "a secret of the client"
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
@@ -261,11 +262,21 @@ func TestTokenExchange(t *testing.T) {
 			t.Errorf("challenge %q accepted", bad)
 		}
 	}
-	for range maxPendingCodes {
+	// A user cannot use up the codes of the others.
+	var refused ErrToken
+	for range maxUserCodes {
 		authorize()
 	}
-	if _, err := tokens.Authorize(u, TokenRequest{Name: "x", Days: 30}, challenge); err == nil {
-		t.Error("codes pile up")
+	if _, err := tokens.Authorize(u, TokenRequest{Name: "x", Days: 30}, challenge); !errors.As(err, &refused) {
+		t.Errorf("codes of a user pile up: %v", err)
+	}
+	for i := range maxPendingCodes - maxUserCodes {
+		if _, err := tokens.Authorize(model.User{Email: "x", Subject: fmt.Sprint("idp|x", i)}, TokenRequest{Name: "x", Days: 30}, challenge); err != nil {
+			t.Fatalf("user %d: %v", i, err)
+		}
+	}
+	if _, err := tokens.Authorize(model.User{Email: "y", Subject: "idp|y"}, TokenRequest{Name: "x", Days: 30}, challenge); !errors.As(err, &refused) {
+		t.Errorf("codes pile up: %v", err)
 	}
 	clk.t = clk.t.Add(codeLifetime)
 	authorize() // the expired ones are gone

@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -33,6 +32,8 @@ const (
 	maxTokens       = 20 // per user
 	codeLifetime    = 2 * time.Minute
 	maxPendingCodes = 1000
+	maxUserCodes    = 5 // of them, per user
+	maxLookups      = 2 // at once: they share the few connections to the database
 )
 
 // TokenStore keeps the tokens, by the hash of their text.
@@ -40,8 +41,8 @@ type TokenStore interface {
 	AddToken(ctx context.Context, hash []byte, t model.APIToken) (model.APIToken, error)
 	// TokenByHash returns nil for an unknown or expired token, and notes its use.
 	TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, error)
-	CountTokens(ctx context.Context, owner string) (int, error)
-	// ReplaceTokens revokes the other tokens of the same owner and name.
+	CountTokens(ctx context.Context, subject string) (int, error)
+	// ReplaceTokens revokes the other tokens of the same user and name.
 	ReplaceTokens(ctx context.Context, by model.APIToken) error
 }
 
@@ -56,6 +57,8 @@ type Tokens struct {
 	sessions *Sessions // local mode: the accounts are checked at each use
 	log      *slog.Logger
 	now      func() time.Time
+
+	lookups chan struct{}
 
 	mu    sync.Mutex
 	codes map[[32]byte]pendingToken
@@ -85,7 +88,7 @@ func (e ErrToken) Error() string { return string(e) }
 // NewTokens returns the tokens of an authentication mode. sessions are the ones
 // of the oidc and local modes, nil with Pomerium.
 func NewTokens(store TokenStore, mode string, policy Policy, sessions *Sessions, log *slog.Logger) *Tokens {
-	return &Tokens{store: store, mode: mode, policy: policy, sessions: sessions, log: log, now: time.Now, codes: map[[32]byte]pendingToken{}}
+	return &Tokens{store: store, mode: mode, policy: policy, sessions: sessions, log: log, now: time.Now, lookups: make(chan struct{}, maxLookups), codes: map[[32]byte]pendingToken{}}
 }
 
 // Middleware serves the requests with a token, and leaves the others to the
@@ -142,6 +145,13 @@ func (t *Tokens) user(ctx context.Context, token string) (*model.User, error) {
 	if len(token) != tokenLen {
 		return nil, nil
 	}
+	// Anyone can send tokens: the pipeline and the users come first.
+	select {
+	case t.lookups <- struct{}{}:
+		defer func() { <-t.lookups }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	tok, err := t.store.TokenByHash(ctx, hashToken(token))
 	if err != nil || tok == nil || tok.Mode != t.mode {
 		return nil, err
@@ -158,7 +168,7 @@ func (t *Tokens) user(ctx context.Context, token string) (*model.User, error) {
 	if !t.policy.allows(groups) {
 		return nil, nil
 	}
-	u := t.policy.user(tok.Owner, groups)
+	u := t.policy.user(tok.Owner, tok.Subject, groups)
 	u.Token, u.TokenName, u.Claims, u.CanEdit = true, tok.Name, tok.Claims, false
 	return u, nil
 }
@@ -189,7 +199,7 @@ func (t *Tokens) Create(ctx context.Context, u model.User, q TokenRequest) (toke
 	if err = q.check(); err != nil {
 		return "", tok, err
 	}
-	tok = model.APIToken{Name: q.Name, Owner: u.Email, Claims: q.Claims, Mode: t.mode, Groups: t.policy.relevant(u.Groups), ExpiresAt: t.now().Add(time.Duration(q.Days) * 24 * time.Hour)}
+	tok = model.APIToken{Name: q.Name, Owner: u.Email, Subject: u.Subject, Claims: q.Claims, Mode: t.mode, Groups: t.policy.relevant(u.Groups), ExpiresAt: t.now().Add(time.Duration(q.Days) * 24 * time.Hour)}
 	if t.local() != nil {
 		acc, ok := t.local().account(u.Email)
 		if !ok {
@@ -197,7 +207,7 @@ func (t *Tokens) Create(ctx context.Context, u model.User, q TokenRequest) (toke
 		}
 		tok.Account = fingerprint(acc.hash)
 	}
-	n, err := t.store.CountTokens(ctx, u.Email)
+	n, err := t.store.CountTokens(ctx, u.Subject)
 	if err != nil {
 		return "", tok, err
 	}
@@ -226,13 +236,17 @@ func (t *Tokens) Authorize(u model.User, q TokenRequest, challenge string) (code
 	code = rand.Text()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var theirs int
 	for k, p := range t.codes {
-		if !t.now().Before(p.expires) {
+		switch {
+		case !t.now().Before(p.expires):
 			delete(t.codes, k)
+		case p.user.Subject == u.Subject:
+			theirs++
 		}
 	}
-	if len(t.codes) >= maxPendingCodes {
-		return "", errors.New("too many sign-ins of clients in progress")
+	if theirs >= maxUserCodes || len(t.codes) >= maxPendingCodes {
+		return "", ErrToken("too many clients waiting for their token: try again in two minutes")
 	}
 	t.codes[sha256.Sum256([]byte(code))] = pendingToken{u, q, challenge, t.now().Add(codeLifetime)}
 	return code, nil

@@ -3,7 +3,9 @@ package auth
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -109,7 +111,7 @@ func (a *Sessions) loginPost(w http.ResponseWriter, r *http.Request) {
 			a.log.Warn("sign-in through a proxy: every user counts as one client for the rate limits until PAINDASH_TRUSTED_PROXIES lists it", "peer", r.RemoteAddr)
 		})
 	}
-	at, refused := a.local.limiter.reserve(client, name)
+	at, refused := a.local.limiter.reserve(client, name, a.device(r, name))
 	if refused != nil {
 		form.Error = refused.msg
 		w.Header().Set("Retry-After", strconv.Itoa(int(refused.wait/time.Second)+1))
@@ -137,7 +139,49 @@ func (a *Sessions) loginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.local.limiter.succeeded(at)
-	a.signIn(w, r, session{Email: acc.name, Groups: acc.groups, Check: fingerprint(acc.hash), Method: methodPassword}, rd)
+	if a.policy.allows(acc.groups) {
+		a.rememberDevice(w, at, acc)
+	}
+	a.signIn(w, r, session{Email: acc.name, Subject: subjectOf("local", strings.ToLower(acc.name)), Groups: acc.groups, Check: fingerprint(acc.hash), Method: methodPassword}, rd)
+}
+
+// deviceCookie tells the limiter that this browser already signed in to an
+// account. It is no identity: the password is asked all the same.
+const (
+	deviceCookie = "paindash_device"
+	deviceTTL    = 180 * 24 * time.Hour
+)
+
+type device struct {
+	ID      string `json:"i"`
+	Account string `json:"a"`
+	Check   string `json:"c"` // fingerprint of the account: a new password forgets the browsers
+	Expires int64  `json:"x"`
+}
+
+// device is the one of a browser known for the account called name, or "".
+func (a *Sessions) device(r *http.Request, name string) string {
+	c, err := r.Cookie(a.cookieName(deviceCookie))
+	if err != nil {
+		return ""
+	}
+	var d device
+	if !a.open(c.Value, deviceCookie, &d) || a.now().Unix() >= d.Expires || d.Account != strings.ToLower(name) {
+		return ""
+	}
+	if acc, ok := a.local.account(name); !ok || fingerprint(acc.hash) != d.Check {
+		return ""
+	}
+	return d.ID
+}
+
+func (a *Sessions) rememberDevice(w http.ResponseWriter, at *attempt, acc account) {
+	v, err := a.seal(device{cmp.Or(at.device, rand.Text()), strings.ToLower(acc.name), fingerprint(acc.hash), a.now().Add(deviceTTL).Unix()}, deviceCookie)
+	if err != nil {
+		a.log.Error("auth", "err", err) // the sign-in goes on without it
+		return
+	}
+	a.setCookie(w, deviceCookie, v, deviceTTL)
 }
 
 // dummy is compared when the account does not exist or is locked, so that the

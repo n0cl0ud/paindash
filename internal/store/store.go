@@ -269,9 +269,15 @@ func (s *Store) PreviousImage(ctx context.Context, c model.Container) (digest, i
 
 // ResetScanning puts back in the queue the images marked as being scanned,
 // except the ones that are: left by a previous pod, or by a scan whose outcome
-// could not be saved.
-func (s *Store) ResetScanning(ctx context.Context, except []string) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE images SET status = 'pending' WHERE status = 'scanning' AND digest <> ALL($1)`, nonNil(except))
+// could not be saved. The attempt counts: an image can be what kills the pod (out
+// of memory), again at each restart. Each one waits longer, behind the others,
+// and after maxAttempts the image is left alone for giveUp.
+func (s *Store) ResetScanning(ctx context.Context, except []string, maxAttempts int, giveUp time.Duration) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE images SET
+			status = CASE WHEN attempts >= $2 THEN 'failed' ELSE 'pending' END,
+			retry_at = now() + CASE WHEN attempts >= $2 THEN $3 ELSE greatest(attempts - 1, 0) * interval '2 minutes' END,
+			error = CASE WHEN attempts >= $2 THEN 'paindash stopped during each of the ' || attempts || ' scans of this image: was it restarted, or out of memory?' ELSE error END
+		WHERE status = 'scanning' AND digest <> ALL($1)`, nonNil(except), maxAttempts, giveUp)
 	if err != nil {
 		return 0, err
 	}
@@ -317,10 +323,12 @@ func (s *Store) FailScan(ctx context.Context, digest, msg string, maxAttempts in
 }
 
 // RetryFailed puts the images given up on back in the queue, with a fresh
-// attempts budget: the cause may be gone (registry access, network policy).
+// attempts budget: the cause may be gone (registry access, network policy). Not
+// the ones that wait for longer (ResetScanning).
 func (s *Store) RetryFailed(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE images i SET status = 'pending', attempts = 0, retry_at = NULL
-		WHERE status = 'failed' AND EXISTS (SELECT 1 FROM containers c WHERE c.digest = i.digest)`)
+		WHERE status = 'failed' AND (retry_at IS NULL OR retry_at <= now() + interval '10 minutes')
+		  AND EXISTS (SELECT 1 FROM containers c WHERE c.digest = i.digest)`)
 	if err != nil {
 		return 0, err
 	}
@@ -1133,17 +1141,17 @@ func (s *Store) Secret(ctx context.Context, name string, size int) ([]byte, erro
 
 // ---- API tokens -------------------------------------------------------------
 
-const tokenCols = `id, name, owner, created_at, expires_at, last_used_at, claims, mode, groups, account`
+const tokenCols = `id, name, owner, created_at, expires_at, last_used_at, claims, mode, groups, account, subject`
 
 func scanToken(row pgx.CollectableRow) (model.APIToken, error) {
 	var t model.APIToken
-	err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Claims, &t.Mode, &t.Groups, &t.Account)
+	err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Claims, &t.Mode, &t.Groups, &t.Account, &t.Subject)
 	return t, err
 }
 
 func (s *Store) AddToken(ctx context.Context, hash []byte, t model.APIToken) (model.APIToken, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO api_tokens (hash, name, owner, claims, mode, groups, account, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+tokenCols, hash, t.Name, t.Owner, t.Claims, t.Mode, nonNil(t.Groups), t.Account, t.ExpiresAt)
+	rows, err := s.pool.Query(ctx, `INSERT INTO api_tokens (hash, name, owner, claims, mode, groups, account, subject, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+tokenCols, hash, t.Name, t.Owner, t.Claims, t.Mode, nonNil(t.Groups), t.Account, t.Subject, t.ExpiresAt)
 	if err != nil {
 		return t, err
 	}
@@ -1171,37 +1179,45 @@ func (s *Store) TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, 
 }
 
 // CountTokens counts the tokens of a user that still work.
-func (s *Store) CountTokens(ctx context.Context, owner string) (n int, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens WHERE owner = $1 AND expires_at > now()`, owner).Scan(&n)
+func (s *Store) CountTokens(ctx context.Context, subject string) (n int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens WHERE subject = $1 AND expires_at > now()`, subject).Scan(&n)
 	return n, err
 }
 
 // ReplaceTokens revokes the other tokens of the same owner and name.
 func (s *Store) ReplaceTokens(ctx context.Context, by model.APIToken) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE owner = $1 AND name = $2 AND id <> $3`, by.Owner, by.Name, by.ID)
+	_, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE subject = $1 AND name = $2 AND id <> $3`, by.Subject, by.Name, by.ID)
 	return err
 }
 
 // Tokens lists the tokens of a user, or of everyone (""), the recently expired
 // ones included.
-func (s *Store) Tokens(ctx context.Context, owner string) ([]model.APIToken, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens WHERE $1::text IN ('', owner) ORDER BY owner, expires_at DESC, id DESC`, owner)
+func (s *Store) Tokens(ctx context.Context, subject string) ([]model.APIToken, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens WHERE $1::text IN ('', subject) ORDER BY owner, expires_at DESC, id DESC`, subject)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanToken)
 }
 
-// RevokeTokens deletes a token (id 0: all of them) of a user ("": of anyone).
-func (s *Store) RevokeTokens(ctx context.Context, id int64, owner string) (int64, error) {
-	if id == 0 && owner == "" {
-		return 0, errors.New("revoke tokens: an id or an owner is required")
-	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE $1::bigint IN (0, id) AND $2::text IN ('', owner)`, id, owner)
+// RevokeToken deletes a token of a user, or of anyone ("").
+func (s *Store) RevokeToken(ctx context.Context, id int64, subject string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE id = $1 AND $2::text IN ('', subject)`, id, subject)
+	return tag.RowsAffected() > 0, err
+}
+
+// RevokeTokensOf deletes all the tokens of whoever has that name.
+func (s *Store) RevokeTokensOf(ctx context.Context, owner string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE owner = $1`, owner)
 	return tag.RowsAffected(), err
 }
 
 // ---- claims of fix tasks ----------------------------------------------------
+
+// MaxClaims is how many fix tasks a user can hold at once, their agents included.
+const MaxClaims = 20
+
+var ErrTooManyClaims = fmt.Errorf("%d fix tasks claimed already: release some first", MaxClaims)
 
 const claimCols = `env, kind, repo, image, places, claimed_by, via, pull_request, claimed_at, expires_at`
 
@@ -1223,9 +1239,18 @@ func (s *Store) FixClaims(ctx context.Context) ([]model.FixClaim, error) {
 
 // ClaimFix makes or renews a claim: for a day, and for two weeks once it has its
 // pull request. mine is false when somebody else has it: the claim is theirs. One
-// that expired, or that was made for other images, is free.
+// that expired, or that was made for other images, is free. ErrTooManyClaims keeps
+// the work of everyone else from being frozen.
 func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixClaim, mine bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var others int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM fix_claims WHERE claimed_by = $1 AND expires_at > now() AND (env, kind, repo, image) <> ($2, $3, $4, $5)`,
+			c.By, c.Env, c.Kind, c.Repo, c.Image).Scan(&others); err != nil {
+			return err
+		}
+		if others >= MaxClaims {
+			return ErrTooManyClaims
+		}
 		rows, err := tx.Query(ctx, `INSERT INTO fix_claims AS f (env, kind, repo, image, places, claimed_by, via, pull_request, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + CASE WHEN $8 = '' THEN interval '1 day' ELSE interval '14 days' END)
 			ON CONFLICT (env, kind, repo, image) DO UPDATE SET places = excluded.places, claimed_by = excluded.claimed_by, via = excluded.via,

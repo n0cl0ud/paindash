@@ -176,7 +176,7 @@ func (a *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 		a.render(w, http.StatusForbidden, page{Title: "Sign-in refused", Message: "The identity provider did not say who you are.", Link: retry, LinkText: "Try again"})
 		return
 	}
-	a.signIn(w, r, session{Email: who, Groups: stringsAt(claims, a.oidc.cfg.GroupsClaim), Method: methodOIDC}, ls.RD)
+	a.signIn(w, r, session{Email: who, Subject: subjectOf(idt.Issuer, idt.Subject), Groups: stringsAt(claims, a.oidc.cfg.GroupsClaim), Method: methodOIDC}, ls.RD)
 }
 
 // identity names the user: the email when the provider says it is verified

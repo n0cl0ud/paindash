@@ -70,6 +70,7 @@ type Sessions struct {
 type session struct {
 	ID      string   `json:"i"`
 	Email   string   `json:"e"`
+	Subject string   `json:"s"` // model.User.Subject
 	Groups  []string `json:"g,omitempty"`
 	Expires int64    `json:"x"`
 	Check   string   `json:"c,omitempty"` // local: fingerprint of the account's hash field
@@ -147,7 +148,7 @@ func (a *Sessions) current(r *http.Request) *model.User {
 		return nil
 	}
 	var s session
-	if !a.open(c.Value, a.sessionPurpose(), &s) || a.now().Unix() >= s.Expires || s.ID == "" || a.revoked.has(s.ID) {
+	if !a.open(c.Value, a.sessionPurpose(), &s) || a.now().Unix() >= s.Expires || s.ID == "" || s.Subject == "" || a.revoked.has(s.ID) {
 		return nil
 	}
 	groups := s.Groups
@@ -162,7 +163,7 @@ func (a *Sessions) current(r *http.Request) *model.User {
 	if !a.policy.allows(groups) {
 		return nil
 	}
-	return a.policy.user(s.Email, groups)
+	return a.policy.user(s.Email, s.Subject, groups)
 }
 
 // signIn opens the session of an authenticated user and goes back to rd.

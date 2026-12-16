@@ -161,12 +161,49 @@ func scannerEnv(environ []string) []string {
 func run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(scannerEnv(os.Environ()), env...)
-	var stdout, stderr bytes.Buffer
+	var stderr lastBytes
+	stdout := capped{max: maxOutput}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, &cmdError{name, args[0], err, Redact(ansi.ReplaceAllString(strings.TrimSpace(stderr.String()), ""))}
+		if stdout.full {
+			err = errTooLarge
+		}
+		return nil, &cmdError{name, args[0], err, Redact(ansi.ReplaceAllString(strings.TrimSpace(string(stderr.buf)), ""))}
 	}
-	return stdout.Bytes(), nil
+	return stdout.buf.Bytes(), nil
+}
+
+// maxOutput is several times what the largest images give: an image built to
+// give more must not take the memory of paindash.
+const maxOutput = 256 << 20
+
+var errTooLarge = fmt.Errorf("more than %d MB of output", maxOutput>>20)
+
+// capped is a buffer that refuses to grow above max, which stops the command.
+type capped struct {
+	buf  bytes.Buffer // not embedded: its other methods know no limit
+	max  int
+	full bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.buf.Len()+len(p) > c.max {
+		c.full = true
+		return 0, errTooLarge
+	}
+	return c.buf.Write(p)
+}
+
+// lastBytes keeps the end of what is written, where the cause of an error is.
+type lastBytes struct{ buf []byte }
+
+func (l *lastBytes) Write(p []byte) (int, error) {
+	const keep = 64 << 10
+	l.buf = append(l.buf, p[max(0, len(p)-keep):]...)
+	if extra := len(l.buf) - keep; extra > 0 {
+		l.buf = append(l.buf[:0], l.buf[extra:]...)
+	}
+	return len(p), nil
 }
 
 type cmdError struct {

@@ -177,11 +177,17 @@ func TestTokensEndToEnd(t *testing.T) {
 	}
 
 	// Revoked by those who run paindash.
-	if n, err := st.RevokeTokens(t.Context(), 0, "alice"); err != nil || n != 1 {
+	if n, err := st.RevokeTokensOf(t.Context(), "alice"); err != nil || n != 1 {
 		t.Errorf("%d %v", n, err)
 	}
-	if _, err := st.RevokeTokens(t.Context(), 0, ""); err == nil {
-		t.Error("revoked everything")
+	// No id means all of them.
+	if code, _, _ := do(bob, "POST", "/api/tokens", `{"name": "ci", "days": 30}`); code != http.StatusCreated {
+		t.Fatalf("%d", code)
+	}
+	for _, id := range []string{"0", "-1"} {
+		if code, _, _ := do(bob, "POST", "/api/tokens/"+id+"/revoke", "{}"); code != http.StatusNotFound {
+			t.Errorf("revoke %s: %d", id, code)
+		}
 	}
 }
 
@@ -190,7 +196,7 @@ func TestTokensNeverWrite(t *testing.T) {
 	s := testServer(testDataset())
 	withToken := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &model.User{Email: "alice", CanEdit: true, Token: true})))
+			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &model.User{Email: "alice", Subject: "s|alice", CanEdit: true, Token: true})))
 		})
 	}
 	s.Auth, s.Tokens = withToken, auth.NewTokens(nil, "oidc", auth.Policy{}, nil, s.Log)

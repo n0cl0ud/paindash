@@ -127,7 +127,7 @@ func TestPolicy(t *testing.T) {
 		if got := p.allows(tc.groups); got != tc.allowed {
 			t.Errorf("%v: allows = %v", tc.groups, got)
 		}
-		if got := p.user("a", tc.groups).CanEdit; got != tc.editor {
+		if got := p.user("a", "s", tc.groups).CanEdit; got != tc.editor {
 			t.Errorf("%v: CanEdit = %v", tc.groups, got)
 		}
 		if got := p.relevant(tc.groups); !slices.Equal(got, tc.relevant) {
@@ -135,7 +135,7 @@ func TestPolicy(t *testing.T) {
 		}
 	}
 	// No groups configured: everyone is allowed in and may edit.
-	if open := (Policy{}); !open.allows(nil) || !open.user("a", nil).CanEdit {
+	if open := (Policy{}); !open.allows(nil) || !open.user("a", "s", nil).CanEdit {
 		t.Error("empty policy should let anyone in, as an editor")
 	}
 }

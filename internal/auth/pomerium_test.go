@@ -31,10 +31,10 @@ func TestPomerium(t *testing.T) {
 		status    int
 		user      *model.User
 	}{
-		"editor":           {f.sign(claims(nil)), 200, &model.User{Email: "alice@example.com", CanEdit: true}},
-		"reader":           {f.sign(claims(map[string]any{"groups": []string{"dev"}})), 200, &model.User{Email: "alice@example.com"}},
-		"no email":         {f.sign(claims(map[string]any{"email": "", "user": "u-42"})), 200, &model.User{Email: "u-42", CanEdit: true}},
-		"only a subject":   {f.sign(claims(map[string]any{"email": ""})), 200, &model.User{Email: "u-1", CanEdit: true}},
+		"editor":           {f.sign(claims(nil)), 200, &model.User{Email: "alice@example.com", Subject: "pomerium|u-1", CanEdit: true}},
+		"reader":           {f.sign(claims(map[string]any{"groups": []string{"dev"}})), 200, &model.User{Email: "alice@example.com", Subject: "pomerium|u-1"}},
+		"no email":         {f.sign(claims(map[string]any{"email": "", "user": "u-42"})), 200, &model.User{Email: "u-42", Subject: "pomerium|u-1", CanEdit: true}},
+		"only a subject":   {f.sign(claims(map[string]any{"email": ""})), 200, &model.User{Email: "u-1", Subject: "pomerium|u-1", CanEdit: true}},
 		"nobody":           {f.sign(claims(map[string]any{"email": "", "sub": ""})), 401, nil},
 		"missing":          {"", 401, nil},
 		"not a token":      {"garbage", 401, nil},

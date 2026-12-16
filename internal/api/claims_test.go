@@ -44,7 +44,7 @@ func TestClaims(t *testing.T) {
 	var image string // of the task claimed
 	listed := func(query string) *claim {
 		t.Helper()
-		who = model.User{Email: "reader"}
+		who = model.User{Email: "reader", Subject: "s|reader"}
 		code, body := get(h, "/api/v1/fix-tasks?"+query)
 		var a struct{ Items []answer }
 		if err := json.Unmarshal([]byte(body), &a); err != nil || code != http.StatusOK || len(a.Items) == 0 {
@@ -58,12 +58,12 @@ func TestClaims(t *testing.T) {
 		t.Fatalf("%s is not in %s", image, query)
 		return nil
 	}
-	who = model.User{Email: "reader"}
+	who = model.User{Email: "reader", Subject: "s|reader"}
 	const urgent = "env=prod&kind=bump&urgent=1"
 	task := v1List(t, h, urgent)[0]
 	image = task.Image
-	alice := model.User{Email: "alice", Token: true, TokenName: "agent on laptop", Claims: true}
-	bob, carol := model.User{Email: "bob"}, model.User{Email: "carol", CanEdit: true}
+	alice := model.User{Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on laptop", Claims: true}
+	bob, carol := model.User{Email: "bob", Subject: "s|bob"}, model.User{Email: "carol", Subject: "s|carol", CanEdit: true}
 
 	if c := listed(urgent); c != nil {
 		t.Errorf("claimed at first: %+v", c)
@@ -79,8 +79,8 @@ func TestClaims(t *testing.T) {
 		t.Errorf("in the other scope: %+v", c)
 	}
 	// Somebody else, and another agent of the same user, have to pick another one.
-	for _, u := range []model.User{bob, carol, {Email: "alice", Token: true, TokenName: "agent on desktop", Claims: true}} {
-		if code, a := post(u, task.ID+"/claim", "{}"); code != http.StatusConflict || a.Claim == nil || a.Claim.By != "alice" || !strings.Contains(a.Error, "alice") {
+	for _, u := range []model.User{bob, carol, {Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on desktop", Claims: true}} {
+		if code, a := post(u, task.ID+"/claim", "{}"); code != http.StatusConflict || a.Claim == nil || a.Claim.By != "alice" || a.Error == "" {
 			t.Errorf("%s: %d %+v", u.Email, code, a)
 		}
 	}
@@ -121,13 +121,23 @@ func TestClaims(t *testing.T) {
 		path, body string
 		want       int
 	}{
-		"a token that only reads": {model.User{Email: "alice", Token: true}, task.ID + "/claim", "{}", http.StatusForbidden},
+		"a token that only reads": {model.User{Email: "alice", Subject: "s|alice", Token: true}, task.ID + "/claim", "{}", http.StatusForbidden},
 		"nobody":                  {model.User{}, task.ID + "/claim", "{}", http.StatusUnauthorized},
 		"no such task":            {alice, "fx_0000000000000000/claim", "{}", http.StatusNotFound},
 		"unknown field":           {alice, task.ID + "/claim", `{"force": true}`, http.StatusBadRequest},
 	} {
 		if code, a := post(tc.u, tc.path, tc.body); code != tc.want || a.Error == "" {
 			t.Errorf("%s: %d %+v", name, code, a)
+		}
+	}
+	// Without a repository to compare it with, any pull request could be shown.
+	s.GitOpsRepo, s.viewsFor = "", nil
+	for _, x := range v1List(t, h, urgent) {
+		if x.Repo != "" {
+			t.Fatalf("%+v", x)
+		}
+		if code, _ := post(alice, x.ID+"/claim", `{"pullRequest": "`+pr+`"}`); code != http.StatusBadRequest {
+			t.Errorf("a pull request on an unknown repository: %d", code)
 		}
 	}
 	// A page of another site cannot claim for its visitor.

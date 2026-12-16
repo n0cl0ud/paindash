@@ -176,6 +176,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if jwks == "" || aud == "" {
 			return errors.New("PAINDASH_POMERIUM_JWKS_URL and PAINDASH_POMERIUM_AUDIENCE are required (or PAINDASH_AUTH=disabled for local dev)")
 		}
+		// The links of the prompts: never from the Host of a request.
+		srv.PublicURL = cmp.Or(srv.PublicURL, "https://"+aud)
 		p := auth.NewPomerium(ctx, jwks, aud, os.Getenv("PAINDASH_POMERIUM_ISSUER"), policy, log)
 		srv.Auth, srv.Tokens = p.Middleware, auth.NewTokens(st, mode, policy, nil, log)
 	case "oidc", "local":
@@ -372,11 +374,15 @@ func tokenCommand(ctx context.Context, args []string) error {
 	}
 	defer st.Close()
 	if args[0] == "revoke" {
-		id, owner := int64(0), args[1]
-		if n, err := strconv.ParseInt(owner, 10, 64); err == nil && n > 0 {
-			id, owner = n, ""
+		var n int64
+		if id, perr := strconv.ParseInt(args[1], 10, 64); perr == nil {
+			var ok bool
+			if ok, err = st.RevokeToken(ctx, id, ""); ok {
+				n = 1
+			}
+		} else {
+			n, err = st.RevokeTokensOf(ctx, args[1])
 		}
-		n, err := st.RevokeTokens(ctx, id, owner)
 		if err == nil && n == 0 {
 			err = fmt.Errorf("no token with the id, or of the user, %q", args[1])
 		}

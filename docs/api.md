@@ -147,7 +147,8 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' -d '{}' "$PAINDASH_URL/
 {"claim": {"state": "claimed", "by": "alice@example.com", "via": "paindash-agent on laptop", "at": "…", "expiresAt": "…", "pullRequest": ""}}
 ```
 
-- **409** when somebody else has it, with their claim. Two tokens of the same user are two claimants.
+- **409** when somebody else has it, with their claim. Two tokens of the same user are two claimants. **429**
+  beyond 20 claims per user, all tokens included.
 - **Call it again** to keep it, or with `{"pullRequest": "https://github.com/acme/checkout/pull/12"}`, on the
   repository of the task, once it is open: `state` becomes `pr_open`.
 - **It ends by itself:** after a day, or two weeks with a pull request, and as soon as the images that it was

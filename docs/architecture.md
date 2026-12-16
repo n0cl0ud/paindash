@@ -739,7 +739,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
     a hash locks the account); an unknown or locked account takes as long as a wrong password; at
     most 4 hashes compared at once, 64 attempts waiting (16 per address). An attempt counts before
     its password is compared, so parallel guesses cannot slip under a limit: 5 failures in 15
-    minutes refuse an account to an address, 20 refuse it to all. Nothing locks every account:
+    minutes refuse an account to an address, 20 refuse it to all, but to a browser that
+    already signed in to it (a sealed cookie, which is no identity). Nothing locks every account:
     spraying only delays attempts (3 s at most). The address is the peer's, or the one named by
     `X-Forwarded-For` behind `PAINDASH_TRUSTED_PROXIES` (an IPv6 client is its /64).
   - Sessions of `oidc` and `local`: an AES-256-GCM sealed cookie (random ID, name, the groups the
@@ -753,6 +754,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
     instead of 12 h). The sign-in form and sign-out accept posts from
     `PAINDASH_PUBLIC_URL` only (`Origin`, `Sec-Fetch-Site`), and redirects after sign-in stay on
     the site.
+  - A user is known by the issuer and its subject, not by the name shown, which some providers let people
+    choose: API tokens belong to the former.
   - API tokens: `pd_` and 200 random bits, kept as a SHA-256 hash, 90 days at most, 20 per user. The
     middleware only lets them `GET` under `/api/v1/`, and `POST` the claim of a fix task when their owner
     allowed it; the other write handlers refuse them again. The
@@ -776,7 +779,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 - **Connections.** Requests are read within 30 seconds, headers included (64 KB at most), responses
   written within a minute, and idle connections closed after two; each write to the live stream has
   a minute of its own.
-- **Prompt injection.** Scanner-extracted strings are sanitized and fenced as data in fix prompts;
+- **Prompt injection.** Strings that an image can choose are reduced to single words, and fenced as data, in fix prompts and in
+  the answers of `paindash-agent`;
   advisory texts are left out.
 - **Supply chain.** syft and grype are built from pinned sources; base images and CI actions are
   pinned by digest. The image is built once for both platforms and pushed without a tag; what was
