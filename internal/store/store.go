@@ -37,6 +37,8 @@ const (
 	StateVulnDBBuilt   = "vulndb_built_at"
 	StateVulnDBChecked = "vulndb_checked_at"
 	StateKEVLoaded     = "kev_loaded"
+	StateKEVSize       = "kev_size"
+	StateEPSSRefreshed = "epss_refreshed"
 	StateInitialScan   = "initial_scan_done"
 	StateMatchRules    = "match_rules_version"
 	StateExposure      = "exposure_available"
@@ -722,6 +724,30 @@ func (s *Store) SetEPSS(ctx context.Context, scores map[string]EPSS) error {
 	return err
 }
 
+// WithoutEPSS returns the ones of ids that have no EPSS score yet.
+func (s *Store) WithoutEPSS(ctx context.Context, ids []string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM vulns WHERE id = ANY($1) AND epss IS NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ClearKEV takes the KEV flag off the vulns that are not in the catalog, the
+// whole of it, and returns them.
+func (s *Store) ClearKEV(ctx context.Context, catalog map[string]time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `UPDATE vulns SET kev = false, kev_added = NULL
+		WHERE kev AND id <> ALL($1) RETURNING id`, slices.Collect(maps.Keys(catalog)))
+	if err != nil {
+		return nil, err
+	}
+	cleared, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err == nil && len(cleared) > 0 {
+		s.changed()
+	}
+	return cleared, err
+}
+
 // MarkKEV flags vulns listed in the CISA KEV catalog and returns the ones that
 // were not flagged yet.
 func (s *Store) MarkKEV(ctx context.Context, catalog map[string]time.Time) ([]string, error) {
@@ -729,9 +755,9 @@ func (s *Store) MarkKEV(ctx context.Context, catalog map[string]time.Time) ([]st
 		return nil, nil
 	}
 	ids := make([]string, 0, len(catalog))
-	added := make([]time.Time, 0, len(catalog))
+	added := make([]*time.Time, 0, len(catalog))
 	for id, t := range catalog {
-		ids, added = append(ids, id), append(added, t)
+		ids, added = append(ids, id), append(added, nullTime(t))
 	}
 	rows, err := s.pool.Query(ctx, `UPDATE vulns v SET kev = true, kev_added = k.added
 		FROM unnest($1::text[], $2::timestamptz[]) AS k(id, added)

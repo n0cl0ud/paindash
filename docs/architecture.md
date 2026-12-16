@@ -420,16 +420,16 @@ critical, 2 high)"); `vulns_fixed` says how many no longer apply. The UI refetch
 
 ## Enrichment: CISA KEV and FIRST EPSS
 
-- **KEV.** The catalog is downloaded every `PAINDASH_KEV_INTERVAL` (1 h) and kept in memory.
-  Vulnerabilities in it are flagged with the date they were added. The first load is silent; after
-  that, each vulnerability newly flagged and running somewhere produces a `kev_added` event in every
-  environment running it.
-- **EPSS.** Scores and percentiles of every stored CVE are refreshed every 24 hours, by batches of
-  100 CVEs.
-- **At scan time.** The CVEs of a newly scanned image, and the new CVEs of a rematch, get their KEV
-  flag from the cached catalog and their EPSS score at once.
-- `PAINDASH_ENRICH=off` disables both (no egress to `www.cisa.gov` and `api.first.org`). The demo
-  does not use them.
+- **KEV.** The catalog is downloaded every `PAINDASH_KEV_INTERVAL` (1 h), again after 10 minutes when
+  that fails, and kept in memory. Known vulnerabilities newly listed are flagged, with a `kev_added`
+  event per environment running them (not on the first load, which flags everything at once), and new
+  ones are flagged as they are found. A vulnerability that CISA took off the catalog loses its flag.
+- **A broken catalog changes nothing.** One without the number of entries it announces is refused. One
+  that lost more than 5% of its entries since the last time still adds flags, but takes none away.
+- **EPSS.** The CVEs without a score wait in a queue, emptied every minute by requests of 100. Every
+  stored CVE joins it every 24 hours. After a failure the wait doubles, up to an hour, or follows the
+  server's `Retry-After`; the batches already stored are not asked again.
+- **Answers** are limited to 32 MB. `PAINDASH_ENRICH=off` disables both feeds.
 
 ## Data model
 

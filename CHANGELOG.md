@@ -41,6 +41,9 @@
   name anywhere else in a path used to be enough: a fix prompt could send an agent to a repository
   guessed from somebody else's image. **If your images go through a pull-through cache, declare it** in
   `PAINDASH_PULL_THROUGH_PREFIXES` (`fixPrompt.pullThroughPrefixes`); the log names the ones to check.
+- **KEV and EPSS:** a vulnerability taken off the KEV catalog loses its flag, unless the catalog looks
+  broken. EPSS scores are asked together, once a minute, instead of after every scan, with a longer and
+  longer wait when the API refuses, and without starting over. Answers are limited to 32 MB.
 - Fix: two images saved at the same time could block each other in the database and lose a scan.
 - Fix: the "no longer apply" events counted the vulnerabilities gone from one image even when another
   image of the environment still had them.

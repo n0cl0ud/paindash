@@ -114,8 +114,8 @@ CISA, which often rates higher. CVSS 2 scores come last. Sorting uses the severi
 ### EPSS
 
 The FIRST [EPSS](https://www.first.org/epss/) probability that the CVE gets exploited, and its
-percentile among all CVEs. Scores are fetched for new CVEs when they are found, and refreshed for
-all of them every 24 hours. Only `CVE-` IDs have one.
+percentile among all CVEs. Scores are fetched for new CVEs within a minute of the scan that found
+them, and refreshed for all of them every 24 hours. Only `CVE-` IDs have one.
 
 ### CISA KEV
 
@@ -123,7 +123,8 @@ The CISA [Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-
 catalog lists vulnerabilities exploited in the wild. paindash checks it every hour. A vulnerability
 in the catalog carries a red `KEV` badge (the date it was added is in the tooltip) and comes first
 everywhere. When a vulnerability already running somewhere enters the catalog, each environment
-running it gets an "added to the KEV catalog" event.
+running it gets an "added to the KEV catalog" event. The flag goes when CISA takes the vulnerability
+off the catalog.
 
 `PAINDASH_ENRICH=off` disables KEV and EPSS (no egress to CISA and FIRST).
 
