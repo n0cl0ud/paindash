@@ -66,7 +66,7 @@ Then open http://localhost:8080.
 - History per environment (actively exploited, critical with a fix, high with a fix on
   internet-facing workloads, excepted), with what moved each curve, also recounted for any
   namespace, component or exposure filter.
-- Prometheus metrics per environment and workload, for your alerts.
+- Prometheus metrics per environment and workload, with ready-made alerting rules in the chart.
 - Scopes by namespace, component and exposure, kept in the URL: every view is a link to share.
 
 **Get it fixed**
@@ -76,10 +76,13 @@ Then open http://localhost:8080.
   are fixed in their source repository (from their OCI `source` and `revision` labels),
   third-party ones bumped in your manifests, or pinned to the image already fixed in an earlier
   environment.
-- **Coding agents** can fetch the work by themselves: `paindash-agent` serves the fix tasks, one per
-  pull request, over MCP ([how](docs/fixing.md)), and [`/api/v1`](docs/api.md) serves them to scripts.
-- **Exceptions as OpenVEX**: "not affected" statements with a justification, a scope and a
-  mandatory expiry, exported as an OpenVEX document for auditors.
+- **The pull requests to open**: "To fix" also shows the work grouped by pull request. Take one, and the others
+  see who is on it.
+- **Coding agents** can fetch the work by themselves: `paindash-agent` serves the same tasks over MCP
+  ([how](docs/fixing.md)), and [`/api/v1`](docs/api.md) serves them to scripts, with tokens that can never hide
+  a vulnerability.
+- **Exceptions as OpenVEX**: "not affected" statements with a justification, a scope (down to a container and a
+  version) and a mandatory expiry, exported as an OpenVEX document for auditors, that grype applies too.
 
 **Fit your setup**
 
@@ -98,11 +101,11 @@ Then open http://localhost:8080.
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/finding.png" alt="A vulnerability: the fix already deployed in dev and test, CVSS, EPSS and the affected package"></td>
-    <td width="50%"><img src="docs/screenshots/fix-prompt.png" alt="A fix prompt for a coding agent, with the data of the workload"></td>
+    <td width="50%"><img src="docs/screenshots/pull-requests.png" alt="The work of prod grouped by pull request, one of them already open"></td>
   </tr>
   <tr>
     <td align="center"><sub>A vulnerability, and where it is already fixed</sub></td>
-    <td align="center"><sub>A fix prompt, ready for your coding agent</sub></td>
+    <td align="center"><sub>The pull requests to open, and who is on it</sub></td>
   </tr>
 </table>
 
@@ -136,11 +139,21 @@ The details, from data model to security model: [How paindash works](docs/archit
 > Thanos, Mimir, VictoriaMetrics...); PostgreSQL 14 or later. paindash needs no access to the
 > Kubernetes API. Details: [Prerequisites](deploy/README.md#prerequisites).
 
+> [!TIP]
+> **With a coding agent** (Claude Code, Codex, Gemini CLI...), paste this: it looks at your cluster, asks what it
+> cannot guess, and installs once you agree.
+>
+> ```text
+> Install paindash on my Kubernetes cluster. Read
+> https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/install-prompt.md
+> and follow its instructions for the agent, step by step. Ask me before anything that changes the cluster.
+> ```
+
 **1. See what paindash will see.** A one-off pod prints the inventory it reads from your
 Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.4.0 \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.4.0@sha256:f43534e9ad1a4bb79f5818b3f465c15140b9b68460dea7aa926cffbdac559276 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -203,6 +216,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 |---|---|
 | [**User guide**](docs/guide.md) | Concepts, a tour of the UI, fix prompts, workflows, metrics, API, FAQ |
 | [**Deploying paindash**](deploy/README.md) | Prerequisites, Helm and kubectl, authentication, exposure, upgrades |
+| [**Installing with a coding agent**](deploy/install-prompt.md) | A prompt that does the installation with you |
+| [**Operations**](docs/operations.md) | Health checks, restarts, backups, and what to do in each common situation |
+| [**Fixing with coding agents**](docs/fixing.md) | Where a fix goes, the labels to put on your images, `paindash-agent` |
 | [**API**](docs/api.md) | `/api/v1` for scripts and agents: fix tasks, findings, what runs from a repository |
 | [**Configuration**](docs/configuration.md) | Every `PAINDASH_*` variable, its default and its Helm value |
 | [**How paindash works**](docs/architecture.md) | Inventory, scanning, data model, live feed, history, security model, limits |

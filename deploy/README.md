@@ -273,11 +273,13 @@ registry on another port, or port 80 of `169.254.169.254` when ECR pulls use the
 
 ## Install with Helm
 
+With a coding agent, [this prompt](install-prompt.md) goes through the steps below with you.
+
 **Check first** what paindash will see, with a one-off pod that prints the inventory read from
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.4.0 \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.4.0@sha256:f43534e9ad1a4bb79f5818b3f465c15140b9b68460dea7aa926cffbdac559276 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -466,7 +468,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.4.0 hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.4.0@sha256:f43534e9ad1a4bb79f5818b3f465c15140b9b68460dea7aa926cffbdac559276 hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...

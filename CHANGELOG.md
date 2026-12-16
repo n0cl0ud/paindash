@@ -4,7 +4,10 @@
 
 Work that is shared: who fixes what, alerts that are ready to use, and exceptions as narrow as their reason.
 
-Before upgrading, back up the database (the schema changes), and expect this:
+This is the first release since 0.1.2. The steps on the way, 0.1.3, 0.2.0 and 0.3.0 below, were not published
+by themselves: **read what each one changes before upgrading.**
+
+Back up the database (the schema changes), and expect this too:
 
 - **Everyone signs in again once** (`oidc` and `local`).
 - **Metrics:** the ServiceMonitor of the chart now honors the labels of paindash. On the workload metrics,
@@ -35,10 +38,11 @@ After a security review:
 - **Local accounts:** failed sign-ins from a few addresses can no longer keep the owner of an account out of a
   browser that already signed in to it.
 - **API tokens** belong to the identity of their owner at the provider, not to a name that could be chosen.
-  Those made with 0.3.0 in `oidc` and `pomerium` modes are revoked by the upgrade: make them again.
 - **Prompts and agents:** the names, versions and paths that come from images are reduced to single words.
 
 ## 0.3.0
+
+*Part of 0.4.0, not published by itself.*
 
 The work to do, ready to hand over: fix tasks, one per pull request, for scripts through `/api/v1` and
 for coding agents through `paindash-agent`.
@@ -79,6 +83,8 @@ Documentation:
 - An [operations runbook](docs/operations.md), and the [threats](SECURITY.md#threats) considered.
 
 ## 0.2.0
+
+*Part of 0.4.0, not published by itself.*
 
 Numbers to rely on: each vulnerability is rated for the package it is in, Go binaries by the functions
 they link, and packages built by their own project are no longer missed.
@@ -147,6 +153,8 @@ Fixes:
   32 MB.
 
 ## 0.1.3
+
+*Part of 0.4.0, not published by itself.*
 
 A maintenance and hardening release: patched dependencies, stricter sign-in, and a build that is
 scanned and signed before it is tagged. No schema change.

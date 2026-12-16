@@ -85,7 +85,7 @@ done
 ```
 
 `paindash-agent` is verified by [its checksums](docs/fixing.md#install). The first signed release is
-0.1.3. The digest printed is the one to deploy: `image.digest` in the
+0.4.0. The digest printed is the one to deploy: `image.digest` in the
 chart, already set in the published one. The provenance and the SBOM are attached to the image:
 `docker buildx imagetools inspect ghcr.io/n0cl0ud/paindash:$VERSION --format '{{json .Provenance}}'`
 (or `.SBOM`).

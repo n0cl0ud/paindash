@@ -43,7 +43,7 @@ edit web/package.json "s|^  \"version\": \".*\",$|  \"version\": \"${version}\",
 edit web/package-lock.json "/^  \"name\": \"paindash-web\"/,/^  \"lockfileVersion\"/s|^  \"version\": \".*\",$|  \"version\": \"${version}\",|"
 edit web/package-lock.json "/^    \"\": \{/,/^      \"dependencies\"/s|^      \"version\": \".*\",$|      \"version\": \"${version}\",|"
 edit deploy/kubernetes/paindash.yaml "s#${image}:[0-9][^@ ]*(@sha256:[0-9a-f]{64})?#${image}:${version}${pin}#"
-for doc in README.md deploy/README.md; do
+for doc in README.md deploy/README.md deploy/install-prompt.md; do
   edit "${doc}" \
     "s#${image}:[0-9][^@ ]*(@sha256:[0-9a-f]{64})?#${image}:${version}${pin}#" \
     "s#(${chart} --version )[0-9][^ ]*#\1${version}#"
@@ -52,6 +52,9 @@ done
 for doc in SECURITY.md docs/fixing.md; do
   edit "${doc}" "s|^VERSION=.*$|VERSION=${version}|"
 done
+
+edit deploy/install-prompt.md "s#(paindash/|tags/)v[0-9][0-9.]*#\1v${version}#g" "s#^You install paindash [0-9][^ ]*,#You install paindash ${version},#" \
+  "s#(charts/paindash:)[0-9][^ ]*#\1${version}#"
 
 if ! grep -qxF "## ${version}" CHANGELOG.md; then
   echo "! CHANGELOG.md has no section ${version} yet" >&2

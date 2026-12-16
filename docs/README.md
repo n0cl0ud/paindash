@@ -24,6 +24,7 @@ a redeploy.
 | Document | For |
 |---|---|
 | [**Deploying paindash**](../deploy/README.md) | Prerequisites, Helm and kubectl installation, authentication, exposure, upgrades |
+| [**Installing with a coding agent**](../deploy/install-prompt.md) | A prompt that does the installation with you |
 | [**Configuration**](configuration.md) | Every `PAINDASH_*` environment variable, its default and its Helm value |
 | [**Operations**](operations.md) | Health checks, restarts, backups, and what to do in each common situation |
 | [**Security**](../SECURITY.md) | Trust model, threats, reporting a vulnerability |
