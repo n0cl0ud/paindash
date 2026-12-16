@@ -133,6 +133,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	srv := &api.Server{Store: st, Hub: hub, Envs: envs, Source: source.Name(), Demo: demoMode, Log: log,
+		HTTPS:      strings.HasPrefix(os.Getenv("PAINDASH_PUBLIC_URL"), "https://"),
 		Owners:     list(os.Getenv("PAINDASH_GITHUB_OWNERS")),
 		GitOpsRepo: os.Getenv("PAINDASH_GITOPS_REPO"),
 		Promotion:  list(env("PAINDASH_PROMOTION", "dev,test,prod")),
@@ -204,8 +205,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go enricher.Run(ctx)
 	}
 
-	// Public port (behind the authenticating proxy). No write timeout: /api/stream is long-lived.
-	public := &http.Server{Addr: env("PAINDASH_LISTEN", ":8080"), Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	// Public port, behind the authenticating proxy.
+	public := api.NewHTTPServer(env("PAINDASH_LISTEN", ":8080"), srv.Handler())
 	public.RegisterOnShutdown(srv.CloseStreams)
 	// Internal port: probes and Prometheus scraping, never routed by the proxy.
 	internal := http.NewServeMux()
@@ -222,7 +223,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		w.Write([]byte("ok"))
 	})
-	private := &http.Server{Addr: env("PAINDASH_INTERNAL_LISTEN", ":9090"), Handler: internal, ReadHeaderTimeout: 10 * time.Second}
+	private := api.NewHTTPServer(env("PAINDASH_INTERNAL_LISTEN", ":9090"), internal)
+	private.WriteTimeout = api.WriteTimeout
 
 	errc := make(chan error, 2)
 	for _, s := range []*http.Server{public, private} {

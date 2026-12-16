@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -47,6 +46,9 @@ type Server struct {
 	// SignOut: Auth keeps its own session cookie (oidc, local), ended by
 	// POST /auth/logout.
 	SignOut bool
+	// HTTPS: browsers reach paindash over https (PAINDASH_PUBLIC_URL), and are
+	// told to never do otherwise (HSTS).
+	HTTPS bool
 
 	// HistoryEvery coalesces history points (default 5 min).
 	HistoryEvery time.Duration
@@ -62,44 +64,12 @@ type Server struct {
 	closeOnce sync.Once
 	closing   chan struct{}
 
+	writeTimeout time.Duration // WriteTimeout, except in tests
+
 	viewsMu  sync.Mutex
 	viewsFor *model.Dataset // dataset the cached views were computed from
 	views    map[viewKey]*envView
-}
-
-// A page loads the summary, two findings lists and the workloads of the same
-// env and scope, and prefetches the other envs: compute each (dataset, env,
-// scope) once and serve every request from it.
-type viewKey struct{ env, ns, wl, exp string }
-
-type envView struct {
-	once      sync.Once
-	findings  []model.Finding
-	summary   model.Summary
-	workloads []model.Workload
-}
-
-// envView returns the views of env under the request's scope.
-func (s *Server) envView(ds *model.Dataset, env string, q url.Values) *envView {
-	key := viewKey{env, q.Get("ns"), q.Get("wl"), q.Get("exp")}
-	s.viewsMu.Lock()
-	if s.viewsFor != ds {
-		s.viewsFor, s.views = ds, map[viewKey]*envView{}
-	}
-	v, ok := s.views[key]
-	if !ok {
-		v = &envView{}
-		s.views[key] = v
-	}
-	s.viewsMu.Unlock()
-	v.once.Do(func() {
-		sds := view.Scope(ds, csv(key.ns), csv(key.wl), csv(key.exp))
-		v.findings = view.Findings(sds, env)
-		view.KeepPromotions(v.findings, env, s.Promotion)
-		v.summary = view.Summary(sds, env, v.findings)
-		v.workloads = view.WorkloadsFrom(sds, env, v.findings)
-	})
-	return v
+	viewUses int64
 }
 
 func (s *Server) closingCh() chan struct{} {
@@ -144,7 +114,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Auth != nil {
 		h = s.Auth(h)
 	}
-	return securityHeaders(h)
+	return s.harden(h)
 }
 
 // dataset returns the read model, reloaded only after a store write.
@@ -199,22 +169,6 @@ func (s *Server) envInfos(ds *model.Dataset) []model.EnvInfo {
 	return out
 }
 
-func (s *Server) env(r *http.Request) string {
-	if e := r.URL.Query().Get("env"); e != "" {
-		return e
-	}
-	if len(s.Envs) > 0 {
-		return s.Envs[0]
-	}
-	return "prod"
-}
-
-// scoped applies the optional ?ns=a,b&wl=ns/name,... scope of a request.
-func scoped(r *http.Request, ds *model.Dataset) *model.Dataset {
-	q := r.URL.Query()
-	return view.Scope(ds, csv(q.Get("ns")), csv(q.Get("wl")), csv(q.Get("exp")))
-}
-
 func csv(s string) []string {
 	var out []string
 	for _, v := range strings.Split(s, ",") {
@@ -250,15 +204,15 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
+	ds, env, sc, ok := s.scoped(w, r)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.envView(ds, s.env(r), r.URL.Query()).summary)
+	writeJSON(w, http.StatusOK, s.envView(ds, env, sc).summary)
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
+	ds, env, sc, ok := s.scoped(w, r)
 	if !ok {
 		return
 	}
@@ -277,7 +231,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 
 	items := []model.Finding{}
 	total := 0
-	for _, f := range s.envView(ds, s.env(r), r.URL.Query()).findings {
+	for _, f := range s.envView(ds, env, sc).findings {
 		if !flt.Match(f) {
 			continue
 		}
@@ -290,11 +244,11 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workloads(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
+	ds, env, sc, ok := s.scoped(w, r)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.envView(ds, s.env(r), r.URL.Query()).workloads})
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.envView(ds, env, sc).workloads})
 }
 
 func (s *Server) workload(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +274,7 @@ func (s *Server) workload(w http.ResponseWriter, r *http.Request) {
 	var detail model.WorkloadDetail
 	// Scoped to the workload: package versions and locations are its own, not
 	// merged with the other workloads of the env.
-	ev := s.envView(ds, env, url.Values{"wl": {ref.Namespace + "/" + ref.Name}})
+	ev := s.envView(ds, env, scope{wl: []string{ref.Namespace + "/" + ref.Name}})
 	for _, wl := range ev.workloads {
 		if wl.WorkloadRef == ref {
 			detail.Workload = wl
@@ -364,7 +318,7 @@ func (s *Server) origins(w http.ResponseWriter, r *http.Request) {
 // images lists the failed (default) or pending images of an env, so that a
 // failure can be traced to its image, cause and workloads.
 func (s *Server) images(w http.ResponseWriter, r *http.Request) {
-	ds, ok := s.load(w, r)
+	ds, env, sc, ok := s.scoped(w, r)
 	if !ok {
 		return
 	}
@@ -372,11 +326,15 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("status") == "pending" {
 		statuses = []string{"pending", "scanning"}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": view.Images(scoped(r, ds), s.env(r), statuses)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": view.Images(sc.apply(ds), env, statuses)})
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	evs, err := s.Store.Events(r.Context(), s.env(r), intParam(r.URL.Query().Get("limit"), 50, 500))
+	_, env, _, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	evs, err := s.Store.Events(r.Context(), env, intParam(r.URL.Query().Get("limit"), 50, 500))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -391,6 +349,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 // through reverse proxies (Traefik, Pomerium...) as a plain long-lived HTTP
 // response; the ping keeps idle timeouts at bay.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	_, env, _, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	// harden gave the whole response one write deadline: here, each write gets
+	// its own.
 	rc := http.NewResponseController(w)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -401,7 +365,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msgs, unsubscribe := s.Hub.Subscribe(s.env(r))
+	msgs, unsubscribe := s.Hub.Subscribe(env)
 	defer unsubscribe()
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
@@ -414,12 +378,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-closing:
 			return
 		case m := <-msgs:
+			_ = rc.SetWriteDeadline(s.writeDeadline())
 			if m.Event != nil {
 				err = writeSSE(w, "live", m.Event)
 			} else {
 				err = writeSSE(w, "invalidate", map[string]any{"scopes": m.Invalidate})
 			}
 		case <-ping.C:
+			_ = rc.SetWriteDeadline(s.writeDeadline())
 			_, err = fmt.Fprint(w, ": ping\n\n")
 		}
 		if err != nil || rc.Flush() != nil {
@@ -459,16 +425,6 @@ func (s *Server) ui() http.Handler {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		files.ServeHTTP(w, r)
-	})
-}
-
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
-		next.ServeHTTP(w, r)
 	})
 }
 

@@ -104,7 +104,7 @@ func (c *collector) refresh(ctx context.Context) error {
 	pending := map[string]bool{}
 	for _, e := range c.s.envInfos(ds) {
 		env := e.Name
-		ev := c.s.envView(ds, env, nil)
+		ev := c.s.envView(ds, env, scope{})
 		sum := ev.summary
 		pending[env] = sum.Images.Pending > 0
 		if err := c.hist.observe(ctx, env, sum, now); err != nil {

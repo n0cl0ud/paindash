@@ -213,10 +213,14 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	sc, err := parseScope(r.URL.Query())
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
 	now := time.Now()
 	var since time.Time
-	if days, _ := strconv.Atoi(q.Get("days")); days > 0 {
+	if days, _ := strconv.Atoi(r.URL.Query().Get("days")); days > 0 {
 		since = now.AddDate(0, 0, -days)
 	}
 	start, err := s.Store.HistoryStart(r.Context())
@@ -224,17 +228,16 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	ns, wl, exp := csv(q.Get("ns")), csv(q.Get("wl")), csv(q.Get("exp"))
 	var points map[string][]model.HistoryPoint
 	var scopedSince map[string]time.Time
-	if len(ns) == 0 && len(wl) == 0 && len(exp) == 0 {
+	if sc.empty() {
 		if points, err = s.Store.History(r.Context(), since); err != nil {
 			s.fail(w, err)
 			return
 		}
 	} else {
 		points, scopedSince = map[string][]model.HistoryPoint{}, map[string]time.Time{}
-		in := func(f model.HistoryFact) bool { return view.InScope(f, ns, wl, exp) }
+		in := func(f model.HistoryFact) bool { return view.InScope(f, sc.ns, sc.wl, sc.exp) }
 		for _, e := range s.envInfos(ds) {
 			spans, first, err := s.Store.HistoryFactsSince(r.Context(), e.Name, since)
 			if err != nil {
@@ -253,7 +256,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		if scopedSince != nil && scopedSince[e.Name].IsZero() {
 			continue
 		}
-		sum := s.envView(ds, e.Name, q).summary
+		sum := s.envView(ds, e.Name, sc).summary
 		points[e.Name] = append(points[e.Name], model.HistoryPoint{At: now, KEV: sum.KEV, CriticalFixable: sum.CriticalFixable,
 			HighFixableInternet: sum.HighFixableInternet, Excepted: sum.Excepted, Changes: []model.HistoryChange{}})
 	}
