@@ -49,7 +49,8 @@ Credentials in `prometheus.url` would show in the pod spec: pass such a URL from
 | Variable <sub>Helm value</sub> | Default | |
 |---|---|---|
 | `PAINDASH_PUBLIC_ENTRYPOINTS`<br><sub>`exposure.publicEntrypoints`</sub> | `web,websecure` | Traefik entrypoints reachable from the internet; `*-internal` and `*-int` are internal, any other is internet-facing (with a warning) |
-| `PAINDASH_INGRESS_CLASSES`<br><sub>`exposure.ingressClasses`</sub> | | `class=internet` or `class=internal`, comma-separated; unlisted classes are internal when named `*internal*` or `*private*`, internet-facing otherwise |
+| `PAINDASH_INGRESS_CLASSES`<br><sub>`exposure.ingressClasses`</sub> | | `class=internet` or `class=internal`, comma-separated; unlisted classes are internal when named `internal`, `int` or `private`, alone or after a dash (`nginx-internal`), internet-facing otherwise |
+| `PAINDASH_LOAD_BALANCERS`<br><sub>`exposure.loadBalancers`</sub> | | `address=internet` or `address=internal`, comma-separated, for the addresses of LoadBalancer Services: an IP, a CIDR, or a hostname pattern (`*.corp.example.com`). The others are internal with a private IP or the hostname of an internal AWS load balancer, internet-facing otherwise (with a warning when a hostname does not tell) |
 
 How each workload gets its exposure:
 [Exposure classification](../deploy/README.md#exposure-classification).

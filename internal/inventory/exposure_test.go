@@ -182,6 +182,84 @@ func TestExposure(t *testing.T) {
 	}
 }
 
+// Only what cannot be reached from the internet counts as internal: the marks
+// that the providers keep for it, the names of classes that say so, and what is
+// configured. The rest is told once.
+func TestExposureNeverUnderstated(t *testing.T) {
+	var logs strings.Builder
+	p := &Prometheus{
+		Log:            slog.New(slog.NewTextHandler(&logs, nil)),
+		IngressClasses: map[string]string{"office-internal": model.ExposureInternet, "intranet": model.ExposureInternal},
+		LoadBalancers: map[string]string{
+			"*.corp.example": model.ExposureInternal, "www.corp.example": model.ExposureInternet,
+			"192.0.2.0/24": model.ExposureInternal, "10.9.9.9": model.ExposureInternet, "nat-*.example": model.ExposureInternet,
+		},
+	}
+	for _, tc := range []struct{ ip, hostname, want string }{
+		{"", "internal-k8s-shop-123456.eu-west-1.elb.amazonaws.com", model.ExposureInternal},
+		{"", "internal-a1b2c3-123.cn-north-1.elb.amazonaws.com.cn", model.ExposureInternal},
+		{"", "a1b2c3-123.eu-west-1.elb.amazonaws.com", model.ExposureInternet},
+		{"", "k8s-shop-abc.elb.eu-west-1.amazonaws.com", model.ExposureInternet}, // Network Load Balancer: unknown
+		{"", "my-internal-lb-123.eu-west-1.elb.amazonaws.com", model.ExposureInternet},
+		{"", "internal-tools.example.com", model.ExposureInternet},
+		{"", "internal-lb.elb.amazonaws.com.example.com", model.ExposureInternet},
+		{"", "tools.internal.example.com", model.ExposureInternet},
+		{"", "Tools.Corp.Example", model.ExposureInternal},
+		{"", "www.corp.example", model.ExposureInternet}, // two patterns: the widest
+		{"10.20.0.5", "", model.ExposureInternal},
+		{"10.20.0.5", "lb.example.com", model.ExposureInternal}, // the address decides
+		{"fd00::5", "", model.ExposureInternal},
+		{"::ffff:10.0.0.1", "", model.ExposureInternal},
+		{"10.9.9.9", "", model.ExposureInternet}, // behind a NAT
+		{"198.51.100.7", "", model.ExposureInternet},
+		{"198.51.100.7", "internal-a-1.eu-west-1.elb.amazonaws.com", model.ExposureInternet},
+		{"192.0.2.10", "", model.ExposureInternal}, // ours, not routed
+		{"", "", model.ExposureInternet},
+	} {
+		for range 2 {
+			if got := p.loadBalancerExposure(tc.ip, tc.hostname); got != tc.want {
+				t.Errorf("load balancer %s%s: %s, want %s", tc.ip, tc.hostname, got, tc.want)
+			}
+		}
+	}
+	for class, want := range map[string]string{
+		"nginx": model.ExposureInternet, "": model.ExposureInternet, "alb": model.ExposureInternet,
+		"nginx-internal": model.ExposureInternal, "gce-internal": model.ExposureInternal, "internal": model.ExposureInternal,
+		"traefik-int": model.ExposureInternal, "private": model.ExposureInternal, "nginx-private": model.ExposureInternal,
+		"internal-tools": model.ExposureInternet, "nginx-internal-public": model.ExposureInternet, "privateer": model.ExposureInternet, "print": model.ExposureInternet,
+		"office-internal": model.ExposureInternet, "intranet": model.ExposureInternal,
+	} {
+		for range 2 {
+			if got := p.ingressClassExposure(class); got != want {
+				t.Errorf("class %q: %s, want %s", class, got, want)
+			}
+		}
+	}
+	for _, once := range []string{
+		"hostname=internal-tools.example.com", "hostname=tools.internal.example.com", "hostname=k8s-shop-abc.elb.eu-west-1.amazonaws.com",
+		"hostname=internal-lb.elb.amazonaws.com.example.com", "class=internal-tools", "class=nginx-internal-public", "class=privateer",
+	} {
+		if n := strings.Count(logs.String(), once+"\n"); n != 1 {
+			t.Errorf("%s told %d times", once, n)
+		}
+	}
+	if n := strings.Count(logs.String(), "\n"); n != 7 {
+		t.Errorf("%d lines logged: %s", n, logs.String())
+	}
+}
+
+func TestParseLevels(t *testing.T) {
+	got, err := ParseLevels([]string{"*.corp.example=internal", "192.0.2.0/24=internet"})
+	if err != nil || len(got) != 2 || got["*.corp.example"] != model.ExposureInternal {
+		t.Errorf("%v %v", got, err)
+	}
+	for _, bad := range []string{"nginx", "nginx=", "nginx=public", "=internal", "[a=internal"} {
+		if _, err := ParseLevels([]string{bad}); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
 // EndpointSlices are found by name: "<service>-" cut to 58 characters, then
 // 5 random characters.
 func TestEndpointSliceNames(t *testing.T) {

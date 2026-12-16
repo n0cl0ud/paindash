@@ -195,14 +195,14 @@ pods:
 | Source | Internet-facing | Internal |
 |---|---|---|
 | Traefik IngressRoute (HTTP, TCP, UDP) | entrypoint in `PAINDASH_PUBLIC_ENTRYPOINTS` (default `web`, `websecure`), or any unclassified entrypoint | entrypoint ending in `-internal` or `-int` |
-| Ingress | class mapped to `internet` in `PAINDASH_INGRESS_CLASSES`; any other class, or none, unless it is internal | class mapped to `internal`, or an unlisted class whose name contains `internal` or `private` |
-| LoadBalancer Service | any other load balancer, internal AWS Network Load Balancers included | private IP address, or hostname containing `internal` (AWS internal Classic Load Balancers) |
+| Ingress | class mapped to `internet` in `PAINDASH_INGRESS_CLASSES`; any other class, or none, unless it is internal | class mapped to `internal`, or an unlisted class named `internal`, `int` or `private`, alone or after a dash (`nginx-internal`) |
+| LoadBalancer Service | address mapped to `internet` in `PAINDASH_LOAD_BALANCERS`; any other load balancer, internal AWS Network Load Balancers included | address mapped to `internal`; private IP address, or hostname of an internal AWS Classic or Application Load Balancer (`internal-….elb.amazonaws.com`) |
 
 A route gives its level to the Service it targets, the Service's EndpointSlices (or Endpoints)
 give it to the pods behind it, and the widest level wins: a workload with one public and one
 internal route is internet-facing. A finding's exposure is the widest among the workloads it
-affects. Unclassified Traefik entrypoints count as internet-facing (and are logged) rather than
-being understated.
+affects. What is not known to be internal (Traefik entrypoints, Ingress classes, hostnames of load
+balancers) counts as internet-facing, and is logged, rather than being understated.
 
 When paindash finds none of the routing series (Traefik IngressRoute, Ingress paths, LoadBalancer
 ingress), or a cluster has routes but no series leading from its Services to its pods, exposure is

@@ -528,11 +528,13 @@ its pods; the widest exposure wins.
   other entrypoint counts as internet-facing and is logged once (`unclassified Traefik
   entrypoint`): list your public ones.
 - **Ingresses:** by class, from `exposure.ingressClasses` (`class: internet|internal`). Unlisted
-  classes are internal when their name contains `internal` or `private`, internet-facing
-  otherwise; so are Ingresses without a class.
-- **LoadBalancer Services:** internal when the load balancer has a private IP (RFC 1918, or
-  `fc00::/7`) or a hostname containing `internal` (AWS internal Classic Load Balancers),
-  internet-facing otherwise.
+  classes are internal when they are named `internal`, `int` or `private`, alone or after a dash
+  (`nginx-internal`), internet-facing otherwise; so are Ingresses without a class.
+- **LoadBalancer Services:** by address, from `exposure.loadBalancers` (an IP, a CIDR or a hostname
+  pattern: `internet|internal`). The others are internal when the load balancer has a private IP
+  (RFC 1918, or `fc00::/7`) or the hostname of an internal AWS Classic or Application Load Balancer
+  (`internal-….elb.amazonaws.com`), internet-facing otherwise. A hostname that does not tell is logged
+  once (`unclassified load balancer`).
 
 EndpointSlices name the pods behind a Service, host network ones included. Endpoints only give
 IPs, which host network pods share with their node: with Endpoints alone, those pods are not
@@ -543,11 +545,12 @@ marking workloads unexposed.
 Known limits:
 
 - **Overstated:** an internal AWS Network Load Balancer (the AWS Load Balancer Controller's
-  default) has no `internal` marker in its hostname and counts as internet-facing.
+  default) has no marker in its hostname and counts as internet-facing, until it is listed in
+  `exposure.loadBalancers`.
 - **Understated:** a load balancer with a private IP that a NAT or a port forwarding exposes to the
-  internet (MetalLB on premises, for one) counts as internal; an Ingress with only a
-  `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing; Gateway API
-  routes, OpenShift Routes, Istio gateways and NodePorts are not read.
+  internet (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An
+  Ingress with only a `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes
+  nothing; Gateway API routes, OpenShift Routes, Istio gateways and NodePorts are not read.
 
 ## Upgrades
 

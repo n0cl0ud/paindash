@@ -63,8 +63,13 @@ promotion: []
 exposure:
   # Traefik entrypoints reachable from the internet (binary default web,websecure).
   publicEntrypoints: []
-  # Ingress class -> "internet" or "internal"; unlisted classes are guessed from their name.
+  # Ingress class -> "internet" or "internal". Unlisted classes are internet-facing, unless they are
+  # named internal, int or private, alone or after a dash (nginx-internal).
   ingressClasses: {}
+  # Address of a LoadBalancer Service (IP, CIDR or hostname pattern) -> "internet" or "internal", e.g.
+  # {"*.corp.example.com": internal, "10.20.0.0/24": internet} for private addresses behind a NAT.
+  # The others are internal with a private IP or the hostname of an internal AWS load balancer.
+  loadBalancers: {}
 
 auth:
   # "pomerium" (verify the Pomerium JWT), "oidc" (sign in with an OpenID Connect provider), "local"

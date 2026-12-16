@@ -58,7 +58,8 @@
       "additionalProperties": false,
       "properties": {
         "publicEntrypoints": {"type": "array", "items": {"type": "string"}},
-        "ingressClasses": {"type": "object", "additionalProperties": {"enum": ["internet", "internal"]}}
+        "ingressClasses": {"type": "object", "additionalProperties": {"enum": ["internet", "internal"]}},
+        "loadBalancers": {"type": "object", "additionalProperties": {"enum": ["internet", "internal"]}}
       }
     },
     "auth": {

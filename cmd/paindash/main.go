@@ -266,13 +266,13 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 	if u == "" {
 		return nil, errors.New("set PAINDASH_PROMETHEUS_URL: a Prometheus-compatible API with the kube-state-metrics series (or PAINDASH_DEMO=1)")
 	}
-	classes := map[string]string{}
-	for _, kv := range list(os.Getenv("PAINDASH_INGRESS_CLASSES")) {
-		class, lvl, _ := strings.Cut(kv, "=")
-		if lvl != model.ExposureInternet && lvl != model.ExposureInternal {
-			return nil, fmt.Errorf("PAINDASH_INGRESS_CLASSES: %q: want class=internet or class=internal", kv)
-		}
-		classes[class] = lvl
+	classes, err := inventory.ParseLevels(list(os.Getenv("PAINDASH_INGRESS_CLASSES")))
+	if err != nil {
+		return nil, fmt.Errorf("PAINDASH_INGRESS_CLASSES: %w", err)
+	}
+	balancers, err := inventory.ParseLevels(list(os.Getenv("PAINDASH_LOAD_BALANCERS")))
+	if err != nil {
+		return nil, fmt.Errorf("PAINDASH_LOAD_BALANCERS: %w", err)
 	}
 	headers := map[string]string{}
 	for _, kv := range list(os.Getenv("PAINDASH_PROMETHEUS_HEADERS")) {
@@ -305,6 +305,7 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 		DefaultCluster:    os.Getenv("PAINDASH_DEFAULT_CLUSTER"),
 		PublicEntrypoints: list(os.Getenv("PAINDASH_PUBLIC_ENTRYPOINTS")),
 		IngressClasses:    classes,
+		LoadBalancers:     balancers,
 		BearerTokenFile:   token,
 		Headers:           headers,
 		Client:            client,

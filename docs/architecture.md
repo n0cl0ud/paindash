@@ -182,7 +182,7 @@ flowchart LR
     EP["Traefik entrypoint<br/>public, -internal, -int, other"] --> IR["IngressRoute, TCP or UDP<br/>widest of its entrypoints"]
     IR -->|"first Service of each route"| SVC["Service level<br/>widest wins"]
     ING["Ingress class<br/>PAINDASH_INGRESS_CLASSES"] -->|"backend Service of each path"| SVC
-    LB["LoadBalancer ingress<br/>private IP or internal hostname"] --> SVC
+    LB["LoadBalancer address<br/>PAINDASH_LOAD_BALANCERS"] --> SVC
     SVC -->|"EndpointSlices, or Endpoints"| POD["Pods, by name<br/>or by IP"]
     POD -->|"widest over the pods"| CT["Workload container"]
 ```
@@ -191,8 +191,8 @@ flowchart LR
 |---|---|
 | Traefik entrypoint | `internet` if in `PAINDASH_PUBLIC_ENTRYPOINTS` (default `web`, `websecure`); `internal` if it ends in `-internal` or `-int`; anything else is `internet`, logged once as "unclassified Traefik entrypoint" |
 | IngressRoute | the widest level of its entrypoints, given to the Service of each route (`service_namespace` when set, else the route's namespace); routes to a `TraefikService` are skipped |
-| Ingress | its class mapped by `PAINDASH_INGRESS_CLASSES` (`class=internet` or `class=internal`); an unlisted class, or none, is `internal` if its name contains `internal` or `private`, `internet` otherwise; given to the Service of each path (resource backends skipped) |
-| LoadBalancer Service | `internal` if its ingress IP is private (RFC 1918, `fc00::/7`) or its hostname contains `internal`; `internet` otherwise |
+| Ingress | its class mapped by `PAINDASH_INGRESS_CLASSES` (`class=internet` or `class=internal`); an unlisted class, or none, is `internal` if it is named `internal`, `int` or `private`, alone or after a dash, `internet` otherwise (logged once when the name has one of these words elsewhere); given to the Service of each path (resource backends skipped) |
+| LoadBalancer Service | its address mapped by `PAINDASH_LOAD_BALANCERS` (IP, CIDR or hostname pattern; the widest when several match); else `internal` if its IP is private (RFC 1918, `fc00::/7`) or, without an IP, if its hostname is the one of an internal AWS Classic or Application Load Balancer (`internal-….elb.amazonaws.com`); `internet` otherwise, logged once when the hostname does not tell |
 | Service to pods | `kube_endpointslice_endpoints`: the pods named by `targetref_name`, in slices named after the Service (`<service>-` cut to 58 characters, then 5 random characters, as the apiserver generates them); and `kube_endpoint_address` IPs, mapped back to pods with `kube_pod_info`, where host-network pods share the node IP and are skipped. Both are read; the widest level wins |
 | Workload container | the widest level over its pods (replicas can differ during a rollout); `none` without any |
 

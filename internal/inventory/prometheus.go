@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,9 +49,14 @@ type Prometheus struct {
 	// logged) rather than silently understated.
 	PublicEntrypoints []string
 	// IngressClasses maps Ingress classes to an exposure ("internet" or
-	// "internal"). Unlisted classes are internal when their name contains
-	// "internal" or "private", internet-facing otherwise.
+	// "internal"). Unlisted classes are internal when they are named so
+	// ("internal", "*-internal"...), internet-facing otherwise.
 	IngressClasses map[string]string
+	// LoadBalancers maps addresses of LoadBalancer Services (an IP, a CIDR or a
+	// hostname pattern such as "*.corp.example") to an exposure. The others are
+	// internal when their IP is private, or their hostname one that a provider
+	// keeps for internal load balancers, internet-facing otherwise.
+	LoadBalancers map[string]string
 	// BearerTokenFile holds a token sent as "Authorization: Bearer", read at
 	// each query so that rotated tokens (projected ServiceAccount tokens) are
 	// picked up.
@@ -209,14 +215,8 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 		svcLevel[k] = model.WiderExposure(svcLevel[k], lvl)
 	}
 	for _, lb := range lbs {
-		// Internal load balancers get a private IP, or a hostname with
-		// "internal" on AWS ("internal-…").
-		lvl := model.ExposureInternet
-		if ip, err := netip.ParseAddr(lb["ip"]); strings.Contains(lb["hostname"], "internal") || err == nil && ip.IsPrivate() {
-			lvl = model.ExposureInternal
-		}
 		k := objKey{lb[cl], lb["namespace"], lb["service"]}
-		svcLevel[k] = model.WiderExposure(svcLevel[k], lvl)
+		svcLevel[k] = model.WiderExposure(svcLevel[k], t.loadBalancerExposure(lb["ip"], lb["hostname"]))
 	}
 	out := map[objKey]string{}
 	// An EndpointSlice names its pods, host network ones included. Its
@@ -266,10 +266,75 @@ func (t *Prometheus) ingressClassExposure(class string) string {
 	if lvl, ok := t.IngressClasses[class]; ok {
 		return lvl
 	}
-	if strings.Contains(class, "internal") || strings.Contains(class, "private") {
+	if internalClassRe.MatchString(class) {
 		return model.ExposureInternal
 	}
+	if strings.Contains(class, "internal") || strings.Contains(class, "private") {
+		t.warnOnce("class/"+class, "unclassified Ingress class, treated as internet-facing: set PAINDASH_INGRESS_CLASSES", "class", class)
+	}
 	return model.ExposureInternet
+}
+
+var (
+	// By convention, like the Traefik entrypoints. A name that only contains
+	// the word ("internal-tools") says what it serves, not who can reach it.
+	internalClassRe = regexp.MustCompile(`^(.+-)?(internal|int|private)$`)
+	// AWS puts "internal-" in front of the name of internal Classic and
+	// Application Load Balancers, and refuses names that start with it.
+	awsInternalRe = regexp.MustCompile(`^internal-[^.]+(\.[a-z0-9-]+)?\.elb(\.[a-z0-9-]+)?\.amazonaws\.(com|com\.cn|eu)$`)
+	// <name>.<region>.elb.amazonaws.com without it: an internet-facing one. The
+	// hostnames of Network Load Balancers (<name>.elb.<region>...) do not say.
+	awsPublicRe = regexp.MustCompile(`^[^.]+\.[a-z0-9-]+\.elb\.amazonaws\.(com|com\.cn|eu)$`)
+)
+
+// loadBalancerExposure classifies an address of a LoadBalancer Service.
+func (t *Prometheus) loadBalancerExposure(ip, hostname string) string {
+	addr, err := netip.ParseAddr(ip)
+	hostname = strings.ToLower(hostname)
+	lvl := ""
+	for pattern, l := range t.LoadBalancers {
+		if matchAddress(pattern, addr, hostname) {
+			lvl = model.WiderExposure(cmpOr(lvl, model.ExposureNone), l)
+		}
+	}
+	switch {
+	case lvl != "":
+		return lvl
+	case err == nil && addr.Unmap().IsPrivate(), err != nil && awsInternalRe.MatchString(hostname):
+		return model.ExposureInternal
+	case err != nil && hostname != "" && !awsPublicRe.MatchString(hostname):
+		t.warnOnce("lb/"+hostname, "unclassified load balancer, treated as internet-facing: set PAINDASH_LOAD_BALANCERS if it is internal", "hostname", hostname)
+	}
+	return model.ExposureInternet
+}
+
+// matchAddress tells whether a pattern (IP, CIDR or hostname with wildcards)
+// covers a load balancer.
+func matchAddress(pattern string, addr netip.Addr, hostname string) bool {
+	if p, err := netip.ParsePrefix(pattern); err == nil {
+		return p.Contains(addr.Unmap())
+	}
+	if a, err := netip.ParseAddr(pattern); err == nil {
+		return a == addr.Unmap()
+	}
+	ok, _ := path.Match(strings.ToLower(pattern), hostname)
+	return ok && hostname != ""
+}
+
+// ParseLevels reads exposures given as "name=internet,other=internal".
+func ParseLevels(list []string) (map[string]string, error) {
+	levels := map[string]string{}
+	for _, kv := range list {
+		name, lvl, _ := strings.Cut(kv, "=")
+		if name == "" || lvl != model.ExposureInternet && lvl != model.ExposureInternal {
+			return nil, fmt.Errorf("%q: want name=internet or name=internal", kv)
+		}
+		if _, err := path.Match(name, ""); err != nil {
+			return nil, fmt.Errorf("%q: %w", name, err)
+		}
+		levels[name] = lvl
+	}
+	return levels, nil
 }
 
 func (t *Prometheus) envLabel() string {

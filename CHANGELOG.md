@@ -27,6 +27,12 @@
   kube-state-metrics series, `kube_cronjob_info`.
 - **End-of-life OS:** a badge on the workloads whose distribution gets no more fixes, with a filter and
   the `paindash_workload_eol` metric. Their findings read "end-of-life OS" instead of "no fix".
+- **Exposure:** a load balancer is no longer internal because its hostname contains "internal", nor an
+  Ingress class because its name contains "internal" or "private". Internal AWS load balancers are
+  recognized by their reserved hostnames, classes by a name that ends with the word
+  (`nginx-internal`). **The others count as internet-facing until you list them**, in
+  `PAINDASH_INGRESS_CLASSES` or the new `PAINDASH_LOAD_BALANCERS` (`exposure.loadBalancers`), which also
+  marks private addresses that a NAT exposes; the log names them.
 - **First-party images:** an image is yours when it is pulled from `<registry>/<owner>/...`, for one of
   `PAINDASH_GITHUB_OWNERS` on one of `PAINDASH_FIRST_PARTY_REGISTRIES` (default `ghcr.io`). The owner's
   name anywhere else in a path used to be enough: a fix prompt could send an agent to a repository
