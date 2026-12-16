@@ -3,6 +3,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -126,11 +127,27 @@ func (c Container) PromotionKey() string {
 	return c.Namespace + "/" + c.Kind + "/" + c.Name + "/" + c.Container
 }
 
+// Who gave a CVSS score.
+const (
+	ScoredByAssigner   = "assigner"   // the organization that assigned the CVE
+	ScoredByNVD        = "nvd"        // the national vulnerability database
+	ScoredByAdvisory   = "advisory"   // an advisory database (GitHub) or a distribution
+	ScoredByEnrichment = "enrichment" // a bulk enrichment of CVE records (CISA)
+)
+
+// Scorers is ordered from the least to the most trusted.
+var Scorers = []string{ScoredByEnrichment, ScoredByAdvisory, ScoredByNVD, ScoredByAssigner}
+
+// ScorerRank orders the sources of scores: higher is more trusted, 0 is none.
+func ScorerRank(source string) int { return slices.Index(Scorers, source) + 1 }
+
 type Vuln struct {
 	ID             string
 	Aliases        []string
-	Severity       Severity
+	Severity       Severity // in the match it comes from: see FindingRow.Severity
 	CVSS           *float64
+	CVSSSource     string // ScoredBy..., "" without a score
+	CVSSScorer     string // who, when known: "NVD", "redhat.com", "GitHub"
 	EPSS           *float64
 	EPSSPercentile *float64
 	KEV            *bool // nil: unknown, leave the stored value untouched
@@ -155,20 +172,37 @@ const (
 	SourceUnknown   = "unknown"
 )
 
-// Match is one vulnerability found in one package of an SBOM.
+// Whether a package can be fixed by an upgrade.
+const (
+	Fixed      = "fixed"     // some versions fix it
+	NotFixed   = "not-fixed" // no fix yet
+	WontFix    = "wont-fix"  // the distribution does not plan one
+	FixUnknown = "unknown"   // the advisory does not say
+)
+
+// Match is one vulnerability found in one package of an SBOM. Its severity
+// and its advisory link are the ones of Vuln.
 type Match struct {
-	Vuln     Vuln
-	Pkg      Package
-	FixedIn  []string
-	Source   string
-	Location string // file the package was found in
+	Vuln      Vuln
+	Pkg       Package
+	FixedIn   []string
+	FixTarget string // the lowest fix above the installed version, "" if none
+	FixState  string
+	Source    string
+	Location  string // file the package was found in
 }
 
 // FindingRow is a stored match for an image digest.
 type FindingRow struct {
-	VulnID    string
-	Pkg       Package
+	VulnID string
+	Pkg    Package
+	// Severity in this package: distributions rate the same CVE differently.
+	// "" until the image is rematched by a version that records it.
+	Severity  Severity
 	FixedIn   []string
+	FixTarget string
+	FixState  string
+	URL       string // advisory matched
 	FirstSeen time.Time
 	Source    string
 	Location  string
@@ -267,6 +301,9 @@ type AffectedContainer struct {
 	Container string `json:"container"`
 	Image     string `json:"image"`
 	Digest    string `json:"digest"`
+	// In this container: the versions of the package and the worst severity.
+	Versions []string `json:"versions,omitempty"`
+	Severity Severity `json:"severity,omitempty"`
 }
 
 type PromotionHint struct {
@@ -277,26 +314,35 @@ type PromotionHint struct {
 }
 
 type Finding struct {
-	VulnID         string              `json:"vulnId"`
-	Aliases        []string            `json:"aliases"`
-	Severity       Severity            `json:"severity"`
-	CVSS           *float64            `json:"cvss"`
-	EPSS           *float64            `json:"epss"`
-	EPSSPercentile *float64            `json:"epssPercentile"`
-	KEV            bool                `json:"kev"`
-	KEVAddedAt     *time.Time          `json:"kevAddedAt"`
-	Description    string              `json:"description"`
-	URL            string              `json:"url"`
-	Package        Package             `json:"package"`
-	FixedIn        []string            `json:"fixedIn"`
-	FirstSeen      time.Time           `json:"firstSeen"`
-	Exposure       string              `json:"exposure"`
-	Workloads      []AffectedContainer `json:"workloads"`
-	Promotion      []PromotionHint     `json:"promotion"`
-	Source         string              `json:"source"`
-	Location       string              `json:"location"`
-	Suspect        bool                `json:"suspect"`
-	Exception      *Exception          `json:"exception"`
+	VulnID         string     `json:"vulnId"`
+	Aliases        []string   `json:"aliases"`
+	Severity       Severity   `json:"severity"` // the worst among its containers
+	CVSS           *float64   `json:"cvss"`
+	CVSSSource     string     `json:"cvssSource"` // ScoredBy..., "" without a score
+	CVSSScorer     string     `json:"cvssScorer"` // who, "" when unknown
+	EPSS           *float64   `json:"epss"`
+	EPSSPercentile *float64   `json:"epssPercentile"`
+	KEV            bool       `json:"kev"`
+	KEVAddedAt     *time.Time `json:"kevAddedAt"`
+	Description    string     `json:"description"`
+	URL            string     `json:"url"`
+	Package        Package    `json:"package"` // Version: every installed one, ", "-separated
+	// The fixes: all of them (empty: no fix), then for each installed version
+	// its own and the one to move to. A version of one distribution release is
+	// never sent to the fix of another. UnfixedVersions have none.
+	FixedIn          []string            `json:"fixedIn"`
+	FixedInByVersion map[string][]string `json:"fixedInByVersion"`
+	FixTargets       map[string]string   `json:"fixTargets"`
+	UnfixedVersions  []string            `json:"unfixedVersions"`
+	FixState         string              `json:"fixState"`
+	FirstSeen        time.Time           `json:"firstSeen"`
+	Exposure         string              `json:"exposure"`
+	Workloads        []AffectedContainer `json:"workloads"`
+	Promotion        []PromotionHint     `json:"promotion"`
+	Source           string              `json:"source"`
+	Location         string              `json:"location"`
+	Suspect          bool                `json:"suspect"`
+	Exception        *Exception          `json:"exception"`
 }
 
 // VEX justifications (OpenVEX "not_affected").

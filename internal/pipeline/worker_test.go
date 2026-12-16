@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/scan"
 	"github.com/n0cl0ud/paindash/internal/store"
 	"github.com/n0cl0ud/paindash/internal/store/storetest"
+	"github.com/n0cl0ud/paindash/internal/view"
 )
 
 // stubScanner answers with the matches a test gives for each image.
@@ -271,6 +273,48 @@ func TestNewMatchRules(t *testing.T) {
 	b.refresh(false)
 	if _, built := b.image("web"); calls != 3 || !built.Equal(b.scanner.built) {
 		t.Errorf("the failed one: %d matches, DB %s", calls, built)
+	}
+}
+
+// Two distributions rate the same CVE differently. While a new DB that changes
+// nothing is matched image after image, no number moves, and no history point
+// is written.
+func TestRematchKeepsNumbers(t *testing.T) {
+	b := newBench(t)
+	b.refresh(false)
+	b.run("debian", "ubuntu", "redhat")
+	ratings := map[string]model.Severity{"debian": model.Low, "ubuntu": model.Critical, "redhat": model.High}
+	b.scanner.match = func(ref string) ([]model.Match, error) {
+		m := match("CVE-2099-0001")
+		m.Vuln.Severity, m.FixedIn = ratings[ref], []string{"2"}
+		return []model.Match{m}, nil
+	}
+	for b.scanNext() {
+	}
+	numbers := func() (model.Summary, []model.HistoryFact) {
+		t.Helper()
+		ds, err := b.Store.Dataset(b.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view.Summary(ds, "prod", view.Findings(ds, "prod")), view.HistoryFacts(ds, "prod")
+	}
+	before, facts := numbers()
+	if before.CriticalFixable != 1 || len(facts) != 3 {
+		t.Fatalf("before: %+v, %d facts", before, len(facts))
+	}
+	inner, steps := b.scanner.match, 0
+	b.scanner.match = func(ref string) ([]model.Match, error) {
+		steps++
+		if sum, fs := numbers(); !reflect.DeepEqual(sum, before) || !reflect.DeepEqual(fs, facts) {
+			t.Errorf("before matching %s: %+v, was %+v", ref, sum, before)
+		}
+		return inner(ref)
+	}
+	b.scanner.built = b.scanner.built.Add(24 * time.Hour)
+	b.refresh(false)
+	if after, fs := numbers(); steps != 3 || !reflect.DeepEqual(after, before) || !reflect.DeepEqual(fs, facts) {
+		t.Errorf("after %d images: %+v, was %+v", steps, after, before)
 	}
 }
 

@@ -85,6 +85,9 @@ export interface AffectedContainer extends WorkloadRef {
   container: string;
   image: string; // reference as deployed (tag or digest)
   digest: string; // sha256:...
+  // In findings, what this container has: versions of the package, worst severity.
+  versions?: string[];
+  severity?: Severity;
 }
 
 // Another env runs the same workload (namespace/kind/name/container) with an
@@ -103,19 +106,34 @@ export interface PromotionHint {
 // pattern-matched in a binary without metadata).
 export type FindingSource = "os" | "build-info" | "manifest" | "heuristic" | "unknown";
 
+// Who gave the CVSS score, from the most to the least trusted: the organization
+// that assigned the CVE, the NVD, an advisory database (GitHub) or a
+// distribution, a bulk enrichment of CVE records (CISA). "" without a score.
+export type ScoreSource = "assigner" | "nvd" | "advisory" | "enrichment" | "";
+
+// "wont-fix": the distribution does not plan a fix. "unknown": the advisory does not say.
+export type FixState = "fixed" | "not-fixed" | "wont-fix" | "unknown";
+
 export interface Finding {
   vulnId: string; // CVE-... or GHSA-...
   aliases: string[];
-  severity: Severity;
+  severity: Severity; // the worst among its workloads: distributions rate a CVE differently
   cvss: number | null;
+  cvssSource: ScoreSource;
+  cvssScorer: string; // who, e.g. "redhat.com", "NVD", "GitHub"; "" when unknown
   epss: number | null; // probability 0..1
   epssPercentile: number | null; // 0..1
   kev: boolean;
   kevAddedAt: string | null;
   description: string;
   url: string; // advisory link
-  package: { name: string; version: string; type: string; purl: string };
+  package: { name: string; version: string; type: string; purl: string }; // version: all the installed ones, ", "-separated
   fixedIn: string[]; // empty => no fix available
+  // Per installed version: its fixes, and the one to move to (the lowest above it).
+  fixedInByVersion: Record<string, string[]>;
+  fixTargets: Record<string, string>;
+  unfixedVersions: string[]; // installed versions without a fix
+  fixState: FixState;
   firstSeen: string; // first time this vuln was seen in this env
   // Partly excepted finding (exception null): only the workloads not covered.
   // Fully excepted finding (exception set): all the excepted workloads.

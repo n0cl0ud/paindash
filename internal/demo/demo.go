@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +48,7 @@ var workloads = []workload{
 	{"catalog", "StatefulSet", "catalog", appEnvs, []string{"glibc", "openssl", "golang.org/x/net", "golang.org/x/crypto"}, "acme/catalog", "https://github.com/acme/catalog"},
 	{"edge", "Deployment", "edge-api", appEnvs, []string{"openssl", "zlib", "golang.org/x/net", "google.golang.org/grpc"}, "acme/edge-api", ""},
 	{"storefront", "Deployment", "storefront", appEnvs, []string{"busybox", "zlib", "express", "lodash"}, "acme/storefront", "https://github.com/acme/www.acme.example"},
-	{"search", "StatefulSet", "opensearch", appEnvs, []string{"glibc", "netty-codec-http", "log4j-core", "grpc-netty"}, "opensearchproject/opensearch", ""},
+	{"search", "StatefulSet", "opensearch", appEnvs, []string{"glibc", "openssl", "netty-codec-http", "log4j-core", "grpc-netty"}, "opensearchproject/opensearch", ""},
 	{"search", "Deployment", "data-prepper", appEnvs, []string{"glibc", "netty-codec-http", "jackson-databind"}, "opensearchproject/data-prepper", ""},
 	{"analytics", "CronJob", "nightly-export", appEnvs, []string{"urllib3", "requests", "openssl"}, "acme/nightly-export", "https://github.com/acme/analytics"},
 	{"ingress", "Deployment", "traefik", allEnvs, []string{"golang.org/x/net", "golang.org/x/crypto"}, "traefik/traefik", "https://github.com/traefik/traefik"},
@@ -86,6 +87,13 @@ func purl(name, version string) string {
 	}
 	return "pkg:deb/debian/" + name + "@" + version
 }
+
+// rebuild marks the OS packages of the images based on the other distribution
+// of the demo: the same software in versions of its own, with its own fixes
+// and severities.
+const rebuild = "+u1"
+
+func rebuilt(wl workload) bool { return strings.HasPrefix(wl.image, "opensearchproject/") }
 
 func hash(s string) uint64 {
 	h := sha256.Sum256([]byte(s))
@@ -209,7 +217,8 @@ type vuln struct {
 	intro, fix  int // affected package versions: intro <= v < fix (fix < 0: no fix)
 	severity    model.Severity
 	cvss, epss  float64
-	gen, kevGen int // DB generation it appears in / becomes KEV in (-1: never)
+	by, scorer  string // who scored it
+	gen, kevGen int    // DB generation it appears in / becomes KEV in (-1: never)
 	desc        string
 }
 
@@ -249,6 +258,14 @@ func catalog() []vuln {
 			v.severity, v.cvss = model.Low, 1+3*r.Float64()
 		}
 		v.epss = r.Float64() * r.Float64() * r.Float64()
+		switch i % 5 {
+		case 0, 1:
+			v.by, v.scorer = model.ScoredByAssigner, "vendor.example"
+		case 2, 3:
+			v.by, v.scorer = model.ScoredByNVD, "NVD"
+		default:
+			v.by, v.scorer = model.ScoredByEnrichment, "CISA"
+		}
 		if i >= 36 {
 			v.gen = i - 35 // published by later DB updates
 		}
@@ -326,6 +343,9 @@ func (s *Scanner) SBOM(ctx context.Context, ref string) ([]byte, error) {
 	}
 	for _, p := range img.wl.pkgs {
 		v := fmt.Sprintf("1.%d.0", pkgVersion(img.wl, p, img.release))
+		if rebuilt(img.wl) && pkgType(p) == "deb" {
+			v += rebuild
+		}
 		doc.Packages = append(doc.Packages, model.Package{Name: p, Version: v, Type: pkgType(p), PURL: purl(p, v)})
 	}
 	return json.Marshal(doc)
@@ -348,12 +368,17 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 			}
 			kev := v.kevGen >= 0 && v.kevGen <= s.gen
 			cvss, epss, pct := v.cvss, v.epss, min(v.epss*4, 0.99)
+			suffix, sev := "", v.severity
+			if strings.HasSuffix(p.Version, rebuild) {
+				suffix, sev = rebuild, lower(sev)
+			}
 			m := model.Match{
 				Vuln: model.Vuln{
-					ID: v.id, Aliases: []string{}, Severity: v.severity, CVSS: &cvss, EPSS: &epss, EPSSPercentile: &pct,
+					ID: v.id, Aliases: []string{}, Severity: sev, CVSS: &cvss, CVSSSource: v.by, CVSSScorer: v.scorer, EPSS: &epss, EPSSPercentile: &pct,
 					KEV: &kev, Description: v.desc, URL: "#",
 				},
 				Pkg:      p,
+				FixState: model.NotFixed,
 				Source:   demoSource(p.Type),
 				Location: demoLocation(p),
 			}
@@ -361,8 +386,12 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 				added := s.built
 				m.Vuln.KEVAddedAt = &added
 			}
-			if v.fix >= 0 {
-				m.FixedIn = []string{fmt.Sprintf("1.%d.0", v.fix)}
+			switch {
+			case v.fix >= 0:
+				m.FixTarget = fmt.Sprintf("1.%d.0", v.fix) + suffix
+				m.FixedIn, m.FixState = []string{m.FixTarget}, model.Fixed
+			case p.Type == "deb":
+				m.FixState = model.WontFix
 			}
 			res.Matches = append(res.Matches, m)
 		}
@@ -373,15 +402,22 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 		cvss, epss := 9.8, 0.4
 		kev := false
 		res.Matches = append(res.Matches, model.Match{
-			Vuln: model.Vuln{ID: "CVE-2099-0999", Aliases: []string{}, Severity: model.Critical, CVSS: &cvss, EPSS: &epss,
+			Vuln: model.Vuln{ID: "CVE-2099-0999", Aliases: []string{}, Severity: model.Critical, CVSS: &cvss, CVSSSource: model.ScoredByNVD, CVSSScorer: "NVD", EPSS: &epss,
 				KEV: &kev, Description: "[Demo] Remote code execution in traefik 2.x.", URL: "#"},
-			Pkg:      model.Package{Name: "traefik", Version: "2.25.7", Type: "binary", PURL: "pkg:generic/traefik@2.25.7"},
-			FixedIn:  []string{"2.26.0"},
-			Source:   model.SourceHeuristic,
-			Location: "/traefik",
+			Pkg:       model.Package{Name: "traefik", Version: "2.25.7", Type: "binary", PURL: "pkg:generic/traefik@2.25.7"},
+			FixedIn:   []string{"2.26.0"},
+			FixTarget: "2.26.0",
+			FixState:  model.Fixed,
+			Source:    model.SourceHeuristic,
+			Location:  "/traefik",
 		})
 	}
 	return res, nil
+}
+
+// lower is the severity one step down.
+func lower(s model.Severity) model.Severity {
+	return model.Severities[min(slices.Index(model.Severities, s)+1, slices.Index(model.Severities, model.Low))]
 }
 
 func demoSource(pkgType string) string {

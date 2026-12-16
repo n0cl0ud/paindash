@@ -15,7 +15,12 @@ type grypeOutput struct {
 	Matches []struct {
 		Vulnerability          grypeVuln   `json:"vulnerability"`
 		RelatedVulnerabilities []grypeVuln `json:"relatedVulnerabilities"`
-		Artifact               struct {
+		MatchDetails           []struct {
+			Fix *struct {
+				SuggestedVersion string `json:"suggestedVersion"`
+			} `json:"fix"`
+		} `json:"matchDetails"`
+		Artifact struct {
 			ID        string `json:"id"`
 			Name      string `json:"name"`
 			Version   string `json:"version"`
@@ -32,20 +37,25 @@ type grypeOutput struct {
 }
 
 type grypeVuln struct {
-	ID          string   `json:"id"`
-	DataSource  string   `json:"dataSource"`
-	Severity    string   `json:"severity"`
-	Description string   `json:"description"`
-	URLs        []string `json:"urls"`
-	CVSS        []struct {
-		Metrics struct {
-			BaseScore float64 `json:"baseScore"`
-		} `json:"metrics"`
-	} `json:"cvss"`
-	Fix struct {
+	ID          string      `json:"id"`
+	DataSource  string      `json:"dataSource"`
+	Namespace   string      `json:"namespace"`
+	Severity    string      `json:"severity"`
+	Description string      `json:"description"`
+	URLs        []string    `json:"urls"`
+	CVSS        []grypeCVSS `json:"cvss"`
+	Fix         struct {
 		Versions []string `json:"versions"`
 		State    string   `json:"state"`
 	} `json:"fix"`
+}
+
+type grypeCVSS struct {
+	Source  string `json:"source"`
+	Version string `json:"version"`
+	Metrics struct {
+		BaseScore float64 `json:"baseScore"`
+	} `json:"metrics"`
 }
 
 // ParseGrype converts grype JSON into matches. Advisories such as GHSA-... are
@@ -81,14 +91,14 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 		}
 		sort.Strings(aliases)
 
-		description := v.Description
-		cvss := maxScore(v)
-		for _, r := range m.RelatedVulnerabilities {
-			if description == "" {
+		// The vulnerability is shared by every image that has it: its score and
+		// description must be the same whichever package was matched.
+		records := append([]grypeVuln{v}, m.RelatedVulnerabilities...)
+		best, scored := bestScore(records)
+		description := ""
+		for _, r := range records {
+			if description == "" || strings.HasPrefix(r.Namespace, "nvd:") && r.Description != "" {
 				description = r.Description
-			}
-			if s := maxScore(r); s != nil && (cvss == nil || *s > *cvss) {
-				cvss = s
 			}
 		}
 		url := v.DataSource
@@ -96,8 +106,22 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 			url = v.URLs[0]
 		}
 		var fixed []string
-		if v.Fix.State == "fixed" {
-			fixed = v.Fix.Versions
+		target, state := "", model.FixUnknown
+		switch v.Fix.State {
+		case "fixed":
+			if fixed = v.Fix.Versions; len(fixed) > 0 {
+				state = model.Fixed
+			}
+			// grype compares versions by the rules of the ecosystem.
+			for _, d := range m.MatchDetails {
+				if d.Fix != nil && target == "" {
+					target = d.Fix.SuggestedVersion
+				}
+			}
+		case "not-fixed":
+			state = model.NotFixed
+		case "wont-fix":
+			state = model.WontFix
 		}
 		location := ""
 		if len(m.Artifact.Locations) > 0 {
@@ -107,19 +131,18 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 		if purl == "" {
 			purl = "pkg:generic/" + m.Artifact.Name + "@" + m.Artifact.Version
 		}
+		vuln := model.Vuln{ID: id, Aliases: aliases, Severity: severityOf(v, best, scored), Description: description, URL: url}
+		if scored {
+			vuln.CVSS, vuln.CVSSSource, vuln.CVSSScorer = &best.base, best.source, best.scorer
+		}
 		res.Matches = append(res.Matches, model.Match{
-			Vuln: model.Vuln{
-				ID:          id,
-				Aliases:     aliases,
-				Severity:    model.ParseSeverity(v.Severity),
-				CVSS:        cvss,
-				Description: description,
-				URL:         url,
-			},
-			Pkg:      model.Package{Name: m.Artifact.Name, Version: m.Artifact.Version, Type: m.Artifact.Type, PURL: purl},
-			FixedIn:  fixed,
-			Source:   SourceOf(foundBy[m.Artifact.ID], m.Artifact.Type),
-			Location: location,
+			Vuln:      vuln,
+			Pkg:       model.Package{Name: m.Artifact.Name, Version: m.Artifact.Version, Type: m.Artifact.Type, PURL: purl},
+			FixedIn:   fixed,
+			FixTarget: target,
+			FixState:  state,
+			Source:    SourceOf(foundBy[m.Artifact.ID], m.Artifact.Type),
+			Location:  location,
 		})
 	}
 	return res, nil
@@ -147,17 +170,6 @@ func SourceOf(foundBy, pkgType string) string {
 		return model.SourceUnknown
 	}
 	return model.SourceManifest
-}
-
-func maxScore(v grypeVuln) *float64 {
-	var best *float64
-	for _, c := range v.CVSS {
-		s := c.Metrics.BaseScore
-		if s > 0 && (best == nil || s > *best) {
-			best = &s
-		}
-	}
-	return best
 }
 
 // findBuilt looks for the DB build time in grype's JSON. Its location moved

@@ -93,9 +93,22 @@ merged (`1.5.0, 1.6.0`) and it lists every affected container.
 
 ### Severity and CVSS
 
-The **severity** is the one grype reports for the match: Critical, High, Medium, Low, Negligible or
-Unknown. **CVSS** is the highest base score among the CVSS vectors of the vulnerability and its
-related records. Sorting uses the severity, not the CVSS score.
+The **severity** (Critical, High, Medium, Low, Negligible or Unknown) belongs to a vulnerability *in a
+package*: the same CVE can be critical in a library, and negligible in the way a distribution builds
+it.
+
+- **Packages of a distribution** that rates its CVEs (Debian, Ubuntu, Red Hat, SUSE, Amazon
+  Linux...) have the distribution's severity.
+- **Everywhere else** (libraries, binaries, and distributions that rate nothing, such as Alpine or
+  Wolfi), it comes from the score given by the organization that assigned the CVE when there is one,
+  then from what the advisory says.
+
+A finding that covers several images shows the worst severity among them. Each workload is counted
+with its own, and the finding drawer shows it when it differs.
+
+**CVSS** is the score of the CVE itself, with who gave it. In order of trust: the organization that
+assigned the CVE, the NVD, an advisory database (GitHub), then the bulk enrichment of CVE records by
+CISA, which often rates higher. CVSS 2 scores come last. Sorting uses the severity, not the score.
 
 ### EPSS
 
@@ -117,8 +130,13 @@ running it gets an "added to the KEV catalog" event.
 
 A finding is **fixable** when its advisory lists fixed versions. Advisories often list one fix per
 release line (for example `1.10.28, 2.2.28, 2.9.8`). paindash shows, for each installed version, the
-**lowest fix above it**: `2.2.10 → 2.2.28`, not `1.10.28`. When no listed fix is above the installed
-version, it shows them all.
+**lowest fix above it**: `2.2.10 → 2.2.28`, not `1.10.28`. Versions that need different fixes are
+shown apart, `openssl 1.1.1k-1 → 1.1.1n-0 · 3.0.9-1 → 3.0.11-1`: the fix of one release of a
+distribution is never offered to a package of another.
+
+Without a fix, paindash says why: **no fix yet**, **won't fix** (the distribution does not plan one
+in this release: change the base image, remove the package, or record an exception), or **no known
+fix** (the advisory does not say).
 
 ### Suspect findings
 
@@ -267,7 +285,7 @@ note. The live feed sits on the right.
 Every workload of the environment: name and kind, namespace, cluster, exposure, a severity bar,
 KEV and fixable counts, and when its image last changed. Columns sort; the default is by risk (KEV,
 then critical, high, medium, low). The search box filters by name, namespace or cluster. Counts are
-distinct vulnerabilities per workload, at their highest severity, without suspect and excepted
+distinct vulnerabilities per workload, at their highest severity there, without suspect and excepted
 findings.
 
 ### Workload page
@@ -315,10 +333,11 @@ Click a finding anywhere to open it:
 - **Already fixed elsewhere: promote the image**, with the environment, cluster, image and digest.
 - **Fix prompt** for this vulnerability, when it has a fix.
 - **Mark as not affected…**, the exception form, or the exception that already covers it.
-- CVSS, EPSS, EPSS percentile, first seen; the advisory description.
+- CVSS and who gave it, EPSS, EPSS percentile, first seen; the advisory description.
 - **Package:** how it was identified, the file it was found in, its type and purl.
 - **References:** the advisory link and the aliases.
-- **Affected containers:** workload (linked), exposure, kind, cluster, container, image, digest.
+- **Affected containers:** workload (linked), exposure, kind, cluster, container, image, digest, with
+  its package version and severity when they differ.
 
 The drawer follows live updates. When the finding disappears (fixed by a deployment, or withdrawn by
 a database update), it stays open with "This vulnerability is no longer detected in this

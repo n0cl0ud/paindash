@@ -79,7 +79,7 @@ function slots(detail: WorkloadDetail, work: Finding[], chain: string[]): Slot[]
         vulns: [],
       };
       p.vulns.push(f);
-      const fix = fixTargets(f.package.version, f.fixedIn).at(-1) ?? "";
+      const fix = fixTargets(f).at(-1) ?? "";
       if (!p.target || cmpVersion(fix, p.target) > 0) p.target = fix;
       pkgs.set(k, p);
     }
@@ -345,7 +345,7 @@ export function cvePrompt({
   const imgs = images(f, origins, promotion);
   const id = safe(f.vulnId, 40);
   const pkg = `${code(f.package.name)} (${safe(f.package.type, 30)})`;
-  const targets = fixTargets(f.package.version, f.fixedIn);
+  const targets = fixTargets(f);
 
   const out = intro(
     `Fix ${id} in ${safe(env)}`,

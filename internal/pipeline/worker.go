@@ -420,10 +420,10 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 		for _, c := range cs {
 			ch := changes[c.Digest]
 			for _, v := range ch.Added {
-				if r, ok := refs[v.ID]; ok {
-					v = r
+				v.KEV = v.KEV || refs[v.ID].KEV
+				if o, ok := added[v.ID]; !ok || v.Severity.Rank() > o.Severity.Rank() {
+					added[v.ID] = v
 				}
-				added[v.ID] = v
 				touched[c.WorkloadRef.Key()] = true
 			}
 			for _, v := range ch.Removed {

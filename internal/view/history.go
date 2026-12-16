@@ -24,15 +24,14 @@ func HistoryFacts(ds *model.Dataset, env string) []model.HistoryFact {
 		if c.Env != env {
 			continue
 		}
-		for _, r := range ds.Findings[c.Digest] {
+		rows := ds.Findings[c.Digest]
+		for i := range rows {
+			r := &rows[i]
 			k := key{r.VulnID, r.Pkg.Name, r.Pkg.Type, c.WorkloadRef}
+			sev := rowSeverity(ds, r)
 			f, ok := facts[k]
 			if !ok {
 				v := ds.Vulns[r.VulnID]
-				sev := v.Severity
-				if sev == "" {
-					sev = model.Unknown
-				}
 				f = &model.HistoryFact{
 					Env: env, WorkloadRef: c.WorkloadRef, VulnID: r.VulnID, PkgName: r.Pkg.Name, PkgType: r.Pkg.Type,
 					Severity: sev, KEV: v.KEV != nil && *v.KEV, Exposure: model.ExposureNone,
@@ -41,6 +40,9 @@ func HistoryFacts(ds *model.Dataset, env string) []model.HistoryFact {
 					}),
 				}
 				facts[k] = f
+			}
+			if sev.Rank() > f.Severity.Rank() {
+				f.Severity = sev // the worst of the workload's rows
 			}
 			f.HasFix = f.HasFix || len(r.FixedIn) > 0
 			f.Suspect = f.Suspect || Suspect(r.Pkg.Name, r.Pkg.Version, c.Image)
@@ -82,9 +84,9 @@ func InScope(f model.HistoryFact, namespaces, workloads, exposures []string) boo
 // CountFacts counts the history numbers of facts exactly like Summary counts
 // the findings of the same scope. Per (vulnerability, package): suspect on any
 // workload, it is not counted at all; covered on every workload, it counts once
-// as excepted; otherwise a fix on any workload and the widest exposure of the
-// uncovered workloads decide. KEV, critical and high count distinct
-// vulnerabilities. Any counting change in Summary goes here too
+// as excepted; otherwise a fix on any workload, and the worst severity and
+// widest exposure of the uncovered workloads decide. KEV, critical and high
+// count distinct vulnerabilities. Any counting change in Summary goes here too
 // (TestCountFactsMatchesSummary).
 func CountFacts(facts []model.HistoryFact) (kev, criticalFixable, highFixableInternet, excepted int) {
 	type key struct{ vuln, pkg, typ string }
@@ -98,17 +100,17 @@ func CountFacts(facts []model.HistoryFact) (kev, criticalFixable, highFixableInt
 		k := key{f.VulnID, f.PkgName, f.PkgType}
 		g := groups[k]
 		if g == nil {
-			g = &group{sev: f.Severity, exposure: model.ExposureNone}
+			g = &group{exposure: model.ExposureNone}
 			groups[k] = g
-		}
-		if f.Severity.Rank() > g.sev.Rank() {
-			g.sev = f.Severity
 		}
 		g.kev = g.kev || f.KEV
 		g.fix = g.fix || f.HasFix
 		g.suspect = g.suspect || f.Suspect
 		if !f.Covered {
 			g.open = true
+			if f.Severity.Rank() > g.sev.Rank() {
+				g.sev = f.Severity
+			}
 			g.exposure = model.WiderExposure(g.exposure, f.Exposure)
 		}
 	}

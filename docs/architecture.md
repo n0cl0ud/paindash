@@ -240,7 +240,18 @@ container daemon involved.
   so stored SBOMs benefit at the next rematch.
 - **IDs.** A match reported under an advisory such as `GHSA-…` uses its CVE alias when there is one,
   so that KEV and EPSS (keyed by CVE) apply and the same flaw is not counted twice.
-- **Fix.** Fixed versions are kept only when grype's fix state is `fixed`.
+- **Severity, per match.** The distribution's rating for its own packages, else the score of the CVE's
+  assigner, else what grype reports (`severityOf`). Debian does not rate everything, and Alpine or
+  Wolfi nothing: grype then copies the NVD record, recognized by its named sources. Stored on the
+  finding: what one image says of a CVE never changes another's numbers.
+- **CVSS, per vulnerability.** The best-placed scorer wins (`bestScore`): assigner, NVD, advisory
+  database, enrichment. In the NVD records, any source that is neither the NVD nor a known enrichment
+  provider is the assigner: checked against the grype database, which names it, for the 204,317 CVEs
+  that have one. Images can know a CVE by different records, so among the ones matched against the
+  same database build, the better-placed score stays.
+- **Fix, per match.** Fixed versions are kept only when grype's fix state is `fixed`, with the version
+  grype suggests for the installed one (it compares by the rules of the ecosystem). `not-fixed` and
+  `wont-fix` are told apart.
 - **Source.** Each finding records how its package was identified, from the syft cataloger: OS
   package database, build info, language manifest, or heuristic (binary classifier).
 - **Saving.** In one transaction: vulnerabilities upserted (EPSS and KEV kept), the image's findings
@@ -447,14 +458,17 @@ erDiagram
     vulns {
         text id PK "CVE or advisory ID"
         text_array aliases
-        text severity
+        text severity "fallback, see findings"
         double cvss
+        text cvss_source "assigner, nvd, advisory, enrichment"
+        text cvss_scorer "who, when known"
         double epss
         double epss_percentile
         boolean kev
         timestamptz kev_added
         text description
         text url
+        timestamptz db_built_at "grype DB the row comes from"
         timestamptz updated_at
     }
     findings {
@@ -464,7 +478,11 @@ erDiagram
         text pkg_name
         text pkg_version
         text pkg_type
+        text severity "in this package"
         text_array fixed_in
+        text fix_target "lowest fix above the version"
+        text fix_state "fixed, not-fixed, wont-fix, unknown"
+        text url "advisory matched"
         timestamptz first_seen
         text source "os, build-info, manifest, heuristic"
         text location "file in the image"
@@ -566,8 +584,8 @@ every committed write that changes what readers see (inventory syncs that change
    lists and the workloads of the same scope, and prefetches the other environments. The parameters
    are sorted and deduplicated first, and the 200 most recently used views are kept.
 4. **Findings view.** Containers of the environment, findings grouped by (vulnerability, package
-   name, package type) with versions merged, suspect detection, exceptions applied, exposure, then
-   promotion hints from the unscoped dataset (filtered to earlier environments of
+   name, package type) with versions merged (each keeps its own fixes, and each container its own
+   severity), suspect detection, exceptions applied, exposure, then promotion hints from the unscoped dataset (filtered to earlier environments of
    `PAINDASH_PROMOTION`), sorted by KEV, severity, exposure, EPSS, then fix availability.
 5. **Metrics.** A background loop computes the Prometheus metrics every 30 seconds from the same
    views (unscoped) and keeps a snapshot that scrapes read: computed at scrape time, they can

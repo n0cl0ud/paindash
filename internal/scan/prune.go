@@ -7,7 +7,7 @@ import (
 
 // RulesVersion changes whenever the SBOM pruning or matching rules change, so
 // that the stored SBOMs get rematched once with the new rules.
-const RulesVersion = "2"
+const RulesVersion = "3"
 
 // Catalogers maps the package IDs of a syft JSON SBOM to the cataloger that
 // found each package.

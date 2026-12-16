@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/versions"
 )
 
 // Scope restricts a dataset to some namespaces and/or workloads ("ns/name").
@@ -39,47 +40,28 @@ func Scope(ds *model.Dataset, namespaces, workloads, exposures []string) *model.
 
 // Findings groups the findings of the containers running in env by
 // (vuln, package name), most urgent first. Different versions of the same
-// package are one row to fix, so they are merged ("1.4.0, 1.5.0").
+// package are one row to fix, so they are merged ("1.4.0, 1.5.0"); what each
+// version and each container has of its own is kept.
 func Findings(ds *model.Dataset, env string) []model.Finding {
 	type key struct{ vuln, pkg, typ string }
-	groups := map[key]*model.Finding{}
-	affected := map[key]map[string]bool{} // dedupe containers
-	versions := map[key][]string{}
-	fixes := map[key][]string{}
-	// Each container with its own version and image: the flag must not depend
-	// on which other containers are in scope.
-	suspect := map[key]bool{}
+	groups := map[key]*group{}
 	var order []key
 
 	for _, c := range ds.Containers {
 		if c.Env != env {
 			continue
 		}
-		for _, f := range ds.Findings[c.Digest] {
+		rows := ds.Findings[c.Digest]
+		for i := range rows {
+			f := &rows[i]
 			k := key{f.VulnID, f.Pkg.Name, f.Pkg.Type}
 			g, ok := groups[k]
 			if !ok {
-				g = newFinding(ds.Vulns[f.VulnID], f)
-				groups[k], affected[k] = g, map[string]bool{}
+				g = &group{containers: map[string]int{}, fixes: map[string][]string{}, targets: map[string]string{}}
+				groups[k] = g
 				order = append(order, k)
 			}
-			versions[k] = appendUnique(versions[k], f.Pkg.Version)
-			fixes[k] = appendUnique(fixes[k], f.FixedIn...)
-			suspect[k] = suspect[k] || Suspect(f.Pkg.Name, f.Pkg.Version, c.Image)
-			if seen := affected[k]; !seen[c.Key()] {
-				seen[c.Key()] = true
-				g.Workloads = append(g.Workloads, model.AffectedContainer{
-					WorkloadRef: c.WorkloadRef, Exposure: model.WiderExposure(model.ExposureNone, c.Exposure),
-					Container: c.Container, Image: c.Image, Digest: c.Digest,
-				})
-			}
-			first := f.FirstSeen
-			if c.FirstSeen.After(first) {
-				first = c.FirstSeen
-			}
-			if first.Before(g.FirstSeen) {
-				g.FirstSeen = first
-			}
+			g.add(c, f, rowSeverity(ds, f))
 		}
 	}
 
@@ -87,61 +69,159 @@ func Findings(ds *model.Dataset, env string) []model.Finding {
 	promo := promotionIndex(ds)
 	out := make([]model.Finding, 0, len(order))
 	for _, k := range order {
-		g := groups[k]
-		sort.Strings(versions[k])
-		g.Package.Version = strings.Join(versions[k], ", ")
-		if fixes[k] != nil {
-			sort.Strings(fixes[k])
-			g.FixedIn = fixes[k]
+		f := groups[k].finding(ds.Vulns[k.vuln])
+		applyExceptions(&f, ds.Exceptions)
+		f.Exposure, f.Severity = model.ExposureNone, f.Workloads[0].Severity
+		for _, w := range f.Workloads {
+			f.Exposure = model.WiderExposure(f.Exposure, w.Exposure)
+			if w.Severity.Rank() > f.Severity.Rank() {
+				f.Severity = w.Severity
+			}
 		}
-		g.Suspect = suspect[k]
-		applyExceptions(g, ds.Exceptions)
-		g.Exposure = model.ExposureNone
-		for _, w := range g.Workloads {
-			g.Exposure = model.WiderExposure(g.Exposure, w.Exposure)
-		}
-		g.Promotion = promotionHints(env, g, promo, hasVuln)
-		sort.Slice(g.Workloads, func(i, j int) bool {
-			return g.Workloads[i].WorkloadRef.Key()+g.Workloads[i].Container < g.Workloads[j].WorkloadRef.Key()+g.Workloads[j].Container
+		f.Promotion = promotionHints(env, &f, promo, hasVuln)
+		sort.Slice(f.Workloads, func(i, j int) bool {
+			return f.Workloads[i].WorkloadRef.Key()+f.Workloads[i].Container < f.Workloads[j].WorkloadRef.Key()+f.Workloads[j].Container
 		})
-		out = append(out, *g)
+		out = append(out, f)
 	}
 	SortByUrgency(out)
 	return out
 }
 
-func newFinding(v model.Vuln, f model.FindingRow) *model.Finding {
-	sev := v.Severity
+// rowSeverity is the severity of a vulnerability in the package of a row, or
+// the last one known for it when the image has not been rematched since rows
+// have their own.
+func rowSeverity(ds *model.Dataset, f *model.FindingRow) model.Severity {
+	sev := f.Severity
+	if sev == "" {
+		sev = ds.Vulns[f.VulnID].Severity
+	}
 	if sev == "" {
 		sev = model.Unknown
 	}
-	fixed := f.FixedIn
-	if fixed == nil {
-		fixed = []string{}
+	return sev
+}
+
+// group merges the rows of a vulnerability in a package.
+type group struct {
+	lead      *model.FindingRow // the most severe row: its purl, location and advisory are shown
+	severity  model.Severity    // of lead, the worst
+	suspect   bool
+	firstSeen time.Time
+
+	workloads  []model.AffectedContainer
+	containers map[string]int // container key -> index in workloads
+
+	versions, unfixed []string
+	fixes             map[string][]string // version -> its fixes
+	targets           map[string]string   // version -> the one to move to
+	wontFix, notFixed bool
+}
+
+func (g *group) add(c model.Container, f *model.FindingRow, sev model.Severity) {
+	if g.lead == nil || sev.Rank() > g.severity.Rank() || sev.Rank() == g.severity.Rank() && f.Pkg.PURL < g.lead.Pkg.PURL {
+		g.lead, g.severity = f, sev
 	}
-	aliases := v.Aliases
-	if aliases == nil {
-		aliases = []string{}
+	// Each container with its own version and image: the flag must not depend
+	// on which other containers are in scope.
+	g.suspect = g.suspect || Suspect(f.Pkg.Name, f.Pkg.Version, c.Image)
+	if first := latest(f.FirstSeen, c.FirstSeen); g.firstSeen.IsZero() || first.Before(g.firstSeen) {
+		g.firstSeen = first
 	}
-	return &model.Finding{
-		VulnID:         f.VulnID,
-		Aliases:        aliases,
-		Severity:       sev,
-		CVSS:           v.CVSS,
-		EPSS:           v.EPSS,
-		EPSSPercentile: v.EPSSPercentile,
-		KEV:            v.KEV != nil && *v.KEV,
-		KEVAddedAt:     v.KEVAddedAt,
-		Description:    v.Description,
-		URL:            v.URL,
-		Package:        f.Pkg,
-		FixedIn:        fixed,
-		FirstSeen:      time.Now().Add(24 * 365 * 100 * time.Hour), // lowered while grouping
-		Workloads:      []model.AffectedContainer{},
-		Promotion:      []model.PromotionHint{},
-		Source:         cmpOr(f.Source, model.SourceUnknown),
-		Location:       f.Location,
+
+	i, ok := g.containers[c.Key()]
+	if !ok {
+		i = len(g.workloads)
+		g.containers[c.Key()] = i
+		g.workloads = append(g.workloads, model.AffectedContainer{
+			WorkloadRef: c.WorkloadRef, Exposure: model.WiderExposure(model.ExposureNone, c.Exposure),
+			Container: c.Container, Image: c.Image, Digest: c.Digest, Severity: sev,
+		})
 	}
+	w := &g.workloads[i]
+	w.Versions = appendUnique(w.Versions, f.Pkg.Version)
+	if sev.Rank() > w.Severity.Rank() {
+		w.Severity = sev
+	}
+
+	v := f.Pkg.Version
+	g.versions = appendUnique(g.versions, v)
+	if len(f.FixedIn) == 0 {
+		g.unfixed = appendUnique(g.unfixed, v)
+		g.wontFix = g.wontFix || f.FixState == model.WontFix
+		g.notFixed = g.notFixed || f.FixState == model.NotFixed
+		return
+	}
+	g.fixes[v] = appendUnique(g.fixes[v], f.FixedIn...)
+	target := cmpOr(f.FixTarget, versions.Target(v, f.FixedIn))
+	if versions.Compare(target, g.targets[v]) > 0 { // two packages of this version: the fix of both
+		g.targets[v] = target
+	}
+}
+
+func (g *group) finding(v model.Vuln) model.Finding {
+	versions.Sort(g.versions)
+	versions.Sort(g.unfixed)
+	fixed := []string{}
+	for _, fs := range g.fixes {
+		fixed = appendUnique(fixed, fs...)
+	}
+	versions.Sort(fixed)
+	state := model.FixUnknown
+	switch {
+	case len(fixed) > 0:
+		state = model.Fixed
+	case g.notFixed:
+		state = model.NotFixed
+	case g.wontFix:
+		state = model.WontFix
+	}
+	pkg := g.lead.Pkg
+	pkg.Version = strings.Join(g.versions, ", ")
+	for k, t := range g.targets {
+		if t == "" {
+			delete(g.targets, k)
+		}
+	}
+	return model.Finding{
+		VulnID:           g.lead.VulnID,
+		Aliases:          nonNil(v.Aliases),
+		CVSS:             v.CVSS,
+		CVSSSource:       v.CVSSSource,
+		CVSSScorer:       v.CVSSScorer,
+		EPSS:             v.EPSS,
+		EPSSPercentile:   v.EPSSPercentile,
+		KEV:              v.KEV != nil && *v.KEV,
+		KEVAddedAt:       v.KEVAddedAt,
+		Description:      v.Description,
+		URL:              cmpOr(g.lead.URL, v.URL),
+		Package:          pkg,
+		FixedIn:          fixed,
+		FixedInByVersion: g.fixes,
+		FixTargets:       g.targets,
+		UnfixedVersions:  nonNil(g.unfixed),
+		FixState:         state,
+		FirstSeen:        g.firstSeen,
+		Workloads:        g.workloads,
+		Promotion:        []model.PromotionHint{},
+		Source:           cmpOr(g.lead.Source, model.SourceUnknown),
+		Location:         g.lead.Location,
+		Suspect:          g.suspect,
+	}
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func cmpOr(s, def string) string {
@@ -390,12 +470,13 @@ func Summary(ds *model.Dataset, env string, findings []model.Finding) model.Summ
 		if f.Severity == model.High && len(f.FixedIn) > 0 && f.Exposure == model.ExposureInternet {
 			highFixNet[f.VulnID] = true
 		}
-		if f.Severity.Rank() >= model.High.Rank() {
-			for _, w := range f.Workloads {
-				affected[w.WorkloadRef.Key()] = true
-				if w.Exposure == model.ExposureInternet {
-					internet[w.WorkloadRef.Key()] = true
-				}
+		for _, w := range f.Workloads {
+			if w.Severity.Rank() < model.High.Rank() {
+				continue // less severe in the package of this one
+			}
+			affected[w.WorkloadRef.Key()] = true
+			if w.Exposure == model.ExposureInternet {
+				internet[w.WorkloadRef.Key()] = true
 			}
 		}
 	}
@@ -503,11 +584,11 @@ func WorkloadsFrom(ds *model.Dataset, env string, findings []model.Finding) []mo
 				vulns[k] = map[string]vulnInfo{}
 			}
 			v := vulns[k][f.VulnID]
-			if f.Severity.Rank() > v.sev.Rank() {
-				v.sev = f.Severity
+			if a.Severity.Rank() > v.sev.Rank() {
+				v.sev = a.Severity
 			}
 			v.kev = v.kev || f.KEV
-			v.fixable = v.fixable || len(f.FixedIn) > 0
+			v.fixable = v.fixable || slices.ContainsFunc(a.Versions, func(v string) bool { return len(f.FixedInByVersion[v]) > 0 })
 			vulns[k][f.VulnID] = v
 		}
 	}

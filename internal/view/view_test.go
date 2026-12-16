@@ -278,3 +278,83 @@ func TestKeepPromotions(t *testing.T) {
 		t.Error("an empty chain keeps every hint")
 	}
 }
+
+// Two images ship the same package in different versions, from different
+// releases of a distribution: each version keeps its own severity and fix.
+func TestFindingPerVersion(t *testing.T) {
+	old, recent := container("prod", "prod-1", "old"), container("prod", "prod-1", "recent")
+	old.Name, recent.Name = "legacy", "web"
+	openssl := func(version string, sev model.Severity, state, target string, fixed ...string) model.FindingRow {
+		return model.FindingRow{VulnID: "CVE-1", Pkg: model.Package{Name: "openssl", Version: version, Type: "deb", PURL: "pkg:deb/openssl@" + version},
+			Severity: sev, FixState: state, FixTarget: target, FixedIn: fixed, URL: "https://tracker.example/" + version, FirstSeen: time.Now()}
+	}
+	ds := &model.Dataset{
+		Containers: []model.Container{old, recent},
+		Findings: map[string][]model.FindingRow{
+			"old":    {openssl("1.1.1k-1", model.High, model.Fixed, "1.1.1n-0+deb11u5", "1.1.1n-0+deb11u5")},
+			"recent": {openssl("3.0.9-1", model.Low, model.Fixed, "3.0.11-1~deb12u2", "3.0.11-1~deb12u2")},
+		},
+		// What the CVE says of itself does not decide.
+		Vulns:       map[string]model.Vuln{"CVE-1": {ID: "CVE-1", Severity: model.Critical, KEV: ptr(false), CVSS: ptr(9.8), CVSSSource: model.ScoredByNVD, URL: "https://nvd.example"}},
+		ImageStatus: map[string]string{"old": "scanned", "recent": "scanned"},
+	}
+	fs := Findings(ds, "prod")
+	if len(fs) != 1 {
+		t.Fatalf("%d findings, want one to fix", len(fs))
+	}
+	f := fs[0]
+	if f.Severity != model.High || f.CVSSSource != model.ScoredByNVD || f.URL != "https://tracker.example/1.1.1k-1" {
+		t.Errorf("severity %s, scored by %s, advisory %s", f.Severity, f.CVSSSource, f.URL)
+	}
+	if f.Package.Version != "1.1.1k-1, 3.0.9-1" || f.FixTargets["1.1.1k-1"] != "1.1.1n-0+deb11u5" || f.FixTargets["3.0.9-1"] != "3.0.11-1~deb12u2" {
+		t.Errorf("versions %s, targets %v", f.Package.Version, f.FixTargets)
+	}
+	if len(f.FixedIn) != 2 || len(f.FixedInByVersion["3.0.9-1"]) != 1 || len(f.UnfixedVersions) != 0 || f.FixState != model.Fixed {
+		t.Errorf("fixed in %v, by version %v, not fixed %v, %s", f.FixedIn, f.FixedInByVersion, f.UnfixedVersions, f.FixState)
+	}
+	// Counted on each workload as severe as it is there.
+	for _, w := range Workloads(ds, "prod") {
+		want := map[string]model.Severity{"legacy": model.High, "web": model.Low}[w.Name]
+		if w.Counts[want] != 1 || w.Fixable != 1 {
+			t.Errorf("%s: %v, %d fixable, want one %s", w.Name, w.Counts, w.Fixable, want)
+		}
+	}
+	if s := Summary(ds, "prod", fs); s.WorkloadsAffected != 1 || s.BySeverity[model.High] != 1 {
+		t.Errorf("summary: %+v", s)
+	}
+
+	// No fix for one of them, which the distribution will not give.
+	ds.Findings["recent"] = []model.FindingRow{openssl("3.0.9-1", model.Low, model.WontFix, "")}
+	f = Findings(ds, "prod")[0]
+	if len(f.FixTargets) != 1 || len(f.UnfixedVersions) != 1 || f.UnfixedVersions[0] != "3.0.9-1" || f.FixState != model.Fixed {
+		t.Errorf("targets %v, not fixed %v, %s", f.FixTargets, f.UnfixedVersions, f.FixState)
+	}
+	for _, w := range Workloads(ds, "prod") {
+		if want := map[string]int{"legacy": 1, "web": 0}[w.Name]; w.Fixable != want {
+			t.Errorf("%s: %d fixable, want %d", w.Name, w.Fixable, want)
+		}
+	}
+	ds.Findings["old"] = nil
+	if f = Findings(ds, "prod")[0]; f.FixState != model.WontFix || f.Severity != model.Low {
+		t.Errorf("alone: %s, %s", f.FixState, f.Severity)
+	}
+	// A version without a fix yet says more than one that will not get any.
+	ds.Findings["old"] = []model.FindingRow{openssl("1.1.1k-1", model.High, model.NotFixed, "")}
+	if f = Findings(ds, "prod")[0]; f.FixState != model.NotFixed {
+		t.Errorf("not fixed and won't fix: %s", f.FixState)
+	}
+
+	// An exception on the severe one: what is left is as severe as the other.
+	ds.Exceptions = []model.Exception{{VulnID: "CVE-1", Package: "openssl", Workload: "legacy", Namespace: "orders", ExpiresAt: time.Now().Add(time.Hour)}}
+	if f = Findings(ds, "prod")[0]; f.Severity != model.Low || len(f.Workloads) != 1 || f.Exception != nil {
+		t.Errorf("partly excepted: %s on %+v", f.Severity, f.Workloads)
+	}
+}
+
+// A row stored before findings had their own severity and target.
+func TestFindingBeforeRematch(t *testing.T) {
+	f := findingByID(Findings(dataset(), "prod"), "CVE-1")
+	if f.Severity != model.Critical || f.FixTargets["1"] != "3.0.15" || f.Workloads[0].Severity != model.Critical {
+		t.Errorf("%s, targets %v", f.Severity, f.FixTargets)
+	}
+}

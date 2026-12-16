@@ -68,8 +68,27 @@ func historyDataset() *model.Dataset {
 	}
 }
 
+// rated gives the findings of an image a severity of their own.
+func rated(ds *model.Dataset, digest, vuln string, sev model.Severity) {
+	rows := ds.Findings[digest]
+	for i := range rows {
+		if rows[i].VulnID == vuln {
+			rows[i].Severity = sev
+		}
+	}
+}
+
 func TestCountFactsMatchesSummary(t *testing.T) {
 	ds := historyDataset()
+	// The same vulnerability, rated differently in the packages of two images:
+	// less in a covered one, and the other way round.
+	rated(ds, "api", "CVE-A", model.High)
+	rated(ds, "proxy", "CVE-B", model.Critical)
+	rated(ds, "web", "CVE-B", model.Low)
+	rated(ds, "backup", "CVE-F", model.Medium) // covered where it is critical
+	// And in two containers of one workload: the worst counts.
+	ds.Findings["proxy"] = append(ds.Findings["proxy"], model.FindingRow{VulnID: "CVE-K", Pkg: model.Package{Name: "curl", Version: "7.9", Type: "deb"}, Severity: model.Low})
+	rated(ds, "traefik3", "CVE-K", model.Critical)
 	type scope struct{ ns, wl, exp []string }
 	scopes := []scope{
 		{},
@@ -131,8 +150,8 @@ func TestCountFactsMatchesSummary(t *testing.T) {
 	if _, _, high, _ := CountFacts(in("ops")); high != 1 {
 		t.Errorf("ops: high with fix, internet = %d, want CVE-T", high)
 	}
-	if _, _, high, _ := CountFacts(in("edge", "ops")); high != 2 {
-		t.Errorf("edge and ops: high with fix, internet = %d, want CVE-B and CVE-K, not CVE-T", high)
+	if _, crit, high, _ := CountFacts(in("edge", "ops")); high != 0 || crit != 2 {
+		t.Errorf("edge and ops: high with fix, internet = %d, want none, not CVE-T; critical with fix = %d, want CVE-B and CVE-K", high, crit)
 	}
 }
 

@@ -14,15 +14,16 @@ import {
   SUSPECT_HINT,
 } from "../components/Badges";
 import { FindingDrawer, useFindingSelection } from "../components/FindingDrawer";
+import { NoFix } from "../components/FindingRow";
 import { Icon } from "../components/Icon";
 import { OutOfScope, ScopeHint } from "../components/ScopeBar";
 import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
 import { byPriority, findingKey, promotionEnvs, uniqueWorkloads } from "../lib/findings";
-import { absDate, compact, int, pct, plural, relTime, SEV_BG, SEV_LABEL, useNow } from "../lib/format";
+import { absDate, compact, int, pct, plural, relTime, scoredBy, SEV_BG, SEV_LABEL, useNow } from "../lib/format";
 import { isScoped } from "../lib/scope";
-import { fixTargets } from "../lib/versions";
+import { versionsByTarget } from "../lib/versions";
 
 const LIMIT = 1000;
 
@@ -45,6 +46,7 @@ function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; c
 function Row({ f, now, onOpen }: { f: Finding; now: number; onOpen: () => void }) {
   const workloads = uniqueWorkloads(f);
   const promo = promotionEnvs(f);
+  const targets = versionsByTarget(f);
   return (
     <tr
       onClick={onOpen}
@@ -78,17 +80,20 @@ function Row({ f, now, onOpen }: { f: Finding; now: number; onOpen: () => void }
       <td className="px-4 py-2.5 whitespace-nowrap">
         <SeverityBadge severity={f.severity} />
       </td>
-      <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums text-ink-2">{f.cvss == null ? "—" : f.cvss.toFixed(1)}</td>
+      <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums text-ink-2" title={scoredBy(f)}>
+        {f.cvss == null ? "—" : f.cvss.toFixed(1)}
+      </td>
       <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums text-ink-2">{pct(f.epss)}</td>
       <td className="px-4 py-2.5 font-mono text-[13px]">
         <span className="text-ink">{f.package.name}</span> <span className="text-ink-2">{f.package.version}</span>
       </td>
       <td className="px-4 py-2.5 font-mono text-[13px]">
-        {f.fixedIn.length > 0 ? (
-          <span className="font-semibold text-good-text">{fixTargets(f.package.version, f.fixedIn).join(" / ")}</span>
-        ) : (
-          <span className="font-sans text-xs text-muted">none</span>
-        )}
+        {targets.map(([versions, target]) => (
+          <div key={target}>
+            {target ? <span className="font-semibold text-good-text">{target}</span> : <NoFix f={f} />}
+            {targets.length > 1 && <span className="pl-1.5 font-sans text-xs text-muted">for {versions.join(", ")}</span>}
+          </div>
+        ))}
       </td>
       <td className="px-4 py-2.5 text-ink-2">
         {workloads.length > 0 && (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Exposure, Severity } from "../api/types";
+import type { Exposure, Finding, FixState, Severity } from "../api/types";
 
 export const SEV_LABEL: Record<Severity, string> = {
   Critical: "Critical",
@@ -20,6 +20,35 @@ export const EXPOSURE_LABEL: Record<Exposure, string> = {
 };
 
 export const EXPOSURE_RANK: Record<Exposure, number> = { internet: 0, internal: 1, none: 2 };
+
+/** Why there is no version to move to. */
+export const NO_FIX: Record<FixState, { label: string; hint: string }> = {
+  fixed: { label: "no fix", hint: "Other versions of this package have a fix, not this one" },
+  "not-fixed": { label: "no fix yet", hint: "No version fixes it yet" },
+  "wont-fix": { label: "won't fix", hint: "The distribution does not plan to fix it in this release" },
+  unknown: { label: "no known fix", hint: "The advisory does not say whether a version fixes it" },
+};
+
+/** Who gave the CVSS score, for a tooltip: "Scored by NVD". */
+export function scoredBy(f: Pick<Finding, "cvssSource" | "cvssScorer">): string | undefined {
+  const who = f.cvssScorer;
+  switch (f.cvssSource) {
+    case "assigner":
+      return `Scored by ${who ? `${who}, which assigned the CVE` : "the organization that assigned the CVE"}`;
+    case "nvd":
+      return "Scored by the NVD";
+    case "advisory":
+      return `Scored by ${who || "the advisory"}`;
+    case "enrichment":
+      return `Scored by ${who ? `${who}'s` : "an"} enrichment of CVE records: neither the assigner nor the NVD scored it`;
+  }
+}
+
+/** The same in two words, under the score. */
+export function scorer(f: Pick<Finding, "cvssSource" | "cvssScorer">): string {
+  if (f.cvssSource === "enrichment") return f.cvssScorer ? `${f.cvssScorer} enrichment` : "enrichment";
+  return f.cvssScorer || (f.cvssSource === "assigner" ? "CVE assigner" : "");
+}
 
 export const SEV_RANK: Record<Severity, number> = {
   Critical: 0,

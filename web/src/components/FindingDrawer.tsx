@@ -7,7 +7,7 @@ import { useEnv } from "../lib/env";
 import { exceptionScope, JUSTIFICATION_LABEL, SOURCE_LABEL } from "../lib/exceptions";
 import { findingKey, workloadPath } from "../lib/findings";
 import { cvePrompt, cveRepos } from "../lib/fixPrompt";
-import { absDate, day, ordinal, pct, relTime, shortDigest } from "../lib/format";
+import { absDate, day, ordinal, pct, relTime, scoredBy, scorer, shortDigest } from "../lib/format";
 import { ExperimentalBadge, ExposureBadge, IdentificationBadges, KevBadge, SeverityBadge, SUSPECT_HINT } from "./Badges";
 import { Drawer } from "./Drawer";
 import { COPY_BLOCKED, CopyButton, RepoChips, useCopy } from "./CopyButton";
@@ -148,6 +148,7 @@ export function FindingDrawer({
 }) {
   const { href, canEdit } = useEnv();
   const aliases = f.aliases.filter((a) => a !== f.vulnId);
+  const several = f.package.version.includes(", "); // then each container says its own
   const [form, setForm] = useState(false);
   // The exception just recorded from here (the list refresh may drop the finding).
   const [created, setCreated] = useState<Exception | null>(null);
@@ -240,7 +241,14 @@ export function FindingDrawer({
       )}
 
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="CVSS">{f.cvss == null ? "—" : f.cvss.toFixed(1)}</Stat>
+        <Stat label="CVSS">
+          <span title={scoredBy(f)}>
+            {f.cvss == null ? "—" : f.cvss.toFixed(1)}
+            {f.cvss != null && scorer(f) && (
+              <span className="block truncate text-xs font-normal text-muted">{scorer(f)}</span>
+            )}
+          </span>
+        </Stat>
         <Stat label="EPSS">{pct(f.epss)}</Stat>
         <Stat label="EPSS percentile">
           {f.epssPercentile == null ? "—" : ordinal(Math.round(f.epssPercentile * 100))}
@@ -295,13 +303,17 @@ export function FindingDrawer({
                   {w.namespace}/{w.name}
                 </Link>
                 <ExposureBadge exposure={w.exposure} className="self-center" />
+                {w.severity && w.severity !== f.severity && (
+                  <SeverityBadge severity={w.severity} className="self-center" />
+                )}
                 <span className="text-xs text-muted">
                   {w.kind} · {w.cluster} · container {w.container}
                 </span>
               </div>
               <div className="mt-0.5 font-mono text-xs break-all text-ink-2">{w.image}</div>
-              <div className="font-mono text-xs text-muted" title={w.digest}>
-                {shortDigest(w.digest)}
+              <div className="font-mono text-xs text-muted">
+                <span title={w.digest}>{shortDigest(w.digest)}</span>
+                {several && w.versions && ` · ${f.package.name} ${w.versions.join(", ")}`}
               </div>
             </li>
           ))}

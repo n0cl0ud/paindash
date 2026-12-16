@@ -4,9 +4,9 @@ import type { Finding } from "../api/types";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
 import { findingKey, promotionEnvs, uniqueWorkloads, workloadKey, workloadPath } from "../lib/findings";
-import { ageMs, pct, SEV_BG } from "../lib/format";
+import { ageMs, NO_FIX, pct, scoredBy, SEV_BG } from "../lib/format";
 import { useArrivals } from "../lib/useArrivals";
-import { fixTargets } from "../lib/versions";
+import { versionsByTarget } from "../lib/versions";
 import {
   ExceptionNote,
   ExposureBadge,
@@ -21,19 +21,35 @@ import {
 const VISIBLE_WORKLOADS = 3;
 const DAY = 86_400_000;
 
+/** "no fix yet", "won't fix"…, with the reason in the tooltip. */
+export function NoFix({ f, className }: { f: Finding; className?: string }) {
+  const { label, hint } = NO_FIX[f.fixState];
+  return (
+    <span className={cx("font-sans text-xs whitespace-nowrap text-muted", className)} title={hint}>
+      {label}
+    </span>
+  );
+}
+
+/** "openssl 1.5.0, 1.6.0 → 1.10.0 · 3.0.9 → 3.0.11": each installed version with its own fix. */
 export function FixVersion({ f }: { f: Finding }) {
   return (
     <span className="font-mono text-[13px]">
       <span className="text-ink">{f.package.name}</span>{" "}
-      <span className="text-ink-2">{f.package.version}</span>
-      {f.fixedIn.length > 0 ? (
-        <>
-          <span className="px-1.5 text-muted">→</span>
-          <span className="font-semibold text-good-text">{fixTargets(f.package.version, f.fixedIn).join(" / ")}</span>
-        </>
-      ) : (
-        <span className="pl-2 font-sans text-xs text-muted">no fix</span>
-      )}
+      {versionsByTarget(f).map(([versions, target], i) => (
+        <span key={target}>
+          {i > 0 && <span className="px-1.5 text-muted">·</span>}
+          <span className="text-ink-2">{versions.join(", ")}</span>
+          {target ? (
+            <>
+              <span className="px-1.5 text-muted">→</span>
+              <span className="font-semibold text-good-text">{target}</span>
+            </>
+          ) : (
+            <NoFix f={f} className="pl-2" />
+          )}
+        </span>
+      ))}
     </span>
   );
 }
@@ -72,7 +88,7 @@ function FindingRow({ f, fresh, onOpen }: { f: Finding; fresh: boolean; onOpen: 
         </button>
         {f.kev && <KevBadge addedAt={f.kevAddedAt} />}
         <SeverityBadge severity={f.severity} />
-        <span className="text-xs text-muted">
+        <span className="text-xs text-muted" title={scoredBy(f)}>
           CVSS <span className="font-medium tabular-nums text-ink-2">{f.cvss == null ? "—" : f.cvss.toFixed(1)}</span>
         </span>
         <span className="text-xs text-muted">

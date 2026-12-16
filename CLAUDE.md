@@ -76,8 +76,10 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
   Workload pages request a workload-scoped view (`wl=ns/name`) so versions and locations are its own.
 - **Promotion hints** are filtered server-side to earlier envs of `PAINDASH_PROMOTION`
   (`view.KeepPromotions`); the UI never re-filters.
-- **Fixed versions**: show the lowest fix above the installed version of its release line
-  (`web/src/lib/versions.ts`), never the first entry of `fixedIn`.
+- **Fixed versions**: show the lowest fix above each installed version (`fixTargets`, from the API),
+  never the first entry of `fixedIn`.
+- **Severity** belongs to a finding row, not to the CVE: distributions rate the same CVE differently.
+  Use `AffectedContainer.Severity` for what a workload has, `Finding.Severity` for the worst of them.
 - **Counts are distinct vulns per env**: a KEV already present elsewhere in the env does not move
   the KEV tile when another workload gets it.
 - **Exceptions** match vuln + package name (any version), optionally a namespace or workload, in

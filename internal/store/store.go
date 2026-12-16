@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -417,17 +418,20 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 		gz = buf.Bytes()
 	}
 
-	vulns := map[string]model.Vuln{}
+	vulns := map[string]model.Vuln{} // with the worst severity on this image
 	type fkey struct{ vuln, purl string }
 	news := map[fkey]model.Match{}
 	for _, m := range matches {
-		vulns[m.Vuln.ID] = m.Vuln
+		v := m.Vuln
+		if o, ok := vulns[v.ID]; ok && o.Severity.Rank() > v.Severity.Rank() {
+			v.Severity = o.Severity
+		}
+		vulns[v.ID] = v
 		news[fkey{m.Vuln.ID, m.Pkg.PURL}] = m
 	}
-	ids := make([]string, 0, len(vulns))
-	for id := range vulns {
-		ids = append(ids, id)
-	}
+	// In the same order for every image: the ones saved at the same time lock
+	// the vulnerabilities they share in turn, instead of each other.
+	ids := slices.Sorted(maps.Keys(vulns))
 
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM images WHERE digest = $1 FOR UPDATE`, digest); err != nil {
@@ -471,16 +475,28 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 		}
 
 		b := &pgx.Batch{}
-		for _, v := range vulns {
-			b.Queue(`INSERT INTO vulns (id, aliases, severity, cvss, epss, epss_percentile, kev, kev_added, description, url)
-				VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, false), $8, $9, $10)
+		for _, id := range ids {
+			v := vulns[id]
+			// Images matched against the same DB can know a vulnerability by
+			// different records: the better-placed scorer stays and the aliases
+			// add up, so that the row does not depend on the order of the scans.
+			b.Queue(`INSERT INTO vulns (id, aliases, severity, cvss, epss, epss_percentile, kev, kev_added, description, url, cvss_source, cvss_scorer, db_built_at)
+				VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, false), $8, $9, $10, $11, $12, $13)
 				ON CONFLICT (id) DO UPDATE SET
-					aliases = excluded.aliases, severity = excluded.severity, cvss = excluded.cvss,
-					description = excluded.description, url = excluded.url,
+					aliases = CASE WHEN vulns.db_built_at = excluded.db_built_at
+						THEN ARRAY(SELECT DISTINCT a FROM unnest(vulns.aliases || excluded.aliases) AS a ORDER BY a) ELSE excluded.aliases END,
+					severity = excluded.severity,
+					(cvss, cvss_source, cvss_scorer) = (SELECT c.cvss, c.source, c.scorer FROM (VALUES
+						(1, excluded.cvss, excluded.cvss_source, excluded.cvss_scorer, true),
+						(2, vulns.cvss, vulns.cvss_source, vulns.cvss_scorer, vulns.db_built_at = excluded.db_built_at)) AS c (n, cvss, source, scorer, current)
+						WHERE c.current ORDER BY COALESCE(array_position($14::text[], c.source), 0) DESC, c.n LIMIT 1),
+					description = CASE WHEN excluded.description = '' THEN vulns.description ELSE excluded.description END,
+					url = excluded.url,
 					epss = COALESCE($5, vulns.epss), epss_percentile = COALESCE($6, vulns.epss_percentile),
 					kev = vulns.kev OR COALESCE($7, false), kev_added = COALESCE(vulns.kev_added, $8),
-					updated_at = now()`,
-				v.ID, nonNil(v.Aliases), string(v.Severity), v.CVSS, v.EPSS, v.EPSSPercentile, v.KEV, v.KEVAddedAt, v.Description, v.URL)
+					db_built_at = excluded.db_built_at, updated_at = now()`,
+				v.ID, nonNil(v.Aliases), string(v.Severity), v.CVSS, v.EPSS, v.EPSSPercentile, v.KEV, v.KEVAddedAt, v.Description, v.URL,
+				v.CVSSSource, v.CVSSScorer, nullTime(dbBuilt), model.Scorers)
 			if v.KEV != nil && *v.KEV {
 				if was, known := wasKEV[v.ID]; known && !was {
 					ch.NewKEV = append(ch.NewKEV, v.ID)
@@ -493,13 +509,16 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 			}
 		}
 		for k, m := range news {
-			b.Queue(`INSERT INTO findings (digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, source, location)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			b.Queue(`INSERT INTO findings (digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, source, location, severity, fix_state, fix_target, url)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 				ON CONFLICT (digest, vuln_id, purl) DO UPDATE SET
 					pkg_name = excluded.pkg_name, pkg_version = excluded.pkg_version,
 					pkg_type = excluded.pkg_type, fixed_in = excluded.fixed_in,
-					source = excluded.source, location = excluded.location`,
-				digest, k.vuln, m.Pkg.Name, m.Pkg.Version, m.Pkg.Type, k.purl, nonNil(m.FixedIn), m.Source, m.Location)
+					source = excluded.source, location = excluded.location,
+					severity = excluded.severity, fix_state = excluded.fix_state,
+					fix_target = excluded.fix_target, url = excluded.url`,
+				digest, k.vuln, m.Pkg.Name, m.Pkg.Version, m.Pkg.Type, k.purl, nonNil(m.FixedIn), m.Source, m.Location,
+				string(m.Vuln.Severity), m.FixState, m.FixTarget, m.Vuln.URL)
 		}
 		b.Queue(`UPDATE images SET status = 'scanned', error = NULL, retry_at = NULL,
 				sbom = COALESCE($2, sbom), sbom_at = CASE WHEN $2::bytea IS NULL THEN sbom_at ELSE now() END,
@@ -525,7 +544,7 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 			if err != nil {
 				return err
 			}
-			ch.Removed, err = pgx.CollectRows(rows, scanVulnRef)
+			ch.Removed, err = vulnRefs(rows)
 			return err
 		}
 		return nil
@@ -536,20 +555,44 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, mat
 	return ch, err
 }
 
-func scanVulnRef(row pgx.CollectableRow) (model.VulnRef, error) {
-	var v model.VulnRef
-	var sev string
-	err := row.Scan(&v.ID, &sev, &v.KEV)
-	v.Severity = model.Severity(sev)
-	return v, err
+// vulnRefs reads (id, severity, kev) rows. A vulnerability can have several,
+// one per package: its worst severity counts.
+func vulnRefs(rows pgx.Rows) ([]model.VulnRef, error) {
+	defer rows.Close()
+	var out []model.VulnRef
+	at := map[string]int{}
+	for rows.Next() {
+		var v model.VulnRef
+		var sev string
+		if err := rows.Scan(&v.ID, &sev, &v.KEV); err != nil {
+			return nil, err
+		}
+		v.Severity = model.ParseSeverity(sev)
+		i, ok := at[v.ID]
+		switch {
+		case !ok:
+			at[v.ID] = len(out)
+			out = append(out, v)
+		case v.Severity.Rank() > out[i].Severity.Rank():
+			out[i].Severity = v.Severity
+		}
+	}
+	return out, rows.Err()
 }
 
+// findingSeverity is the severity of a finding f, or of its vulnerability v
+// when the image has not been matched since findings have their own.
+const findingSeverity = `COALESCE(NULLIF(f.severity, ''), v.severity)`
+
+// VulnRefs describes vulnerabilities, with their worst severity among the
+// running images.
 func (s *Store) VulnRefs(ctx context.Context, ids []string) (map[string]model.VulnRef, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, severity, kev FROM vulns WHERE id = ANY($1)`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT v.id, `+findingSeverity+`, v.kev FROM vulns v
+		LEFT JOIN findings f ON f.vuln_id = v.id AND f.digest IN (SELECT digest FROM containers) WHERE v.id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
-	refs, err := pgx.CollectRows(rows, scanVulnRef)
+	refs, err := vulnRefs(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -572,11 +615,11 @@ func (s *Store) DeployedBefore(ctx context.Context, c model.Container) (bool, er
 
 // ImageVulns lists the distinct vulns of a scanned image.
 func (s *Store) ImageVulns(ctx context.Context, digest string) ([]model.VulnRef, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT v.id, v.severity, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id WHERE f.digest = $1`, digest)
+	rows, err := s.pool.Query(ctx, `SELECT v.id, `+findingSeverity+`, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id WHERE f.digest = $1`, digest)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanVulnRef)
+	return vulnRefs(rows)
 }
 
 // CompareImages diffs the vulns of two images. ok is false unless both are scanned.
@@ -585,20 +628,20 @@ func (s *Store) CompareImages(ctx context.Context, oldDigest, newDigest string) 
 	if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM images WHERE digest IN ($1, $2) AND status = 'scanned'`, oldDigest, newDigest).Scan(&scanned); err != nil || scanned != 2 {
 		return nil, nil, false, err
 	}
-	const q = `SELECT DISTINCT v.id, v.severity, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id
+	const q = `SELECT v.id, ` + findingSeverity + `, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id
 		WHERE f.digest = $1 AND f.vuln_id NOT IN (SELECT vuln_id FROM findings WHERE digest = $2)`
 	rows, err := s.pool.Query(ctx, q, newDigest, oldDigest)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if added, err = pgx.CollectRows(rows, scanVulnRef); err != nil {
+	if added, err = vulnRefs(rows); err != nil {
 		return nil, nil, false, err
 	}
 	rows, err = s.pool.Query(ctx, q, oldDigest, newDigest)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	removed, err = pgx.CollectRows(rows, scanVulnRef)
+	removed, err = vulnRefs(rows)
 	return added, removed, err == nil, err
 }
 
@@ -1043,7 +1086,10 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // read-only
 
-	rows, err := tx.Query(ctx, `SELECT `+containerCols+` FROM containers c JOIN images i USING (digest)`)
+	// In a fixed order: the views that keep one of several do not change when
+	// nothing did.
+	rows, err := tx.Query(ctx, `SELECT `+containerCols+` FROM containers c JOIN images i USING (digest)
+		ORDER BY c.cluster, c.namespace, c.kind, c.name, c.container, c.digest`)
 	if err != nil {
 		return nil, err
 	}
@@ -1051,16 +1097,21 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 		return nil, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, first_seen, source, location
+	rows, err = tx.Query(ctx, `SELECT digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, first_seen, source, location,
+			severity, fix_state, fix_target, url
 		FROM findings WHERE digest IN (SELECT digest FROM containers)`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var digest string
+		var digest, sev string
 		var f model.FindingRow
-		if err := rows.Scan(&digest, &f.VulnID, &f.Pkg.Name, &f.Pkg.Version, &f.Pkg.Type, &f.Pkg.PURL, &f.FixedIn, &f.FirstSeen, &f.Source, &f.Location); err != nil {
+		if err := rows.Scan(&digest, &f.VulnID, &f.Pkg.Name, &f.Pkg.Version, &f.Pkg.Type, &f.Pkg.PURL, &f.FixedIn, &f.FirstSeen, &f.Source, &f.Location,
+			&sev, &f.FixState, &f.FixTarget, &f.URL); err != nil {
 			return nil, err
+		}
+		if sev != "" {
+			f.Severity = model.ParseSeverity(sev)
 		}
 		ds.Findings[digest] = append(ds.Findings[digest], f)
 	}
@@ -1068,7 +1119,7 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 		return nil, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT id, aliases, severity, cvss, epss, epss_percentile, kev, kev_added, description, url
+	rows, err = tx.Query(ctx, `SELECT id, aliases, severity, cvss, cvss_source, cvss_scorer, epss, epss_percentile, kev, kev_added, description, url
 		FROM vulns WHERE id IN (SELECT vuln_id FROM findings WHERE digest IN (SELECT digest FROM containers))`)
 	if err != nil {
 		return nil, err
@@ -1077,7 +1128,7 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 		var v model.Vuln
 		var sev string
 		var kev bool
-		if err := rows.Scan(&v.ID, &v.Aliases, &sev, &v.CVSS, &v.EPSS, &v.EPSSPercentile, &kev, &v.KEVAddedAt, &v.Description, &v.URL); err != nil {
+		if err := rows.Scan(&v.ID, &v.Aliases, &sev, &v.CVSS, &v.CVSSSource, &v.CVSSScorer, &v.EPSS, &v.EPSSPercentile, &kev, &v.KEVAddedAt, &v.Description, &v.URL); err != nil {
 			return nil, err
 		}
 		v.Severity, v.KEV = model.Severity(sev), &kev

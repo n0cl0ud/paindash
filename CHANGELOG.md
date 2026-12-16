@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Severity per match:** a distribution's rating now only applies to its own packages. Elsewhere the
+  score given by the organization that assigned the CVE decides, when there is one. It used to be the
+  severity of whichever image was matched last, so the counts moved during each rematch. **Critical
+  and high counts change once at the upgrade**, mostly down.
+- CVSS: the score of the assigner, then the NVD's, then the advisory's, then CISA's enrichment,
+  instead of the highest of all; the UI says who gave it.
+- Fixes per installed version: the fix of one distribution release is no longer offered to a package
+  of another. Findings without a fix say whether one is expected ("no fix yet"), excluded ("won't fix")
+  or unknown.
+- Fix: two images saved at the same time could block each other in the database and lose a scan.
+
 ## 0.1.3
 
 A maintenance and hardening release: patched dependencies, stricter sign-in, and a build that is

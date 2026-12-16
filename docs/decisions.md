@@ -103,15 +103,26 @@ EndpointSlices (by pod name, host network pods included) and Endpoints (by IP, w
 slice name shared by two long Service names gets the widest of their levels.
 
 ### 14. Fixed version of the installed release line
-**Decision.** Show, for each installed version, the lowest fixed version above it.
+**Decision.** Show, for each installed version, the lowest fixed version above it, from its own match.
 **Why.** Advisories list one fix per release line (e.g. 1.10.28, 2.2.28, 2.9.8); the first one of
-the list can be a downgrade.
+the list can be a downgrade. Two releases of a distribution fix the same package in versions of
+their own.
 
 ### 15. Promotion along a configured chain
 **Decision.** `PAINDASH_PROMOTION` (default dev, test, prod). "Already fixed in X → promote" only
 suggests images from earlier envs, filtered server-side.
 **Why.** An image from a later env without the vuln is usually older: suggesting it would be a
 rollback.
+
+### 23. Severity per match, score by who gave it
+**Decision.** Keep the severity on each finding: the distribution's for its own packages, elsewhere the
+score of the organization that assigned the CVE, then what the advisory says. Keep one CVSS score per
+CVE, from the best-placed scorer (assigner, NVD, advisory database, enrichment), and show who gave it.
+**Why.** One severity per CVE was the one of the image matched last: the counts moved during each
+rematch. The highest score of any scorer let the bulk enrichment of CVE records, which knows nothing of
+the product, override the people who do.
+**Implies.** The same CVE can have two severities in one environment. A finding shows the worst of its
+workloads; counts per workload use their own.
 
 ## Exceptions and security
 

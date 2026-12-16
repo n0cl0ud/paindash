@@ -3,7 +3,9 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,6 +151,87 @@ func TestSaveMatches(t *testing.T) {
 	}
 	if !seen(first).Equal(seen(second)) {
 		t.Error("a finding that stays changed its first_seen")
+	}
+}
+
+// Distributions rate the same CVE differently: each image keeps its own
+// severity and advisory, whichever is matched last, and what the images share
+// does not depend on the order either.
+func TestSeverityPerImage(t *testing.T) {
+	ctx := context.Background()
+	build := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	score := func(v float64) *float64 { return &v }
+	debian := model.Match{Pkg: model.Package{Name: "zlib", Version: "1.2", Type: "deb", PURL: "pkg:deb/zlib@1.2"}, FixState: model.WontFix,
+		Vuln: model.Vuln{ID: "CVE-1", Severity: model.Negligible, CVSS: score(9.8), CVSSSource: model.ScoredByEnrichment, CVSSScorer: "CISA", URL: "https://debian.example"}}
+	library := model.Match{Pkg: model.Package{Name: "zlib-ng", Version: "2.0", Type: "npm", PURL: "pkg:npm/zlib-ng@2.0"}, FixState: model.Fixed, FixedIn: []string{"2.1"}, FixTarget: "2.1",
+		Vuln: model.Vuln{ID: "CVE-1", Aliases: []string{"GHSA-1"}, Severity: model.Critical, CVSS: score(9.1), CVSSSource: model.ScoredByAssigner, CVSSScorer: "vendor.example", URL: "https://github.example"}}
+	for _, order := range [][]string{{"sha256:debian", "sha256:library"}, {"sha256:library", "sha256:debian"}} {
+		st := storetest.Open(t)
+		apply(t, st, []model.Container{container("prod", "debian", "sha256:debian"), container("prod", "library", "sha256:library")}, nil)
+		save := func(built time.Time, digest string) {
+			t.Helper()
+			m := map[string]model.Match{"sha256:debian": debian, "sha256:library": library}[digest]
+			if _, err := st.SaveMatches(ctx, digest, nil, []model.Match{m}, built); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, d := range order {
+			save(build, d)
+		}
+		ds, err := st.Dataset(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for digest, want := range map[string]model.Match{"sha256:debian": debian, "sha256:library": library} {
+			f := ds.Findings[digest][0]
+			if f.Severity != want.Vuln.Severity || f.URL != want.Vuln.URL || f.FixState != want.FixState || f.FixTarget != want.FixTarget {
+				t.Errorf("%v: %s: %+v", order, digest, f)
+			}
+			if refs, err := st.ImageVulns(ctx, digest); err != nil || len(refs) != 1 || refs[0].Severity != want.Vuln.Severity {
+				t.Errorf("%v: refs of %s: %+v %v", order, digest, refs, err)
+			}
+		}
+		if v := ds.Vulns["CVE-1"]; *v.CVSS != 9.1 || v.CVSSSource != model.ScoredByAssigner || v.CVSSScorer != "vendor.example" || !slices.Equal(v.Aliases, []string{"GHSA-1"}) {
+			t.Errorf("%v: shared: %v %s %s %v", order, *v.CVSS, v.CVSSSource, v.CVSSScorer, v.Aliases)
+		}
+		if refs, err := st.VulnRefs(ctx, []string{"CVE-1"}); err != nil || refs["CVE-1"].Severity != model.Critical {
+			t.Errorf("%v: worst of the running images: %+v %v", order, refs, err)
+		}
+		if added, removed, ok, err := st.CompareImages(ctx, "sha256:debian", "sha256:library"); err != nil || !ok || len(added)+len(removed) != 0 {
+			t.Errorf("%v: compare: %v %v %v %v", order, added, removed, ok, err)
+		}
+
+		// A newer DB withdrew the assigner's score: what it says replaces it.
+		save(build.Add(24*time.Hour), "sha256:debian")
+		if ds, err = st.Dataset(ctx); err != nil || ds.Vulns["CVE-1"].CVSSSource != model.ScoredByEnrichment || len(ds.Vulns["CVE-1"].Aliases) != 0 {
+			t.Errorf("%v: a newer DB: %+v %v", order, ds.Vulns["CVE-1"], err)
+		}
+	}
+}
+
+// Images saved at the same time share most of their vulnerabilities.
+func TestConcurrentSaves(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	var matches []model.Match
+	for i := range 300 {
+		id := fmt.Sprintf("CVE-%04d", i)
+		matches = append(matches, model.Match{Vuln: model.Vuln{ID: id, Severity: model.Low}, Pkg: model.Package{Name: "p", Version: "1", PURL: "pkg:deb/p@1"}})
+	}
+	var cs []model.Container
+	for i := range 4 {
+		cs = append(cs, container("prod", fmt.Sprint("app", i), fmt.Sprint("sha256:", i)))
+	}
+	apply(t, st, cs, nil)
+	var wg sync.WaitGroup
+	for range 3 {
+		for _, c := range cs {
+			wg.Go(func() {
+				if _, err := st.SaveMatches(ctx, c.Digest, nil, matches, time.Now()); err != nil {
+					t.Error(err) // a deadlock, as when each one locks them in its own order
+				}
+			})
+		}
+		wg.Wait()
 	}
 }
 
