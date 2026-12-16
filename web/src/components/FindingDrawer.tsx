@@ -274,6 +274,28 @@ export function FindingDrawer({
         </p>
       </Section>
 
+      {f.package.type === "go-module" && f.source === "build-info" && (
+        <Section title="Vulnerable functions linked">
+          {f.symbols.length > 0 ? (
+            <>
+              <ul className="space-y-0.5 font-mono text-xs break-all text-ink-2">
+                {f.symbols.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ul>
+              {f.symbolCount > f.symbols.length && (
+                <p className="mt-1 text-xs text-muted">and {f.symbolCount - f.symbols.length} more</p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-muted">
+              Not known: matched by the version of the module alone. The advisory names no function, or the binary has
+              none of this module.
+            </p>
+          )}
+        </Section>
+      )}
+
       <Section title="References">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {f.url && (

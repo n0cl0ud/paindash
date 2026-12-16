@@ -18,6 +18,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -370,6 +371,43 @@ func (s *Store) SBOM(ctx context.Context, digest string) ([]byte, error) {
 	return io.ReadAll(r)
 }
 
+// FoundIn returns the ones of vulns that at least one of the images has.
+func (s *Store) FoundIn(ctx context.Context, digests, vulns []string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT vuln_id FROM findings WHERE digest = ANY($1) AND vuln_id = ANY($2)`, digests, vulns)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// OutdatedSBOM returns a running image whose SBOM was made before version, if
+// any, starting with priorityEnv. held are the ones to leave alone.
+func (s *Store) OutdatedSBOM(ctx context.Context, version int, priorityEnv string, held []string) (digest, ref string, ok bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT digest, ref FROM images i
+		WHERE status = 'scanned' AND sbom IS NOT NULL AND sbom_version < $1
+		  AND (retry_at IS NULL OR retry_at <= now()) AND digest <> ALL($2)
+		  AND EXISTS (SELECT 1 FROM containers c WHERE c.digest = i.digest)
+		ORDER BY EXISTS (SELECT 1 FROM containers c WHERE c.digest = i.digest AND c.env = $3) DESC, first_seen, digest
+		LIMIT 1`, version, nonNil(held), priorityEnv).Scan(&digest, &ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return digest, ref, err == nil, err
+}
+
+// SetSBOMVersion records which version made the stored SBOM of an image, or
+// found that it lacks nothing.
+func (s *Store) SetSBOMVersion(ctx context.Context, digest string, version int) error {
+	_, err := s.pool.Exec(ctx, `UPDATE images SET sbom_version = $2 WHERE digest = $1`, digest, version)
+	return err
+}
+
+// DelaySBOM leaves the outdated SBOM of a scanned image alone for a while.
+func (s *Store) DelaySBOM(ctx context.Context, digest string, d time.Duration) error {
+	_, err := s.pool.Exec(ctx, `UPDATE images SET retry_at = now() + $2 WHERE digest = $1 AND status = 'scanned'`, digest, d)
+	return err
+}
+
 // ProvenanceMissing lists the images with an SBOM whose labels were never read.
 func (s *Store) ProvenanceMissing(ctx context.Context) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT digest FROM images WHERE sbom IS NOT NULL AND source IS NULL`)
@@ -427,7 +465,9 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 			v.Severity = o.Severity
 		}
 		vulns[v.ID] = v
-		news[fkey{m.Vuln.ID, m.Pkg.PURL}] = m
+		k := fkey{m.Vuln.ID, m.Pkg.PURL}
+		m.Symbols = model.MergeSymbols(news[k].Symbols, m.Symbols) // the same package in two binaries
+		news[k] = m
 	}
 	// In the same order for every image: the ones saved at the same time lock
 	// the vulnerabilities they share in turn, instead of each other.
@@ -509,16 +549,16 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 			}
 		}
 		for k, m := range news {
-			b.Queue(`INSERT INTO findings (digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, source, location, severity, fix_state, fix_target, url)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			b.Queue(`INSERT INTO findings (digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, source, location, severity, fix_state, fix_target, url, symbols)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 				ON CONFLICT (digest, vuln_id, purl) DO UPDATE SET
 					pkg_name = excluded.pkg_name, pkg_version = excluded.pkg_version,
 					pkg_type = excluded.pkg_type, fixed_in = excluded.fixed_in,
 					source = excluded.source, location = excluded.location,
 					severity = excluded.severity, fix_state = excluded.fix_state,
-					fix_target = excluded.fix_target, url = excluded.url`,
+					fix_target = excluded.fix_target, url = excluded.url, symbols = excluded.symbols`,
 				digest, k.vuln, m.Pkg.Name, m.Pkg.Version, m.Pkg.Type, k.purl, nonNil(m.FixedIn), m.Source, m.Location,
-				string(m.Vuln.Severity), m.FixState, m.FixTarget, m.Vuln.URL)
+				string(m.Vuln.Severity), m.FixState, m.FixTarget, m.Vuln.URL, nonNil(m.Symbols))
 		}
 		b.Queue(`UPDATE images SET status = 'scanned', error = NULL, retry_at = NULL,
 				sbom = COALESCE($2, sbom), sbom_at = CASE WHEN $2::bytea IS NULL THEN sbom_at ELSE now() END,
@@ -1098,17 +1138,24 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 	}
 
 	rows, err = tx.Query(ctx, `SELECT digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, first_seen, source, location,
-			severity, fix_state, fix_target, url
-		FROM findings WHERE digest IN (SELECT digest FROM containers)`)
+			severity, fix_state, fix_target, url, array_to_string(symbols[1:$1], E'\n'), cardinality(symbols)
+		FROM findings WHERE digest IN (SELECT digest FROM containers)`, model.ShownSymbols)
 	if err != nil {
 		return nil, err
 	}
+	symbols := map[string][]string{} // the images that run the same binaries share them
 	for rows.Next() {
-		var digest, sev string
+		var digest, sev, syms string
 		var f model.FindingRow
 		if err := rows.Scan(&digest, &f.VulnID, &f.Pkg.Name, &f.Pkg.Version, &f.Pkg.Type, &f.Pkg.PURL, &f.FixedIn, &f.FirstSeen, &f.Source, &f.Location,
-			&sev, &f.FixState, &f.FixTarget, &f.URL); err != nil {
+			&sev, &f.FixState, &f.FixTarget, &f.URL, &syms, &f.SymbolCount); err != nil {
 			return nil, err
+		}
+		if f.SymbolCount > 0 {
+			if _, ok := symbols[syms]; !ok {
+				symbols[syms] = strings.Split(syms, "\n")
+			}
+			f.Symbols = symbols[syms]
 		}
 		if sev != "" {
 			f.Severity = model.ParseSeverity(sev)

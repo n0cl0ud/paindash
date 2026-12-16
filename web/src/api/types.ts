@@ -145,6 +145,11 @@ export interface Finding {
   promotion: PromotionHint[];
   source: FindingSource;
   location: string; // file the package was found in, e.g. "/traefik" or "/app/lib/x.jar"
+  // Go binaries: vulnerable functions they link ("net/http.Client.Do"), public
+  // ones first. symbolCount: how many in the binary that has the most. None:
+  // matched by the version of the module alone.
+  symbols: string[];
+  symbolCount: number;
   // The package is named like the image but its major version differs from the
   // image tag (e.g. "traefik 1.24.4" in traefik:v3.4.1): likely misidentified.
   suspect: boolean;

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -39,6 +40,10 @@ type Worker struct {
 
 	claims   sync.Mutex
 	scanning map[string]bool // digests claimed and not done with
+
+	// The images scanned again because their SBOM lacked something.
+	refreshing int // how many now
+	refreshed  map[string]store.ScanChange
 }
 
 func (w *Worker) wakeCh() chan struct{} {
@@ -128,12 +133,22 @@ func (w *Worker) claim(ctx context.Context) (digest, ref string, quiet, ok bool)
 		w.Log.Error("claim image", "err", err)
 	}
 	if ok {
-		if w.scanning == nil {
-			w.scanning = map[string]bool{}
-		}
-		w.scanning[digest] = true
+		w.hold(digest)
 	}
 	return digest, ref, quiet, ok
+}
+
+// hold reserves an image: one scan or rematch at a time. Call it with claims
+// locked.
+func (w *Worker) hold(digest string) bool {
+	if w.scanning[digest] {
+		return false
+	}
+	if w.scanning == nil {
+		w.scanning = map[string]bool{}
+	}
+	w.scanning[digest] = true
+	return true
 }
 
 func (w *Worker) unclaim(digest string) {
@@ -162,6 +177,9 @@ func (w *Worker) scanLoop(ctx context.Context) {
 		digest, ref, quiet, ok := w.claim(ctx)
 		if !ok {
 			w.requeueLost(ctx)
+			if w.refreshSBOM(ctx) {
+				continue
+			}
 			select {
 			case <-ctx.Done():
 			case <-w.wakeCh():
@@ -175,17 +193,32 @@ func (w *Worker) scanLoop(ctx context.Context) {
 }
 
 func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) {
+	if _, err := w.scan(ctx, digest, ref); err != nil {
+		w.Log.Warn("scan failed", "ref", ref, "err", err)
+		w.failScan(ctx, digest, ref, err.Error(), quiet)
+		return
+	}
+	if quiet {
+		w.checkInitialDone(ctx)
+		return
+	}
+	w.announceScan(ctx, digest)
+}
+
+// errNotSaved is what readers see: the cause stays in the log.
+var errNotSaved = errors.New("the results could not be saved (see paindash's log)")
+
+// scan makes the SBOM of an image, matches it and saves the results.
+func (w *Worker) scan(ctx context.Context, digest, ref string) (ch store.ScanChange, err error) {
 	start := time.Now()
 	log := w.Log.With("ref", ref)
 	sbom, err := w.Scanner.SBOM(ctx, ref)
-	var res scan.Result
-	if err == nil {
-		res, err = w.Scanner.Match(ctx, sbom)
-	}
 	if err != nil {
-		log.Warn("scan failed", "err", err)
-		w.failScan(ctx, digest, ref, err.Error(), quiet)
-		return
+		return ch, err
+	}
+	res, err := w.Scanner.Match(ctx, sbom)
+	if err != nil {
+		return ch, err
 	}
 	if res.DBBuilt.IsZero() { // not in grype's output: the DB in use
 		res.DBBuilt, _ = w.Store.StateTime(ctx, store.StateVulnDBBuilt)
@@ -194,22 +227,89 @@ func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) 
 	if err := w.Store.SetProvenance(ctx, map[string]store.Provenance{digest: {Source: src, Revision: rev}}); err != nil {
 		log.Warn("save provenance", "err", err)
 	}
-	if _, err := w.Store.SaveMatches(ctx, digest, sbom, res); err != nil {
-		// The cause stays in the log: readers see this message.
+	if ch, err = w.Store.SaveMatches(ctx, digest, sbom, res); err != nil {
 		log.Error("save scan", "err", err)
-		w.failScan(ctx, digest, ref, "the results could not be saved (see paindash's log)", quiet)
-		return
+		return ch, errNotSaved
+	}
+	if err := w.Store.SetSBOMVersion(ctx, digest, scan.SBOMVersion); err != nil {
+		log.Warn("save sbom version", "err", err)
 	}
 	if w.Enricher != nil {
 		w.Enricher.Apply(ctx, vulnIDs(res.Matches))
 	}
 	log.Info("image scanned", "matches", len(res.Matches), "took", time.Since(start).Round(time.Millisecond).String())
 	w.Hub.Invalidate(model.AllEnvs)
-	if quiet {
-		w.checkInitialDone(ctx)
-		return
+	return ch, nil
+}
+
+// refreshSBOM scans again an image whose stored SBOM lacks something the
+// matching uses (scan.SBOMVersion), when none is waiting for its first scan.
+// It is quiet: the image stays scanned meanwhile, with what it has if the scan
+// fails, and one event tells what changed when the last one is done. It
+// returns false when there is nothing left to do for now.
+func (w *Worker) refreshSBOM(ctx context.Context) bool {
+	w.claims.Lock()
+	digest, ref, ok, err := w.Store.OutdatedSBOM(ctx, scan.SBOMVersion, w.PriorityEnv, slices.Collect(maps.Keys(w.scanning)))
+	if err != nil && ctx.Err() == nil {
+		w.Log.Warn("outdated sboms", "err", err)
 	}
-	w.announceScan(ctx, digest)
+	if !ok {
+		var done map[string]store.ScanChange
+		if w.refreshing == 0 {
+			done, w.refreshed = w.refreshed, nil
+		}
+		w.claims.Unlock()
+		if len(done) > 0 {
+			w.announceRefresh(ctx, done)
+		}
+		return false
+	}
+	w.hold(digest)
+	w.refreshing++
+	w.claims.Unlock()
+
+	ch, again, err := w.refresh(ctx, digest, ref)
+	if err != nil && ctx.Err() == nil {
+		w.Log.Warn("scan again: kept the previous results", "ref", ref, "err", err)
+		if err := w.Store.DelaySBOM(ctx, digest, retryEvery); err != nil {
+			w.Log.Warn("delay sbom", "err", err)
+		}
+	}
+
+	w.claims.Lock()
+	defer w.claims.Unlock()
+	delete(w.scanning, digest)
+	w.refreshing--
+	if again && err == nil {
+		if w.refreshed == nil {
+			w.refreshed = map[string]store.ScanChange{}
+		}
+		w.refreshed[digest] = ch
+	}
+	return true
+}
+
+// refresh scans an image again if its SBOM is one that lacks something.
+func (w *Worker) refresh(ctx context.Context, digest, ref string) (ch store.ScanChange, again bool, err error) {
+	sbom, err := w.Store.SBOM(ctx, digest)
+	if err != nil {
+		return ch, false, err
+	}
+	if !scan.Outdated(sbom) {
+		return ch, false, w.Store.SetSBOMVersion(ctx, digest, scan.SBOMVersion)
+	}
+	ch, err = w.scan(ctx, digest, ref)
+	return ch, true, err
+}
+
+func (w *Worker) announceRefresh(ctx context.Context, changes map[string]store.ScanChange) {
+	const title = "Go binaries scanned again for the functions they link"
+	if err := w.announceChanges(ctx, changes, title, title); err != nil {
+		w.Log.Warn("announce the images scanned again", "err", err)
+	}
+	w.Emit.Emit(ctx, model.LiveEvent{Env: model.AllEnvs, Type: model.EventScanCompleted,
+		Title: fmt.Sprintf("%s: %s", title, plural(len(changes), "image", "images"))})
+	w.Log.Info("outdated sboms done", "images", len(changes))
 }
 
 // failScan records a failed attempt: the image goes back in the queue, or is
@@ -373,6 +473,13 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
+			w.claims.Lock()
+			ok := w.hold(d)
+			w.claims.Unlock()
+			if !ok {
+				return // being scanned again: the next check takes it if it was matched too early
+			}
+			defer w.unclaim(d)
 			sbom, err := w.Store.SBOM(ctx, d)
 			if err != nil {
 				w.Log.Warn("rematch: load sbom", "digest", d, "err", err)
@@ -396,6 +503,32 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 	}
 	wg.Wait()
 
+	err = w.announceChanges(ctx, changes,
+		cond(rules, "Matching rules updated", "New CVEs published"),
+		cond(rules, "Matching rules updated (false positives removed)", "CVE DB updated"))
+	if err != nil {
+		return err
+	}
+	switch {
+	case rules:
+		w.Emit.Emit(ctx, model.LiveEvent{
+			Env: model.AllEnvs, Type: model.EventScanCompleted,
+			Title: fmt.Sprintf("Matching rules updated: %s rematched", plural(len(changes), "image", "images")),
+		})
+	case updated:
+		w.Emit.Emit(ctx, model.LiveEvent{
+			Env: model.AllEnvs, Type: model.EventDBUpdated,
+			Title: fmt.Sprintf("Vulnerability DB updated (built %s UTC), %s rematched", built.UTC().Format("Jan 2 15:04"), plural(len(changes), "image", "images")),
+		})
+	}
+	w.Log.Info("rematch done", "images", len(changes), "failed", len(digests)-len(changes), "took", time.Since(start).Round(time.Second).String())
+	return nil
+}
+
+// announceChanges tells, for each env, what matching its images again changed:
+// the vulnerabilities that appeared (after the title added), else the ones
+// that are gone (after removed).
+func (w *Worker) announceChanges(ctx context.Context, changes map[string]store.ScanChange, addedTitle, removedTitle string) error {
 	var newIDs []string
 	newKEV := map[string]bool{}
 	for _, ch := range changes {
@@ -431,6 +564,19 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 				removed[v.ID] = v
 			}
 		}
+		if len(removed) > 0 { // gone from an image, maybe not from the env
+			var digests []string
+			for _, c := range cs {
+				digests = append(digests, c.Digest)
+			}
+			left, err := w.Store.FoundIn(ctx, digests, slices.Collect(maps.Keys(removed)))
+			if err != nil {
+				return err
+			}
+			for _, id := range left {
+				delete(removed, id)
+			}
+		}
 		addList := make([]model.VulnRef, 0, len(added))
 		for _, v := range added {
 			addList = append(addList, v)
@@ -439,7 +585,7 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 		case len(added) > 0:
 			w.Emit.Emit(ctx, model.LiveEvent{
 				Env: env, Cluster: cs[0].Cluster, Type: model.EventVulnsNew,
-				Title: fmt.Sprintf("%s: %s on %s (%s)", cond(rules, "Matching rules updated", "New CVEs published"),
+				Title: fmt.Sprintf("%s: %s on %s (%s)", addedTitle,
 					plural(len(added), "vulnerability", "vulnerabilities"), plural(len(touched), "workload", "workloads"), severityPhrase(addList)),
 				Severity: maxSeverity(addList),
 				Delta:    &model.Delta{Added: len(added), Removed: len(removed), KEV: countKEV(addList)},
@@ -447,8 +593,7 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 		case len(removed) > 0:
 			w.Emit.Emit(ctx, model.LiveEvent{
 				Env: env, Cluster: cs[0].Cluster, Type: model.EventVulnsFixed,
-				Title: fmt.Sprintf("%s: %s no longer apply", cond(rules, "Matching rules updated (false positives removed)", "CVE DB updated"),
-					plural(len(removed), "vulnerability", "vulnerabilities")),
+				Title: fmt.Sprintf("%s: %s no longer apply", removedTitle, plural(len(removed), "vulnerability", "vulnerabilities")),
 				Delta: &model.Delta{Removed: len(removed)},
 			})
 		}
@@ -456,19 +601,6 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 	for id := range newKEV {
 		announceKEV(ctx, w.Store, w.Emit, id)
 	}
-	switch {
-	case rules:
-		w.Emit.Emit(ctx, model.LiveEvent{
-			Env: model.AllEnvs, Type: model.EventScanCompleted,
-			Title: fmt.Sprintf("Matching rules updated: %s rematched", plural(len(changes), "image", "images")),
-		})
-	case updated:
-		w.Emit.Emit(ctx, model.LiveEvent{
-			Env: model.AllEnvs, Type: model.EventDBUpdated,
-			Title: fmt.Sprintf("Vulnerability DB updated (built %s UTC), %s rematched", built.UTC().Format("Jan 2 15:04"), plural(len(changes), "image", "images")),
-		})
-	}
-	w.Log.Info("rematch done", "images", len(changes), "failed", len(digests)-len(changes), "took", time.Since(start).Round(time.Second).String())
 	return nil
 }
 

@@ -33,8 +33,9 @@ rematch every stored SBOM of a running image.
 **Why.** New CVEs show up within the hour without pulling a single layer again; scanning is the
 expensive part, matching is cheap.
 **Implies.** Changing pruning or matching rules requires bumping `scan.RulesVersion`, which rematches
-everything once at startup. Images that stopped running keep their SBOM for the retention period
-but are not rematched.
+everything once at startup. Needing more from the SBOMs requires bumping `scan.SBOMVersion`, which
+scans the images concerned again, quietly, once. Images that stopped running keep their SBOM for the
+retention period but are not rematched.
 
 ### 4. Retries every 6 h, independent of the DB check
 **Decision.** Failed scans are retried at startup and every 6 h; the DB check runs hourly.
@@ -47,6 +48,16 @@ missing, infer the owner from the controller-made name.
 **Why.** During a deletion the ReplicaSet disappears before its pods (and a new one may not be
 scraped yet): without the fallback, a pod briefly shows up as a new "ReplicaSet" workload, with
 spurious deploy and remove events.
+
+### 24. Go vulnerabilities by linked function
+**Decision.** Record the functions that Go binaries link in the SBOM, and let grype report a Go
+vulnerability only when one of its functions is there.
+**Why.** Every Go binary contains the standard library and dozens of modules, of which it uses a small
+part: matched by version alone, Go findings were the largest source of noise (half of them on a small
+Kubernetes cluster: its own components, Prometheus and a few common images).
+**Implies.** The SBOMs of images with Go binaries take 0.3 to 1.2 MB gzipped, instead of about 0.1.
+`SYFT_GOLANG_CAPTURE_SYMBOLS=extended-stdlib` keeps the functions of the standard library and
+`golang.org/x` only: 2 to 5 times less, for most of the benefit.
 
 ## Data and serving
 

@@ -402,6 +402,7 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 				FixState: model.NotFixed,
 				Source:   demoSource(p.Type),
 				Location: demoLocation(p),
+				Symbols:  demoSymbols(v),
 			}
 			if kev {
 				added := s.built
@@ -450,6 +451,22 @@ func demoSource(pkgType string) string {
 		return model.SourceBuildInfo
 	}
 	return model.SourceManifest
+}
+
+// demoSymbols are the vulnerable functions that the Go binaries link. Some
+// advisories name none.
+func demoSymbols(v vuln) []string {
+	dir, ok := map[string]string{"golang.org/x/net": "/http2.", "golang.org/x/crypto": "/ssh.", "google.golang.org/grpc": "."}[v.pkg]
+	n := int(hash(v.id) % 10)
+	if !ok || n == 0 {
+		return nil
+	}
+	var out []string
+	for _, f := range []string{"Server.Serve", "NewClient", "Conn.Close", "Transport.RoundTrip", "framer.readMetaFrame", "serverConn.processHeaders",
+		"transport.handleResponse", "Conn.ReadFrame", "parseHeader"}[:n] {
+		out = append(out, v.pkg+dir+f)
+	}
+	return model.MergeSymbols(out)
 }
 
 func demoLocation(p model.Package) string {

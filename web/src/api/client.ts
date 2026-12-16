@@ -160,6 +160,8 @@ const finding = (f: Finding): Finding => ({
   promotion: arr(f.promotion),
   source: f.source ?? "unknown",
   location: f.location ?? "",
+  symbols: arr(f.symbols),
+  symbolCount: f.symbolCount ?? 0,
   suspect: Boolean(f.suspect),
   exception: f.exception ?? null,
 });

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -246,6 +248,53 @@ func TestDistro(t *testing.T) {
 		if cs, err := st.Containers(ctx); err != nil || cs[0].Distro != "debian 11.7" || cs[0].DistroEOL != eol {
 			t.Errorf("%+v %v", cs, err)
 		}
+	}
+}
+
+// The vulnerable functions of a Go binary: the ones of two binaries with the
+// same package add up, and readers get the first ones with their number.
+func TestSymbols(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	apply(t, st, []model.Container{container("prod", "api", "sha256:api"), container("prod", "web", "sha256:web")}, nil)
+	goMatch := func(id string, symbols ...string) model.Match {
+		return model.Match{Vuln: model.Vuln{ID: id, Severity: model.High}, Symbols: symbols,
+			Pkg: model.Package{Name: "stdlib", Version: "go1.21.0", Type: "go-module", PURL: "pkg:golang/stdlib@1.21.0"}}
+	}
+	many := []string{"net/http.A", "net/http.B", "net/http.C", "net/http.D", "net/http.E", "net/http.F", "net/http.g", "net/http.h"}
+	ms := []model.Match{goMatch("CVE-2099-0001", many...), goMatch("CVE-2099-0002", "net/url.parse"), goMatch("CVE-2099-0002", "net/url.Parse"), goMatch("CVE-2099-0003")}
+	for _, d := range []string{"sha256:api", "sha256:web"} {
+		if _, err := st.SaveMatches(ctx, d, nil, model.ScanResult{Matches: ms, DBBuilt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds, err := st.Dataset(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type shown struct {
+		symbols string
+		count   int
+	}
+	for d, rows := range ds.Findings {
+		got := map[string]shown{}
+		for _, f := range rows {
+			got[f.VulnID] = shown{strings.Join(f.Symbols, " "), f.SymbolCount}
+		}
+		want := map[string]shown{
+			"CVE-2099-0001": {strings.Join(many[:model.ShownSymbols], " "), len(many)},
+			"CVE-2099-0002": {"net/url.Parse net/url.parse", 2},
+			"CVE-2099-0003": {"", 0},
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", d, got, want)
+		}
+	}
+	// A rematch without functions (another SBOM) forgets them.
+	if _, err := st.SaveMatches(ctx, "sha256:api", nil, model.ScanResult{Matches: []model.Match{goMatch("CVE-2099-0001")}, DBBuilt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if ds, err = st.Dataset(ctx); err != nil || ds.Findings["sha256:api"][0].SymbolCount != 0 {
+		t.Errorf("after a rematch: %+v %v", ds.Findings["sha256:api"], err)
 	}
 }
 

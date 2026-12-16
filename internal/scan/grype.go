@@ -16,6 +16,9 @@ type grypeOutput struct {
 		Vulnerability          grypeVuln   `json:"vulnerability"`
 		RelatedVulnerabilities []grypeVuln `json:"relatedVulnerabilities"`
 		MatchDetails           []struct {
+			Found struct {
+				MatchedSymbols []string `json:"matchedSymbols"` // Go binaries
+			} `json:"found"`
 			Fix *struct {
 				SuggestedVersion string `json:"suggestedVersion"`
 			} `json:"fix"`
@@ -133,6 +136,10 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 		case "wont-fix":
 			state = model.WontFix
 		}
+		var symbols []string
+		for _, d := range m.MatchDetails {
+			symbols = model.MergeSymbols(symbols, d.Found.MatchedSymbols)
+		}
 		location := ""
 		if len(m.Artifact.Locations) > 0 {
 			location = m.Artifact.Locations[0].Path
@@ -153,6 +160,7 @@ func ParseGrype(data []byte, foundBy map[string]string) (Result, error) {
 			FixState:  state,
 			Source:    SourceOf(foundBy[m.Artifact.ID], m.Artifact.Type),
 			Location:  location,
+			Symbols:   symbols,
 		})
 	}
 	return res, nil

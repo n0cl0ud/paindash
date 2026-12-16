@@ -9,6 +9,23 @@ import (
 // that the stored SBOMs get rematched once with the new rules.
 const RulesVersion = "3"
 
+// SBOMVersion changes when the matching uses something more of the SBOMs. The
+// stored ones that lack it (Outdated) are made again, once.
+//
+//	2: the functions that Go binaries link
+const SBOMVersion = 2
+
+// Outdated tells whether an SBOM made before SBOMVersion lacks something:
+// only the ones with Go binaries do.
+func Outdated(sbom []byte) bool {
+	for _, cataloger := range Catalogers(sbom) {
+		if cataloger == goBinaries {
+			return true
+		}
+	}
+	return false
+}
+
 // Catalogers maps the package IDs of a syft JSON SBOM to the cataloger that
 // found each package.
 func Catalogers(sbom []byte) map[string]string {
@@ -28,10 +45,12 @@ func Catalogers(sbom []byte) map[string]string {
 	return out
 }
 
+const goBinaries = "go-module-binary-cataloger"
+
 // Catalogers that identify a binary from build metadata embedded by its
 // toolchain: exact module versions, unlike the binary classifier.
 var buildInfoCatalogers = map[string]bool{
-	"go-module-binary-cataloger":       true,
+	goBinaries:                         true,
 	"cargo-auditable-binary-cataloger": true,
 }
 

@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,5 +111,51 @@ func TestRedact(t *testing.T) {
 		if got := Redact(fill(in)); got != want {
 			t.Errorf("Redact(%s)\n got %s\nwant %s", in, got, want)
 		}
+	}
+}
+
+// The functions matched in a Go binary, and an advisory that names none.
+func TestGoSymbols(t *testing.T) {
+	res, err := ParseGrype([]byte(`{"matches": [
+		{"vulnerability": {"id": "GO-2099-0001", "severity": "High"}, "relatedVulnerabilities": [{"id": "CVE-2099-0001"}],
+		 "matchDetails": [
+			{"type": "exact-direct-match", "found": {"versionConstraint": "<1.21.8", "matchedSymbols": ["net/http.http2Transport.RoundTrip", "net/http.Client.Do"]}},
+			{"type": "cpe-match", "found": {"matchedSymbols": ["net/http.Client.Do", "net/http.Get"], "cpes": ["cpe:2.3:a:golang:go"]}}],
+		 "artifact": {"name": "stdlib", "version": "go1.21.0", "type": "go-module", "purl": "pkg:golang/stdlib@1.21.0"}},
+		{"vulnerability": {"id": "CVE-2099-0002", "severity": "High"}, "matchDetails": [{"found": {"versionConstraint": "<2"}}],
+		 "artifact": {"name": "example.org/m", "version": "v1.0.0", "type": "go-module", "purl": "pkg:golang/example.org/m@v1.0.0"}}]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := res.Matches[0].Symbols, []string{"net/http.Client.Do", "net/http.Get", "net/http.http2Transport.RoundTrip"}; !slices.Equal(got, want) {
+		t.Errorf("functions: %v, want %v", got, want)
+	}
+	if got := res.Matches[1].Symbols; len(got) != 0 {
+		t.Errorf("an advisory without functions: %v", got)
+	}
+}
+
+func TestOutdated(t *testing.T) {
+	for sbom, want := range map[string]bool{
+		`{"artifacts":[{"id":"a","foundBy":"dpkg-db-cataloger"},{"id":"b","foundBy":"go-module-binary-cataloger"}]}`: true,
+		`{"artifacts":[{"id":"a","foundBy":"dpkg-db-cataloger"},{"id":"b","foundBy":"go-module-file-cataloger"}]}`:   false,
+		`{"artifacts":[]}`: false,
+		`not json`:         false,
+	} {
+		if got := Outdated([]byte(sbom)); got != want {
+			t.Errorf("%s: %v", sbom, got)
+		}
+	}
+}
+
+// The functions of every module by default, less when asked.
+func TestCaptureSymbols(t *testing.T) {
+	t.Setenv("SYFT_GOLANG_CAPTURE_SYMBOLS", "")
+	if got := syftEnv(); !slices.Equal(got, []string{"SYFT_GOLANG_CAPTURE_SYMBOLS=all"}) {
+		t.Errorf("by default: %v", got)
+	}
+	t.Setenv("SYFT_GOLANG_CAPTURE_SYMBOLS", "extended-stdlib")
+	if got := syftEnv(); len(got) != 0 {
+		t.Errorf("over the one asked for: %v", got)
 	}
 }

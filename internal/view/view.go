@@ -116,6 +116,9 @@ type group struct {
 	fixes             map[string][]string // version -> its fixes
 	targets           map[string]string   // version -> the one to move to
 	wontFix, notFixed bool
+
+	symbols     []string
+	symbolCount int
 }
 
 func (g *group) add(c model.Container, f *model.FindingRow, sev model.Severity) {
@@ -146,6 +149,11 @@ func (g *group) add(c model.Container, f *model.FindingRow, sev model.Severity) 
 	if sev.Rank() > w.Severity.Rank() {
 		w.Severity = sev
 	}
+
+	if f.SymbolCount > 0 && !slices.Equal(f.Symbols, g.symbols) {
+		g.symbols = model.MergeSymbols(g.symbols, f.Symbols)
+	}
+	g.symbolCount = max(g.symbolCount, f.SymbolCount, len(g.symbols))
 
 	v := f.Pkg.Version
 	g.versions = appendUnique(g.versions, v)
@@ -209,6 +217,8 @@ func (g *group) finding(v model.Vuln) model.Finding {
 		Promotion:        []model.PromotionHint{},
 		Source:           cmpOr(g.lead.Source, model.SourceUnknown),
 		Location:         g.lead.Location,
+		Symbols:          nonNil(g.symbols[:min(len(g.symbols), model.ShownSymbols)]),
+		SymbolCount:      g.symbolCount,
 		Suspect:          g.suspect,
 	}
 }

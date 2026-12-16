@@ -160,6 +160,20 @@ one of the containers in view has such a match, whatever the other containers an
 Suspect findings are left out of the lists and of every count. "All vulnerabilities" says how many
 are hidden and shows them with **Show suspect**.
 
+### Go binaries: the functions they link
+
+A Go module is compiled into a binary, but only the functions that the program can reach are kept.
+paindash reads them from the binary, even a stripped one, and reports a vulnerability of the standard
+library or of a module only when one of its vulnerable functions is there. The official images that
+ship a small Go helper built years ago lose most of their Go findings this way.
+
+The finding drawer lists these functions ("Vulnerable functions linked"), the ones of public APIs
+first. That they are linked does not prove that they are called with an attacker's input, but it says
+where to look before recording an exception.
+
+When nothing is known, the version of the module decides, as for any package: the advisory names no
+function, or the binary has none of that module. The drawer says so.
+
 ### Exposure
 
 Each workload is **internet-facing**, **internal** or **not exposed**, from the routes that reach its

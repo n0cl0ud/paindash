@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +24,16 @@ import (
 // stubScanner answers with the matches a test gives for each image.
 type stubScanner struct {
 	built time.Time
-	match func(ref string) ([]model.Match, error)
+	sbom  func(ref string) ([]byte, error) // the ref by default
+	match func(sbom string) ([]model.Match, error)
 }
 
-func (s *stubScanner) SBOM(_ context.Context, ref string) ([]byte, error) { return []byte(ref), nil }
+func (s *stubScanner) SBOM(_ context.Context, ref string) ([]byte, error) {
+	if s.sbom != nil {
+		return s.sbom(ref)
+	}
+	return []byte(ref), nil
+}
 
 func (s *stubScanner) Match(_ context.Context, sbom []byte) (scan.Result, error) {
 	m, err := s.match(string(sbom))
@@ -242,6 +249,31 @@ func TestRematchLeftovers(t *testing.T) {
 	}
 }
 
+// A vulnerability gone from one image but not from the others still applies.
+func TestNoLongerApply(t *testing.T) {
+	b := newBench(t)
+	b.refresh(false)
+	b.run("api", "web")
+	b.scanner.match = func(string) ([]model.Match, error) {
+		return []model.Match{match("CVE-2099-0001"), match("CVE-2099-0002"), match("CVE-2099-0003")}, nil
+	}
+	for b.scanNext() {
+	}
+	update := func(left map[string][]model.Match) {
+		b.scanner.built = b.scanner.built.Add(24 * time.Hour)
+		b.scanner.match = func(ref string) ([]model.Match, error) { return left[ref], nil }
+		b.refresh(false)
+	}
+	update(map[string][]model.Match{"api": {match("CVE-2099-0002")}, "web": {match("CVE-2099-0001"), match("CVE-2099-0002")}})
+	if b.events("1 vulnerability no longer apply") != 1 { // CVE-2099-0003
+		t.Error("the one that no image has anymore")
+	}
+	update(map[string][]model.Match{"api": {match("CVE-2099-0002")}, "web": {match("CVE-2099-0001")}})
+	if n := b.events("no longer apply"); n != 1 {
+		t.Errorf("%d events, want none for the one that api still has", n-1)
+	}
+}
+
 // New matching rules rematch every image once, and again the ones that failed.
 func TestNewMatchRules(t *testing.T) {
 	b := newBench(t)
@@ -315,6 +347,139 @@ func TestRematchKeepsNumbers(t *testing.T) {
 	b.refresh(false)
 	if after, fs := numbers(); steps != 3 || !reflect.DeepEqual(after, before) || !reflect.DeepEqual(fs, facts) {
 		t.Errorf("after %d images: %+v, was %+v", steps, after, before)
+	}
+}
+
+// After an upgrade, the images with Go binaries are scanned again, once, and
+// nothing shows but what it changes: they stay scanned meanwhile, and keep what
+// they have when the scan fails.
+func TestOutdatedSBOMs(t *testing.T) {
+	b := newBench(t)
+	b.refresh(false)
+	goBinary := func(v string) string {
+		return `{"artifacts":[{"id":"1","foundBy":"go-module-binary-cataloger"}],"v":"` + v + `"}`
+	}
+	old := map[string]string{"api": goBinary("api"), "gone": goBinary("gone"), "web": `{"artifacts":[{"id":"1","foundBy":"dpkg-db-cataloger"}]}`}
+	b.scanner.sbom = func(ref string) ([]byte, error) { return []byte(old[ref]), nil }
+	b.scanner.match = func(sbom string) ([]model.Match, error) {
+		switch {
+		case strings.Contains(sbom, "new"):
+			return []model.Match{match("CVE-2099-0001")}, nil
+		case strings.Contains(sbom, "api"): // the second one is not linked: the new SBOM tells
+			return []model.Match{match("CVE-2099-0001"), match("CVE-2099-0002")}, nil
+		}
+		return []model.Match{match("CVE-2099-0001"), match("CVE-2099-0003")}, nil
+	}
+	b.run("api", "gone", "web")
+	for b.scanNext() {
+	}
+	if b.refreshSBOM(b.ctx) {
+		t.Fatal("a fresh install has nothing to scan again")
+	}
+	b.exec(`UPDATE images SET sbom_version = 1`)
+	before := b.events("")
+
+	var scanned []string
+	b.scanner.sbom = func(ref string) ([]byte, error) {
+		scanned = append(scanned, ref)
+		if st, _ := b.image(ref); st != "scanned" {
+			t.Errorf("%s shows as %s meanwhile", ref, st)
+		}
+		if ref == "gone" {
+			return nil, errors.New("manifest unknown")
+		}
+		return []byte(goBinary("new")), nil
+	}
+	rounds := 0
+	for b.refreshSBOM(b.ctx) {
+		if rounds++; rounds > 10 {
+			t.Fatal("never ends")
+		}
+	}
+	if slices.Sort(scanned); !slices.Equal(scanned, []string{"api", "gone"}) {
+		t.Errorf("scanned again: %v", scanned)
+	}
+	ds, err := b.Store.Dataset(b.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int{"api": 1, "gone": 2, "web": 2} {
+		if n := len(ds.Findings["sha256:"+name]); n != want {
+			t.Errorf("%s has %d findings, want %d", name, n, want)
+		}
+		if st, _ := b.image(name); st != "scanned" {
+			t.Errorf("%s: %s", name, st)
+		}
+	}
+	if len(ds.ImageErrors) != 0 {
+		t.Errorf("errors shown: %v", ds.ImageErrors)
+	}
+	if sbom, err := b.Store.SBOM(b.ctx, "sha256:api"); err != nil || string(sbom) != goBinary("new") {
+		t.Errorf("stored sbom: %s %v", sbom, err)
+	}
+	if n := b.events("") - before; n != 2 || b.events("the functions they link: 1 vulnerability no longer apply") != 1 || b.events("the functions they link: 1 image") != 1 {
+		t.Errorf("%d events, want what changed and the end", n)
+	}
+
+	// The failed one is tried again later, the others never.
+	scanned = nil
+	if b.refreshSBOM(b.ctx) {
+		t.Error("tried again right away")
+	}
+	b.exec(`UPDATE images SET retry_at = now()`)
+	for b.refreshSBOM(b.ctx) {
+		b.exec(`UPDATE images SET retry_at = now() + interval '1 hour'`)
+	}
+	if !slices.Equal(scanned, []string{"gone"}) {
+		t.Errorf("later: %v", scanned)
+	}
+	if n := b.events("") - before; n != 2 {
+		t.Errorf("%d events in the end, want no more than the first time", n)
+	}
+}
+
+// An image is either scanned again or rematched, not both at once: the last one
+// to finish would put back the findings of the other SBOM.
+func TestRefreshAndRematch(t *testing.T) {
+	b := newBench(t)
+	b.refresh(false)
+	sbom := func(v string) []byte {
+		return []byte(`{"artifacts":[{"foundBy":"go-module-binary-cataloger"}],"v":"` + v + `"}`)
+	}
+	b.scanner.sbom = func(string) ([]byte, error) { return sbom("old"), nil }
+	b.run("api")
+	b.scanNext()
+	b.exec(`UPDATE images SET sbom_version = 1`)
+
+	var matched []string
+	b.scanner.match = func(s string) ([]model.Match, error) {
+		matched = append(matched, s)
+		return nil, nil
+	}
+	b.scanner.sbom = func(string) ([]byte, error) { // a new DB while the image is pulled
+		b.scanner.built = b.scanner.built.Add(24 * time.Hour)
+		b.refresh(false)
+		return sbom("new"), nil
+	}
+	b.refreshSBOM(b.ctx)
+	if want := []string{string(sbom("new"))}; !slices.Equal(matched, want) {
+		t.Errorf("matched %v, want %v", matched, want)
+	}
+
+	// The other way round: left alone while it is rematched.
+	b.exec(`UPDATE images SET sbom_version = 1`)
+	b.scanner.built = b.scanner.built.Add(24 * time.Hour)
+	b.scanner.match = func(string) ([]model.Match, error) {
+		if b.refreshSBOM(b.ctx) {
+			t.Error("scanned again during its rematch")
+		}
+		return nil, nil
+	}
+	b.refresh(false)
+	b.scanner.match = func(string) ([]model.Match, error) { return nil, nil }
+	b.scanner.sbom = func(string) ([]byte, error) { return sbom("new"), nil }
+	if !b.refreshSBOM(b.ctx) {
+		t.Error("forgotten after its rematch")
 	}
 }
 

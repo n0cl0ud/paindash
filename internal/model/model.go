@@ -191,7 +191,8 @@ type Match struct {
 	FixTarget string // the lowest fix above the installed version, "" if none
 	FixState  string
 	Source    string
-	Location  string // file the package was found in
+	Location  string   // file the package was found in
+	Symbols   []string // vulnerable Go functions found in the binary (MergeSymbols), none when unknown
 }
 
 // ScanResult is what matching the SBOM of an image gives.
@@ -216,7 +217,13 @@ type FindingRow struct {
 	FirstSeen time.Time
 	Source    string
 	Location  string
+	// The first ShownSymbols of Match.Symbols, and how many there are.
+	Symbols     []string
+	SymbolCount int
 }
+
+// ShownSymbols is how many vulnerable functions of a finding are shown.
+const ShownSymbols = 6
 
 // VulnRef is the minimal view of a vuln used to describe changes in events.
 type VulnRef struct {
@@ -354,8 +361,13 @@ type Finding struct {
 	Promotion        []PromotionHint     `json:"promotion"`
 	Source           string              `json:"source"`
 	Location         string              `json:"location"`
-	Suspect          bool                `json:"suspect"`
-	Exception        *Exception          `json:"exception"`
+	// Go binaries: the vulnerable functions they link (ShownSymbols at most), and
+	// how many in the one that has the most. Without any, the module matched by
+	// its version alone.
+	Symbols     []string   `json:"symbols"`
+	SymbolCount int        `json:"symbolCount"`
+	Suspect     bool       `json:"suspect"`
+	Exception   *Exception `json:"exception"`
 }
 
 // VEX justifications (OpenVEX "not_affected").

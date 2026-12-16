@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -375,6 +376,25 @@ func TestEndOfLife(t *testing.T) {
 	}
 	if c := Workloads(ds, "test")[0].Containers[0]; c.DistroEOL {
 		t.Errorf("another image: %+v", c)
+	}
+}
+
+// The vulnerable functions linked by the binaries of a finding add up.
+func TestFindingSymbols(t *testing.T) {
+	ds := dataset()
+	ds.Containers[1].Env = "prod"
+	a, b := ds.Findings["old"], ds.Findings["new"]
+	a[1].Symbols, a[1].SymbolCount = []string{"m.A", "m.B", "m.C", "m.D", "m.F", "m.x"}, 9
+	b[0].Symbols, b[0].SymbolCount = []string{"m.E"}, 1
+	f := findingByID(Findings(ds, "prod"), "CVE-2")
+	if got := strings.Join(f.Symbols, " "); got != "m.A m.B m.C m.D m.E m.F" || f.SymbolCount != 9 {
+		t.Errorf("%s (%d)", got, f.SymbolCount)
+	}
+	if f := findingByID(Findings(ds, "prod"), "CVE-1"); f.Symbols == nil || len(f.Symbols) != 0 || f.SymbolCount != 0 {
+		t.Errorf("without functions: %#v (%d)", f.Symbols, f.SymbolCount)
+	}
+	if a[1].Symbols[5] != "m.x" {
+		t.Error("changed the dataset")
 	}
 }
 

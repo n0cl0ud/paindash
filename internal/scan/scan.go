@@ -49,14 +49,26 @@ func (c *CLI) SBOM(ctx context.Context, ref string) ([]byte, error) {
 	// registry: pulls straight from the registry, no container daemon needed.
 	// No -q: it also hides the error explaining a failed pull.
 	syft := or(c.Syft, "syft")
-	out, err := run(ctx, nil, syft, "scan", "registry:"+ref, "-o", "syft-json")
+	out, err := run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "-o", "syft-json")
 	// syft picks the variant of its own platform, and a cluster can mix amd64
 	// and arm64 nodes: an image built for the other one only has a variant for it.
 	var ce *cmdError
 	if errors.As(err, &ce) && otherPlatform != "" && strings.Contains(ce.stderr, "no child with platform") {
-		return run(ctx, nil, syft, "scan", "registry:"+ref, "--platform", otherPlatform, "-o", "syft-json")
+		return run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "--platform", otherPlatform, "-o", "syft-json")
 	}
 	return out, err
+}
+
+// syftEnv asks for the functions that Go binaries link, as grype does when it
+// scans an image itself: it then reports a vulnerability only when the binary
+// has one of its functions. They make most of the SBOM of a large binary:
+// "extended-stdlib" keeps those of the standard library and golang.org/x only.
+func syftEnv() []string {
+	const name = "SYFT_GOLANG_CAPTURE_SYMBOLS"
+	if os.Getenv(name) != "" {
+		return nil
+	}
+	return []string{name + "=all"}
 }
 
 var otherPlatform = map[string]string{"amd64": "linux/arm64", "arm64": "linux/amd64"}[runtime.GOARCH]

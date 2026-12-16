@@ -73,7 +73,11 @@ that platform, so amd64 and arm64 nodes can be mixed.
 syft and grype do not get paindash's environment, which holds its secrets: only `PATH`, `HOME`,
 `TMPDIR`, `DOCKER_CONFIG`, the proxy variables, `SSL_CERT_*`, `AWS_*`, `XDG_*`, the Go runtime's
 (`GOMEMLIMIT`...), and their own `SYFT_*` and `GRYPE_*` settings, which can be set through
-`extraEnv`.
+`extraEnv`. One of them has another default here: `SYFT_GOLANG_CAPTURE_SYMBOLS` is `all`, to report
+the vulnerabilities of Go binaries [by the functions they
+link](guide.md#go-binaries-the-functions-they-link). `extended-stdlib` (the standard library and
+`golang.org/x`) makes the stored SBOMs of Go images 2 to 5 times smaller, and slightly less precise. It
+applies to the next scans.
 
 ## Enrichment
 

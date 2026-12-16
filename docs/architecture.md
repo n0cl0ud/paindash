@@ -221,8 +221,17 @@ container daemon involved.
 - **Registry credentials.** `PAINDASH_PULL_SECRET` (a `.dockerconfigjson` path) and
   `PAINDASH_ECR_REGISTRIES` (handled by the ECR credential helper with the pod's IAM role) are
   merged into a Docker config that syft uses. Credentials are never logged.
+- **Go symbols.** syft also reads the functions that each Go binary links, from the table that the Go
+  runtime keeps in every binary (`SYFT_GOLANG_CAPTURE_SYMBOLS=all`: grype does the same when it scans
+  an image itself).
 - **Storage.** The syft JSON is stored **gzipped** in `images.sbom`, so the image never needs to be
-  pulled again.
+  pulled again: 10 to 250 KB for an image without Go binaries, 0.3 to 1.2 MB with them, mostly the
+  function names.
+- **SBOM version.** When a release needs something that the stored SBOMs lack, `scan.SBOMVersion`
+  changes. The running images that `scan.Outdated` picks (for version 2, the ones with Go binaries)
+  are then scanned again, once, whenever no image waits for its first scan. It is quiet: they stay
+  `scanned`, and keep their results if the scan fails (tried again after 6 hours, or after the next
+  rematch). One event per environment tells what changed at the end.
 - **Provenance.** The OCI labels `org.opencontainers.image.source` and
   `org.opencontainers.image.revision` recorded in the SBOM are stored on the image (bounded to 300
   characters: they come from the image). They decide where fix prompts send a fix. Images scanned
@@ -252,6 +261,10 @@ container daemon involved.
 - **Fix, per match.** Fixed versions are kept only when grype's fix state is `fixed`, with the version
   grype suggests for the installed one (it compares by the rules of the ecosystem). `not-fixed` and
   `wont-fix` are told apart.
+- **Go functions.** For a Go binary, grype drops the vulnerabilities whose advisory names functions that
+  are not in the SBOM, and lists the ones that are: `findings.symbols`, public APIs first. Without names
+  in the advisory, or without any function of the module in the binary, it falls back to the module
+  version. The read model only loads the first 6 and their number.
 - **End of life.** grype says when the distribution of the image is past its end of life, from the dates
   of its database. It looks them up by the exact release: an image that reports a minor version
   (Debian 11.7, from `/etc/debian_version`) finds none when the database dates major versions only.
@@ -270,7 +283,8 @@ time of the database. Every running, scanned image with a stored SBOM that was l
 another build (`images.db_built_at`) is matched again, with the scan concurrency. That is all of them
 after an update. At the following checks, it is only the ones whose rematch failed or was
 interrupted, and the ones that were not running: retired images are not rematched, and if their
-digest runs again, their stored findings apply at once and are refreshed within the hour.
+digest runs again, their stored findings apply at once and are refreshed within the hour. An image is
+either scanned or rematched, never both at once.
 
 When the matching rules of this release (`RulesVersion` in `internal/scan`) differ from the ones that
 produced the stored findings, the build of every image is forgotten at startup: they are all rematched
@@ -434,6 +448,7 @@ erDiagram
         timestamptz db_built_at
         text source "OCI image.source label"
         text revision "OCI image.revision label"
+        integer sbom_version "scan.SBOMVersion that made it"
         text distro "debian 11.7"
         boolean distro_eol "past its end of life at the last match"
     }
@@ -490,6 +505,7 @@ erDiagram
         text fix_target "lowest fix above the version"
         text fix_state "fixed, not-fixed, wont-fix, unknown"
         text url "advisory matched"
+        text_array symbols "vulnerable Go functions linked"
         timestamptz first_seen
         text source "os, build-info, manifest, heuristic"
         text location "file in the image"

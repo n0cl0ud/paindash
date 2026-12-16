@@ -8,12 +8,20 @@
   and high counts change once at the upgrade**, mostly down.
 - CVSS: the score of the assigner, then the NVD's, then the advisory's, then CISA's enrichment,
   instead of the highest of all; the UI says who gave it.
+- **Go binaries:** a vulnerability of the standard library or of a module is now reported only when the
+  binary links one of its vulnerable functions, which the finding drawer lists. On a small Kubernetes
+  cluster, half of the Go findings went away. **After the upgrade, the running images with Go
+  binaries are pulled and scanned again, once**, when no new image is waiting: they stay listed
+  meanwhile. Their SBOMs take more room in the database, about 1 MB each for a large binary
+  (`SYFT_GOLANG_CAPTURE_SYMBOLS`).
 - Fixes per installed version: the fix of one distribution release is no longer offered to a package
   of another. Findings without a fix say whether one is expected ("no fix yet"), excluded ("won't fix")
   or unknown.
 - **End-of-life OS:** a badge on the workloads whose distribution gets no more fixes, with a filter and
   the `paindash_workload_eol` metric. Their findings read "end-of-life OS" instead of "no fix".
 - Fix: two images saved at the same time could block each other in the database and lose a scan.
+- Fix: the "no longer apply" events counted the vulnerabilities gone from one image even when another
+  image of the environment still had them.
 
 ## 0.1.3
 
