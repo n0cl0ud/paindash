@@ -10,7 +10,8 @@ set -euo pipefail
 #   2. helm lint --strict and helm template with the default values plus each
 #      file of deploy/helm/paindash/ci; values.schema.json refuses a value it
 #      does not know, so a new value must be added there too;
-#   3. kubeconform on everything rendered and on deploy/kubernetes.
+#   3. promtool on the alerting rules (files/alerts.yaml) and their tests;
+#   4. kubeconform on everything rendered and on deploy/kubernetes.
 #
 # Needs the `docker` CLI only. The sources go through stdin rather than a bind
 # mount, so that it also works with a remote or a virtual machine's daemon.
@@ -18,8 +19,9 @@ set -euo pipefail
 
 HELM=helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e
 KUBECONFORM=ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+PROMETHEUS=prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
 KUBERNETES_VERSION=1.36.0
-# Schema of the ServiceMonitor, pinned by commit.
+# Schemas of the ServiceMonitor and the PrometheusRule, pinned by commit.
 CRDS=https://raw.githubusercontent.com/datreeio/CRDs-catalog/c8d113b36f975e6aa942b34a80a2074d242dea08
 
 cd "$(dirname "$0")/.."
@@ -36,6 +38,11 @@ tar -C deploy/helm -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}"
     echo "---"
     helm template paindash paindash --namespace paindash --values "${values}"
   done' > "${manifests}"
+
+tar -C deploy/helm/paindash -cf - files/alerts.yaml tests/alerts_promtool.yaml | docker run --rm -i --entrypoint sh "${PROMETHEUS}" -euc '
+  mkdir /tmp/rules && cd /tmp/rules && tar -xf - && mv files/* tests/* .
+  promtool check rules --lint=all --lint-fatal alerts.yaml
+  promtool test rules alerts_promtool.yaml' >&2
 
 { cat "${manifests}"; echo "---"; cat deploy/kubernetes/*.yaml; } | docker run --rm -i "${KUBECONFORM}" \
   -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \

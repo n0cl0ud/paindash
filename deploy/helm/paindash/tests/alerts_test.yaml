@@ -1,0 +1,26 @@
+suite: alerts
+templates: [prometheusrule.yaml]
+values: [../ci/pomerium.yaml]
+tests:
+- it: is off by default
+  asserts:
+  - hasDocuments: {count: 0}
+- it: holds every alert, with its templates untouched
+  set: {prometheusRule.enabled: true}
+  asserts:
+  - lengthEqual: {path: "spec.groups[0].rules", count: 5}
+  - equal: {path: "spec.groups[0].rules[0].alert", value: PaindashExploitedOnInternet}
+  - equal: {path: "spec.groups[0].rules[0].labels", value: {severity: critical}}
+  - matchRegex: {path: "spec.groups[0].rules[0].annotations.summary", pattern: '^\{\{ \$labels\.namespace \}\}/'}
+- it: takes labels for the operator and for Alertmanager
+  set:
+    prometheusRule: {enabled: true, labels: {release: kps}, alertLabels: {team: security, severity: page}}
+  asserts:
+  - equal: {path: metadata.labels.release, value: kps}
+  - equal: {path: "spec.groups[0].rules[1].labels", value: {team: security, severity: page}}
+- it: leaves out the alerts that are not wanted
+  set:
+    prometheusRule: {enabled: true, disabled: [PaindashExploitedOnInternet, PaindashAbsent]}
+  asserts:
+  - lengthEqual: {path: "spec.groups[0].rules", count: 3}
+  - equal: {path: "spec.groups[0].rules[0].alert", value: PaindashScansFailing}

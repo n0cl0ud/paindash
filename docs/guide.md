@@ -581,6 +581,7 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 | `paindash_workload_vulnerabilities` | `environment`, `cluster`, `namespace`, `kind`, `workload`, `severity` (`Critical`, `High`) | distinct critical and high vulnerabilities per workload |
 | `paindash_workload_kev_vulnerabilities` | `environment`, `cluster`, `namespace`, `kind`, `workload` | distinct KEV vulnerabilities per workload |
 | `paindash_workload_eol` | `environment`, `cluster`, `namespace`, `kind`, `workload`, `distro` (`debian 10.13`) | 1 for each distribution past its end of life that the workload runs |
+| `paindash_workload_exposure` | `environment`, `cluster`, `namespace`, `kind`, `workload`, `exposure` (`internet`, `internal`, `none`) | 1, to join with the metrics above; absent without [exposure data](#exposure) |
 | `paindash_vulndb_built_timestamp_seconds` | | build time of the vulnerability database in use |
 | `paindash_inventory_last_sync_timestamp_seconds` | | last successful inventory sync |
 | `paindash_inventory_skipped_containers` | `reason` (`no_digest`, `invalid`, `registry`) | running containers left out at the last sync: image ID without a manifest digest (an image loaded on the node), not an image reference, or a registry that is not in `PAINDASH_REGISTRY_ALLOW` |
@@ -589,37 +590,29 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 
 Plus the standard Go and process metrics.
 
+- **Scrape with `honor_labels: true`** (the ServiceMonitor of the chart does): `namespace` and `cluster` are
+  those of the workloads. Otherwise Prometheus renames them to `exported_namespace`, and puts the
+  namespace of paindash in their place.
 - The label is `environment`, not `env`: Thanos and similar setups overwrite series labels with
   their external labels, often including `env`.
 - `severity` values are capitalized: `Critical`, `High`, `Medium`, `Low`, `Negligible`, `Unknown`.
 - Like the UI, the counts leave out suspect and excepted findings. They are not scoped.
 
-Example alerting rules:
+**Alerting rules** are ready to use, in
+[`files/alerts.yaml`](../deploy/helm/paindash/files/alerts.yaml) of the chart. Set
+`prometheusRule.enabled=true` with the Prometheus Operator, or load the file through `rule_files`:
 
-```yaml
-groups:
-  - name: paindash
-    rules:
-      # An actively exploited vulnerability runs in prod: one alert per workload,
-      # routable to its team by namespace.
-      - alert: PaindashKEVInProd
-        expr: paindash_workload_kev_vulnerabilities{environment="prod"} > 0
-        for: 15m
-        annotations:
-          summary: "{{ $labels.namespace }}/{{ $labels.workload }} on {{ $labels.cluster }} runs {{ $value }} actively exploited vulnerabilities"
+| Alert | Severity | When |
+|---|---|---|
+| `PaindashExploitedOnInternet` | critical | an internet-facing workload runs a vulnerability known to be exploited, in any environment. One alert per workload, to route to its team by `namespace` |
+| `PaindashScansFailing` | warning | images could not be scanned for an hour: blind spots |
+| `PaindashVulnDBStale` | warning | no new vulnerability database for two days: new CVEs are not matched |
+| `PaindashInventoryStale` | warning | nothing read for 15 minutes: deployments and removals are not seen |
+| `PaindashAbsent` | warning | paindash is down, or not scraped: none of the others can fire |
 
-      # No new vulnerability database for two days: new CVEs are not matched.
-      - alert: PaindashVulnDBStale
-        expr: time() - paindash_vulndb_built_timestamp_seconds > 2 * 86400
-        for: 1h
-
-      # The inventory is not syncing: deployments and removals are not seen.
-      - alert: PaindashInventoryStale
-        expr: time() - paindash_inventory_last_sync_timestamp_seconds > 15 * 60
-        for: 5m
-```
-
-The last two only fire while paindash is scraped: pair them with an alert on `up` for its job.
+`prometheusRule.alertLabels` adds labels for your Alertmanager routes, `prometheusRule.disabled` leaves
+alerts out. To hear about exploited vulnerabilities on every workload of prod, exposed or not:
+`paindash_workload_kev_vulnerabilities{environment="prod"} > 0`.
 
 ## API
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Alerting rules** in the chart (`prometheusRule.enabled`): an exploited vulnerability on an
+  internet-facing workload, scans failing, a stale vulnerability database, a stale inventory, paindash
+  gone. The new metric `paindash_workload_exposure` gives the exposure of each workload.
+
+- **The ServiceMonitor** of the chart honors the labels of paindash: on the workload metrics, `namespace` is
+  the one of the workload, as documented, and no longer `exported_namespace`. Adapt your dashboards and
+  rules if they use the latter.
+
 ## 0.3.0
 
 The work to do, ready to hand over: fix tasks, one per pull request, for scripts through `/api/v1` and

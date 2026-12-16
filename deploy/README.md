@@ -326,6 +326,8 @@ fixPrompt:
   gitopsRepo: acme/gitops            # where third-party images are bumped
 serviceMonitor:
   enabled: true
+prometheusRule:                      # alerts: docs/guide.md, "Prometheus metrics"
+  enabled: true
 ```
 
 One Prometheus, no env or cluster labels:

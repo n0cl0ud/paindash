@@ -45,6 +45,7 @@ networkPolicy:
   - to: [{ipBlock: {cidr: 10.0.0.10/32}}]
     ports: [{port: 5000, protocol: TCP}]
 serviceMonitor: {enabled: true, interval: 60s, scrapeTimeout: 10s, labels: {release: kps}}
+prometheusRule: {enabled: true, labels: {release: kps}, alertLabels: {team: security}, disabled: [PaindashScansFailing]}
 podAnnotations: {example.com/a: b}
 podLabels: {team: security}
 nodeSelector: {kubernetes.io/arch: arm64}

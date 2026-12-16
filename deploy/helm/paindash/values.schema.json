@@ -241,6 +241,19 @@
         "scrapeTimeout": {"type": "string"}
       }
     },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "alertLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "disabled": {
+          "type": "array",
+          "items": {"enum": ["PaindashExploitedOnInternet", "PaindashScansFailing", "PaindashVulnDBStale", "PaindashInventoryStale", "PaindashAbsent"]}
+        }
+      }
+    },
     "podSecurityContext": {"type": "object"},
     "securityContext": {"type": "object"},
     "resources": {"type": "object"},

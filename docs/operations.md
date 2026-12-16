@@ -26,7 +26,7 @@ curl -s localhost:9090/metrics | grep '^paindash_' | grep -v workload
 kubectl -n paindash logs deploy/paindash | grep -E '"level":"(WARN|ERROR)"'
 ```
 
-[Alerting rules](guide.md#prometheus-metrics) cover the last three. Logs are JSON, one line per event;
+[Alerting rules](guide.md#prometheus-metrics) come with the chart and cover the last three. Logs are JSON, one line per event;
 `PAINDASH_LOG_LEVEL=debug` (through `extraEnv`) says more.
 
 ## Restarting

@@ -236,6 +236,17 @@ serviceMonitor:
   # Scrape timeout; empty uses the Prometheus default.
   scrapeTimeout: ""
 
+prometheusRule:
+  # Creates a Prometheus Operator PrometheusRule with the alerts of files/alerts.yaml: exploited vulnerability on an
+  # internet-facing workload, scans failing, stale vulnerability database, stale inventory, paindash gone.
+  enabled: false
+  # Extra labels, e.g. to match the Prometheus ruleSelector.
+  labels: {}
+  # Labels added to every alert, for the routes of Alertmanager. They win over the ones of the rules (severity).
+  alertLabels: {}
+  # Names of the alerts to leave out, e.g. [PaindashScansFailing].
+  disabled: []
+
 # Pod security context. On OpenShift, set runAsUser, runAsGroup and fsGroup to null: the restricted-v2 SCC assigns them.
 podSecurityContext:
   runAsNonRoot: true

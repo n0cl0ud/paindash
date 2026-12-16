@@ -25,7 +25,11 @@ func TestMetrics(t *testing.T) {
 		cs = append(cs, model.Container{Env: "prod", Container: name, Image: name + ":1", Ref: name + "@" + d, Digest: d, Exposure: model.ExposureNone,
 			WorkloadRef: model.WorkloadRef{Cluster: "prod-1", Namespace: "shop", Kind: "Deployment", Name: "api"}})
 	}
+	cs[1].Exposure = model.ExposureInternet
 	if err := st.ApplyInventory(ctx, store.InventoryChange{Added: cs}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetState(ctx, store.StateExposure, "1"); err != nil {
 		t.Fatal(err)
 	}
 	for i, res := range []model.ScanResult{{Distro: "debian 10.13", DistroEOL: true}, {Distro: "debian 10.13", DistroEOL: true}, {Distro: "debian 12.4"}} {
@@ -55,6 +59,7 @@ func TestMetrics(t *testing.T) {
 		`paindash_vulnerabilities{environment="prod",severity="High"} 1`,
 		`paindash_workload_vulnerabilities{` + workload + `,severity="High",workload="api"} 1`,
 		`paindash_workload_eol{cluster="prod-1",distro="debian 10.13",environment="prod",kind="Deployment",namespace="shop",workload="api"} 1`,
+		`paindash_workload_exposure{cluster="prod-1",environment="prod",exposure="internet",kind="Deployment",namespace="shop",workload="api"} 1`,
 	} {
 		if !strings.Contains(body, want+"\n") {
 			t.Errorf("missing %s", want)

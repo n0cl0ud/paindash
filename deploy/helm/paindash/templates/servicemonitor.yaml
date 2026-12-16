@@ -17,6 +17,8 @@ spec:
   endpoints:
   - port: metrics
     path: /metrics
+    # "namespace" is the one of the workload, not the one of paindash.
+    honorLabels: true
     {{- with .Values.serviceMonitor.interval }}
     interval: {{ . }}
     {{- end }}

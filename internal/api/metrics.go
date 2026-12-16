@@ -37,6 +37,8 @@ var (
 		"Distinct KEV vulnerabilities per workload.", []string{envLabel, "cluster", "namespace", "kind", "workload"}, nil)
 	descEOL = prometheus.NewDesc("paindash_workload_eol",
 		"1 for each distribution past its end of life that a workload runs.", []string{envLabel, "cluster", "namespace", "kind", "workload", "distro"}, nil)
+	descExposure = prometheus.NewDesc("paindash_workload_exposure",
+		"1 for the exposure of each workload (internet, internal or none), to join with the others.", []string{envLabel, "cluster", "namespace", "kind", "workload", "exposure"}, nil)
 	descDBBuilt = prometheus.NewDesc("paindash_vulndb_built_timestamp_seconds",
 		"Build time of the vulnerability database in use.", nil, nil)
 	descSync = prometheus.NewDesc("paindash_inventory_last_sync_timestamp_seconds",
@@ -63,7 +65,7 @@ type collector struct {
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descDBBuilt, descSync, descSkipped, descClients, descComputed} {
+	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descClients, descComputed} {
 		ch <- d
 	}
 }
@@ -132,6 +134,9 @@ func (c *collector) refresh(ctx context.Context) error {
 				add(descWorkload, float64(w.Counts[sev]), env, w.Cluster, w.Namespace, w.Kind, w.Name, string(sev))
 			}
 			add(descWorkloadKEV, float64(w.KEV), env, w.Cluster, w.Namespace, w.Kind, w.Name)
+			if ds.State[store.StateExposure] == "1" {
+				add(descExposure, 1, env, w.Cluster, w.Namespace, w.Kind, w.Name, w.Exposure)
+			}
 			eol := map[string]bool{}
 			for _, ct := range w.Containers {
 				if ct.DistroEOL && !eol[ct.Distro] {

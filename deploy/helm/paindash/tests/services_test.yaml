@@ -37,6 +37,7 @@ tests:
   asserts:
   - equal: {path: 'spec.selector.matchLabels["app.kubernetes.io/component"]', value: metrics}
   - equal: {path: "spec.endpoints[0].port", value: metrics}
+  - equal: {path: "spec.endpoints[0].honorLabels", value: true}
 
 - it: has no NetworkPolicy by default
   template: networkpolicy.yaml

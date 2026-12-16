@@ -1,0 +1,59 @@
+# Alerting rules of paindash, for the Prometheus that scrapes it. The chart puts
+# them in a PrometheusRule (prometheusRule.enabled); without the operator, load
+# this file through rule_files. They need honor_labels on the scrape of paindash.
+# Tested by contribs/check-chart.
+#
+# The aggregations leave out the pod of paindash: a restart neither resets nor
+# doubles an alert.
+groups:
+- name: paindash
+  rules:
+  # One alert per workload, to route to its team by namespace.
+  - alert: PaindashExploitedOnInternet
+    expr: |
+      max by (environment, cluster, namespace, kind, workload) (paindash_workload_kev_vulnerabilities) > 0
+        and on (environment, cluster, namespace, kind, workload)
+      paindash_workload_exposure{exposure="internet"}
+    for: 5m
+    labels:
+      severity: critical
+    annotations:
+      summary: "{{ $labels.namespace }}/{{ $labels.workload }} faces the internet with {{ $value }} actively exploited vulnerabilities"
+      description: "Environment {{ $labels.environment }}, cluster {{ $labels.cluster }}, {{ $labels.kind }}. The vulnerabilities are in the CISA KEV catalog."
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#a-new-kev
+  # An image that cannot be scanned is a blind spot.
+  - alert: PaindashScansFailing
+    expr: max by (environment) (paindash_images{status="failed"}) > 0
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: "{{ $value }} images that run in {{ $labels.environment }} could not be scanned"
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#a-scan-failed
+  # New vulnerabilities are not matched.
+  - alert: PaindashVulnDBStale
+    expr: time() - max(paindash_vulndb_built_timestamp_seconds) > 2 * 86400
+    for: 1h
+    labels:
+      severity: warning
+    annotations:
+      summary: "The vulnerability database of paindash is {{ $value | humanizeDuration }} old"
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-cve-db-badge-is-a-warning
+  # Deployments and removals are not seen.
+  - alert: PaindashInventoryStale
+    expr: time() - max(paindash_inventory_last_sync_timestamp_seconds) > 15 * 60
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: "paindash has not read what runs for {{ $value | humanizeDuration }}"
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-inventory-is-frozen
+  # None of the rules above can fire without its metrics.
+  - alert: PaindashAbsent
+    expr: absent(paindash_stream_clients)
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: "paindash is down, or not scraped"
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#is-it-healthy

@@ -1,0 +1,70 @@
+# Unit tests of files/alerts.yaml, run by promtool (contribs/check-chart).
+rule_files: [alerts.yaml]
+evaluation_interval: 1m
+tests:
+- name: exploited, on the internet only
+  interval: 1m
+  input_series:
+  - {series: 'paindash_workload_kev_vulnerabilities{environment="prod",cluster="prod-1",namespace="shop",kind="Deployment",workload="web",instance="a"}', values: '0x10 2x30'}
+  - {series: 'paindash_workload_exposure{environment="prod",cluster="prod-1",namespace="shop",kind="Deployment",workload="web",exposure="internet",instance="a"}', values: '1x40'}
+  - {series: 'paindash_workload_kev_vulnerabilities{environment="prod",cluster="prod-1",namespace="shop",kind="Deployment",workload="worker",instance="a"}', values: '3x40'}
+  - {series: 'paindash_workload_exposure{environment="prod",cluster="prod-1",namespace="shop",kind="Deployment",workload="worker",exposure="none",instance="a"}', values: '1x40'}
+  - {series: 'paindash_stream_clients', values: '0x40'}
+  alert_rule_test:
+  - {eval_time: 10m, alertname: PaindashExploitedOnInternet}
+  - eval_time: 20m
+    alertname: PaindashExploitedOnInternet
+    exp_alerts:
+    - exp_labels: {severity: critical, environment: prod, cluster: prod-1, namespace: shop, kind: Deployment, workload: web}
+      exp_annotations:
+        summary: "shop/web faces the internet with 2 actively exploited vulnerabilities"
+        description: "Environment prod, cluster prod-1, Deployment. The vulnerabilities are in the CISA KEV catalog."
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#a-new-kev
+  - {eval_time: 20m, alertname: PaindashAbsent}
+- name: something is stuck
+  interval: 5m
+  input_series:
+  - {series: 'paindash_images{environment="prod",status="failed"}', values: '0x35 2x700'}
+  - {series: 'paindash_images{environment="prod",status="scanned"}', values: '9x700'}
+  # Built at 0: two days old at 48 h. Synced for the last time at 10 h.
+  - {series: 'paindash_vulndb_built_timestamp_seconds', values: '0x700'}
+  - {series: 'paindash_inventory_last_sync_timestamp_seconds', values: '0+300x120 36000x580'}
+  - {series: 'paindash_stream_clients', values: '1x700'}
+  alert_rule_test:
+  - {eval_time: 2h, alertname: PaindashScansFailing}
+  - eval_time: 5h
+    alertname: PaindashScansFailing
+    exp_alerts:
+    - exp_labels: {severity: warning, environment: prod}
+      exp_annotations:
+        summary: "2 images that run in prod could not be scanned"
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#a-scan-failed
+  - {eval_time: 47h, alertname: PaindashVulnDBStale}
+  - eval_time: 50h
+    alertname: PaindashVulnDBStale
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "The vulnerability database of paindash is 2d 2h 0m 0s old"
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-cve-db-badge-is-a-warning
+  - {eval_time: 10h, alertname: PaindashInventoryStale}
+  - eval_time: 12h
+    alertname: PaindashInventoryStale
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "paindash has not read what runs for 2h 0m 0s"
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-inventory-is-frozen
+- name: gone
+  interval: 1m
+  input_series:
+  - {series: 'paindash_stream_clients', values: '0x10'}
+  alert_rule_test:
+  - {eval_time: 20m, alertname: PaindashAbsent}
+  - eval_time: 35m
+    alertname: PaindashAbsent
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "paindash is down, or not scraped"
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#is-it-healthy
