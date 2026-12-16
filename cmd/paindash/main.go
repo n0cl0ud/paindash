@@ -4,6 +4,8 @@
 //	paindash snapshot        print the running containers seen through Prometheus
 //	paindash scan REF        scan one image (repo@sha256:...) and print its findings
 //	paindash hash-password   print the bcrypt hash of a password, for PAINDASH_USERS_FILE
+//	paindash token list      print the API tokens of every user
+//	paindash token revoke    revoke one by its id, or all those of a user by their name
 package main
 
 import (
@@ -60,6 +62,8 @@ func main() {
 		err = scanOne(ctx, os.Args[2])
 	case len(os.Args) > 1 && os.Args[1] == "hash-password":
 		err = hashPassword()
+	case len(os.Args) > 1 && os.Args[1] == "token":
+		err = tokenCommand(ctx, os.Args[2:])
 	default:
 		err = run(ctx, log)
 	}
@@ -73,14 +77,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	demoMode := boolEnv("PAINDASH_DEMO")
 	envs := envNames()
 
-	// Either a URL, or the standard PGHOST/PGUSER/PGPASSWORD/... variables.
-	dbURL := os.Getenv("PAINDASH_DATABASE_URL")
-	if dbURL == "" && os.Getenv("PGHOST") == "" {
-		return errors.New("set PAINDASH_DATABASE_URL or the PG* variables (PGHOST, PGUSER, PGPASSWORD, PGDATABASE)")
-	}
-	st, err := store.Open(ctx, dbURL, intEnv("PAINDASH_DB_MAX_CONNS", 4))
+	st, err := openStore(ctx, intEnv("PAINDASH_DB_MAX_CONNS", 4))
 	if err != nil {
-		return fmt.Errorf("database: %w", err)
+		return err
 	}
 	defer st.Close()
 
@@ -178,7 +177,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return errors.New("PAINDASH_POMERIUM_JWKS_URL and PAINDASH_POMERIUM_AUDIENCE are required (or PAINDASH_AUTH=disabled for local dev)")
 		}
 		p := auth.NewPomerium(ctx, jwks, aud, os.Getenv("PAINDASH_POMERIUM_ISSUER"), policy, log)
-		srv.Auth = p.Middleware
+		srv.Auth, srv.Tokens = p.Middleware, auth.NewTokens(st, mode, policy, nil, log)
 	case "oidc", "local":
 		keyFile := os.Getenv("PAINDASH_SESSION_KEY_FILE")
 		var key []byte
@@ -215,7 +214,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		srv.Auth, srv.SignOut = sessions.Middleware, true
+		srv.Auth, srv.SignOut, srv.Tokens = sessions.Middleware, true, auth.NewTokens(st, mode, policy, sessions, log)
 	case "disabled":
 		log.Warn("authentication DISABLED: anyone reaching the port can read everything and record exceptions (as \"anonymous\"); only for local use or behind an authenticating proxy")
 		srv.AuthDisabled = true
@@ -343,6 +342,61 @@ func snapshot(ctx context.Context) error {
 	fmt.Fprintln(tw, "ENV\tCLUSTER\tNAMESPACE\tKIND\tNAME\tCONTAINER\tIMAGE\tDIGEST\tEXPOSURE")
 	for _, c := range cs {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.19s\t%s\n", c.Env, c.Cluster, c.Namespace, c.Kind, c.Name, c.Container, c.Image, c.Digest, c.Exposure)
+	}
+	return tw.Flush()
+}
+
+func openStore(ctx context.Context, conns int) (*store.Store, error) {
+	// Either a URL, or the standard PGHOST/PGUSER/PGPASSWORD/... variables.
+	dbURL := os.Getenv("PAINDASH_DATABASE_URL")
+	if dbURL == "" && os.Getenv("PGHOST") == "" {
+		return nil, errors.New("set PAINDASH_DATABASE_URL or the PG* variables (PGHOST, PGUSER, PGPASSWORD, PGDATABASE)")
+	}
+	st, err := store.Open(ctx, dbURL, conns)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return st, nil
+}
+
+// tokenCommand lists and revokes the API tokens of everyone, for those who run
+// paindash: "list", or "revoke" with an id or the name of a user.
+func tokenCommand(ctx context.Context, args []string) error {
+	usage := errors.New("usage: paindash token list | paindash token revoke <id or user>")
+	if len(args) == 0 || args[0] == "list" && len(args) != 1 || args[0] == "revoke" && (len(args) != 2 || args[1] == "") || args[0] != "list" && args[0] != "revoke" {
+		return usage
+	}
+	st, err := openStore(ctx, 1)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if args[0] == "revoke" {
+		id, owner := int64(0), args[1]
+		if n, err := strconv.ParseInt(owner, 10, 64); err == nil && n > 0 {
+			id, owner = n, ""
+		}
+		n, err := st.RevokeTokens(ctx, id, owner)
+		if err == nil && n == 0 {
+			err = fmt.Errorf("no token with the id, or of the user, %q", args[1])
+		}
+		if err == nil {
+			fmt.Printf("%d revoked\n", n)
+		}
+		return err
+	}
+	tokens, err := st.Tokens(ctx, "")
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tOWNER\tNAME\tCREATED\tEXPIRES\tLAST USED")
+	for _, t := range tokens {
+		used := "never"
+		if t.LastUsedAt != nil {
+			used = t.LastUsedAt.UTC().Format(time.DateOnly)
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Owner, t.Name, t.CreatedAt.UTC().Format(time.DateOnly), t.ExpiresAt.UTC().Format(time.DateOnly), used)
 	}
 	return tw.Flush()
 }

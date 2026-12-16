@@ -21,7 +21,35 @@ The rest of `/api/` belongs to the UI and can change in any release.
 
 ## Authentication
 
-Same as the UI, on the same port (`PAINDASH_AUTH`).
+On the same port as the UI. A script sends an **API token**, in every mode but `disabled`, which needs
+none:
+
+```sh
+curl -H "Authorization: Bearer $PAINDASH_TOKEN" https://paindash.example.com/api/v1/summary?env=prod
+```
+
+Make one in the UI, under **API tokens**: a name, and a lifetime of 90 days at most. It is shown once;
+paindash only keeps its SHA-256 hash. Each user has at most 20.
+
+- **A token only reads `/api/v1/`**, whatever its owner may do: it can neither record an exception nor
+  make another token. Anything else is a 403.
+- **It has the groups its owner had** when it was made, checked against `PAINDASH_ALLOWED_GROUPS` at each
+  use. With `local` accounts, it follows the account: once this one is removed, locked or given a new
+  password, its tokens stop. With `oidc` and `pomerium`, paindash does not learn that someone left:
+  revoke their tokens.
+- **Revoke** yours in the UI. Those who run paindash can revoke anyone's, by its id or by the name of
+  the user:
+
+  ```sh
+  kubectl -n paindash exec deploy/paindash -- paindash token list
+  kubectl -n paindash exec deploy/paindash -- paindash token revoke alice@example.com
+  ```
+
+- A wrong, expired or revoked token is a 401, even next to a valid session cookie. So is a token made
+  with another `PAINDASH_AUTH`.
+
+An authenticating proxy in front of paindash must let these requests through:
+[scripts behind Pomerium](../deploy/README.md#scripts-behind-pomerium).
 
 ## Endpoints
 
@@ -112,22 +140,24 @@ container (only with `include=excepted`).
 
 ## Examples
 
+With `PAINDASH_URL`, and `auth="Authorization: Bearer $PAINDASH_TOKEN"`.
+
 What to do first in production:
 
 ```sh
-curl -fsS "$PAINDASH_URL/api/v1/fix-tasks?env=prod&urgent=1" |
+curl -fsS -H "$auth" "$PAINDASH_URL/api/v1/fix-tasks?env=prod&urgent=1" |
   jq -r '.items[] | "\(.id) \(.kind) \(.repo) \(.priority.severity)"'
 ```
 
 The text to give to an agent:
 
 ```sh
-curl -fsS "$PAINDASH_URL/api/v1/fix-tasks/fx_0123456789abcdef" | jq -r .prompt
+curl -fsS -H "$auth" "$PAINDASH_URL/api/v1/fix-tasks/fx_0123456789abcdef" | jq -r .prompt
 ```
 
 In the CI of a repository, what it has left to fix in production:
 
 ```sh
-curl -fsS "$PAINDASH_URL/api/v1/repos/acme/checkout" |
+curl -fsS -H "$auth" "$PAINDASH_URL/api/v1/repos/acme/checkout" |
   jq '[.tasks[] | select(.env == "prod") | .changes[].packages[] | "\(.name) \(.version) -> \(.target)"] | unique'
 ```

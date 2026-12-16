@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -91,10 +90,7 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in exceptionInput
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+	if !decodeInput(w, r, &in) {
 		return
 	}
 	in.trim()
@@ -189,28 +185,48 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-// writeAllowed guards state-changing requests against cross-site requests:
+// sameSiteJSON guards state-changing requests against cross-site requests:
 // a browser cannot send a JSON body to another origin without a CORS
 // preflight, which this server never grants.
-func (s *Server) writeAllowed(w http.ResponseWriter, r *http.Request) bool {
+func sameSiteJSON(w http.ResponseWriter, r *http.Request) bool {
 	ct := r.Header.Get("Content-Type")
 	site := r.Header.Get("Sec-Fetch-Site")
 	if !strings.HasPrefix(ct, "application/json") || (site != "" && site != "same-origin") {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site or non-JSON write refused"})
 		return false
 	}
-	if s.Auth != nil {
-		u := auth.UserFrom(r.Context())
-		if u == nil || u.Email == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no identity"})
-			return false
-		}
-		if !u.CanEdit {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "read-only: exceptions are recorded by the editor groups"})
-			return false
-		}
-	}
 	return true
+}
+
+// identity returns the user behind a request that changes something. ok is
+// false once it has answered: nobody, or an API token, which only reads.
+func (s *Server) identity(w http.ResponseWriter, r *http.Request) (u model.User, ok bool) {
+	switch user := auth.UserFrom(r.Context()); {
+	case user == nil || user.Email == "":
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no identity"})
+	case user.Token:
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "an API token only reads"})
+	default:
+		return *user, true
+	}
+	return u, false
+}
+
+// writeAllowed guards the exceptions: they are recorded by editors, or by
+// anyone when authentication is disabled.
+func (s *Server) writeAllowed(w http.ResponseWriter, r *http.Request) bool {
+	if !sameSiteJSON(w, r) {
+		return false
+	}
+	if s.Auth == nil {
+		return true
+	}
+	u, ok := s.identity(w, r)
+	if ok && !u.CanEdit {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "read-only: exceptions are recorded by the editor groups"})
+		return false
+	}
+	return ok
 }
 
 // author is who did it, from the authenticated identity.

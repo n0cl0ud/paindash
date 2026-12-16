@@ -34,17 +34,19 @@ export function useCopy(target: RefObject<HTMLElement | null>) {
   return { state, copy };
 }
 
-export const COPY_BLOCKED = "The browser blocked the clipboard: the prompt is selected, copy it with ⌘C / Ctrl+C.";
+export const COPY_BLOCKED = "The browser blocked the clipboard: the text is selected, copy it with ⌘C / Ctrl+C.";
 
 export function CopyButton({
   state,
   onClick,
   disabled,
+  label = "Copy prompt",
   className,
 }: {
   state: CopyState;
   onClick: () => void;
   disabled?: boolean;
+  label?: string;
   className?: string;
 }) {
   return (
@@ -59,7 +61,7 @@ export function CopyButton({
       )}
     >
       <Icon name={state === "ok" ? "check" : "copy"} className="size-4" />
-      {state === "ok" ? "Copied" : "Copy prompt"}
+      {state === "ok" ? "Copied" : label}
     </button>
   );
 }

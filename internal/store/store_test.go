@@ -377,3 +377,68 @@ func TestDeleteSecret(t *testing.T) {
 		t.Errorf("%x, then %x (%v)", first, second, err)
 	}
 }
+
+func TestTokenStore(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	add := func(hash, owner string, ttl time.Duration) model.APIToken {
+		t.Helper()
+		tok, err := st.AddToken(ctx, []byte(hash), model.APIToken{Name: hash, Owner: owner, Mode: "oidc", Groups: []string{"sec"}, Account: "f", ExpiresAt: time.Now().Add(ttl)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	a := add("a", "alice", time.Hour)
+	add("b", "alice", -time.Minute)
+	add("c", "bob", time.Hour)
+	add("old", "bob", -8*24*time.Hour)
+	if _, err := st.AddToken(ctx, []byte("a"), model.APIToken{Name: "x", Owner: "eve", ExpiresAt: time.Now().Add(time.Hour)}); err == nil {
+		t.Error("the same token for two users")
+	}
+
+	got, err := st.TokenByHash(ctx, []byte("a"))
+	if err != nil || got == nil || got.ID != a.ID || got.Owner != "alice" || got.Mode != "oidc" || got.Account != "f" || !slices.Equal(got.Groups, []string{"sec"}) || got.LastUsedAt != nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, err = st.TokenByHash(ctx, []byte("a")); err != nil || got.LastUsedAt == nil {
+		t.Errorf("its use is not noted: %+v %v", got, err)
+	}
+	for _, none := range []string{"b", "nope", ""} {
+		if got, err := st.TokenByHash(ctx, []byte(none)); err != nil || got != nil {
+			t.Errorf("%q: %+v %v", none, got, err)
+		}
+	}
+	if n, err := st.CountTokens(ctx, "alice"); err != nil || n != 1 {
+		t.Errorf("%d tokens that work, %v", n, err)
+	}
+	if _, err := st.Prune(ctx, time.Hour); err != nil { // the recently expired ones are still listed
+		t.Fatal(err)
+	}
+	if all, err := st.Tokens(ctx, ""); err != nil || len(all) != 3 {
+		t.Errorf("%+v %v", all, err)
+	}
+	again := add("a2", "alice", time.Hour)
+	again.Name = "a"
+	if err := st.ReplaceTokens(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.TokenByHash(ctx, []byte("a")); err != nil || got != nil {
+		t.Errorf("replaced, and still there: %+v %v", got, err)
+	}
+	if n, err := st.RevokeTokens(ctx, again.ID, "alice"); err != nil || n != 1 {
+		t.Errorf("%d %v", n, err)
+	}
+	a = add("a", "alice", time.Hour)
+	if n, err := st.RevokeTokens(ctx, a.ID, "bob"); err != nil || n != 0 {
+		t.Errorf("bob revoked %d of alice (%v)", n, err)
+	}
+	if n, err := st.RevokeTokens(ctx, a.ID, "alice"); err != nil || n != 1 {
+		t.Errorf("%d %v", n, err)
+	}
+	if n, err := st.RevokeTokens(ctx, 0, "bob"); err != nil || n != 1 {
+		t.Errorf("all of bob: %d %v", n, err)
+	}
+	if left, err := st.Tokens(ctx, ""); err != nil || len(left) != 1 || left[0].Name != "b" {
+		t.Errorf("%+v %v", left, err)
+	}
+}

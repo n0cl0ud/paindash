@@ -6,6 +6,9 @@
   ([docs/api.md](docs/api.md)). Its **fix tasks** group the work of an environment into pull requests:
   fix a source repository, pin an image that an earlier environment already runs, or bump a
   third-party one. Each has a stable ID, a priority, and a prompt.
+- **API tokens** for scripts and agents, in every authentication mode: made and revoked in the UI
+  (**API tokens**) or with `paindash token`, 90 days at most, stored as a hash. They only read `/api/v1/`.
+  Behind Pomerium, that path needs [a route of its own](deploy/README.md#scripts-behind-pomerium).
 - **Sessions** (`oidc` and `local`) end when the user signs out: a copied cookie no longer works, and the
   live streams stop. The key that seals them can come from a file, `PAINDASH_SESSION_KEY_FILE`
   (`auth.sessionKey`), instead of the database, and be rotated without signing anyone out. With OpenID

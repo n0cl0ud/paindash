@@ -264,6 +264,22 @@ type User struct {
 	Groups []string `json:"groups"`
 	// CanEdit: may record and revoke exceptions (PAINDASH_EDITOR_GROUPS).
 	CanEdit bool `json:"canEdit"`
+	// Token: a script or an agent, with an API token of that user.
+	Token bool `json:"-"`
+}
+
+// APIToken lets a script read /api/v1 in the name of its owner. Its text is
+// not kept.
+type APIToken struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Owner      string     `json:"owner"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	ExpiresAt  time.Time  `json:"expiresAt"`
+	LastUsedAt *time.Time `json:"lastUsedAt"`
+	Mode       string     `json:"-"` // PAINDASH_AUTH it was made with: worthless in another
+	Groups     []string   `json:"-"` // of the owner when it was made
+	Account    string     `json:"-"` // local: fingerprint of the account
 }
 
 type Meta struct {

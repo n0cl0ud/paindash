@@ -195,6 +195,15 @@ export function TopBar({
               Read-only
             </span>
           )}
+          {meta.user && (
+            <NavLink
+              to={href("/tokens")}
+              className={({ isActive }) => cx("text-xs font-medium hover:text-ink", isActive ? "text-ink" : "text-ink-2")}
+              title="Tokens for scripts and coding agents"
+            >
+              API tokens
+            </NavLink>
+          )}
           {meta.signOut && (
             // A plain form: the session cookie is HttpOnly, the server ends it.
             <form method="post" action="/auth/logout">

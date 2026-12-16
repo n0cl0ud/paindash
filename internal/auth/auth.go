@@ -55,7 +55,8 @@ func intersects(a, b []string) bool {
 	return slices.ContainsFunc(a, func(g string) bool { return slices.Contains(b, g) })
 }
 
-func withUser(ctx context.Context, u *model.User) context.Context {
+// WithUser is the context of a request made by u.
+func WithUser(ctx context.Context, u *model.User) context.Context {
 	return context.WithValue(ctx, ctxKey{}, u)
 }
 

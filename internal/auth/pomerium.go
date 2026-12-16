@@ -69,6 +69,6 @@ func (p *Pomerium) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), p.policy.user(who, claims.Groups))))
+		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), p.policy.user(who, claims.Groups))))
 	})
 }

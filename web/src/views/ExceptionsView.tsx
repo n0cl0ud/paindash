@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { Link } from "react-router";
-import { api, ApiError, invalidateExceptionViews, OPENVEX_URL, queries } from "../api/client";
+import { api, invalidateExceptionViews, OPENVEX_URL, queries } from "../api/client";
 import type { Exception } from "../api/types";
+import { ConfirmAction } from "../components/ConfirmAction";
 import { Icon } from "../components/Icon";
 import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States";
 import { cx } from "../lib/cx";
@@ -41,69 +42,19 @@ function StateBadge({ e, now }: { e: Exception; now: number }) {
   }
 }
 
-/** "Revoke", then an explicit confirm step (Escape or Cancel backs out). */
 function Revoke({ e }: { e: Exception }) {
   const { canEdit } = useEnv();
   const qc = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
-  const revokeRef = useRef<HTMLButtonElement>(null);
-  const backOut = useRef(false);
-  const revoke = useMutation({
-    mutationFn: () => api.revokeException(e.id),
-    onSuccess: () => invalidateExceptionViews(qc),
-  });
-
-  // Give focus back to "Revoke" after backing out of the confirm step.
-  useEffect(() => {
-    if (!confirming && backOut.current) revokeRef.current?.focus();
-    backOut.current = false;
-  }, [confirming]);
-
   if (e.state === "expired" || e.state === "revoked" || !canEdit) return null;
-  if (!confirming) {
-    return (
-      <button
-        ref={revokeRef}
-        type="button"
-        onClick={() => setConfirming(true)}
-        className="text-sm font-medium text-bad-text hover:underline"
-      >
-        Revoke
-      </button>
-    );
-  }
-  const cancel = () => {
-    backOut.current = true;
-    setConfirming(false);
-    revoke.reset();
-  };
-  const error = revoke.error instanceof ApiError ? revoke.error.detail || revoke.error.message : revoke.error && "Failed";
   return (
-    <span
-      className="inline-flex flex-wrap items-center gap-2"
-      onKeyDown={(ev) => {
-        if (ev.key === "Escape") cancel();
-      }}
-    >
-      <button
-        type="button"
-        autoFocus
-        disabled={revoke.isPending}
-        onClick={() => revoke.mutate()}
-        title="The finding comes back in the lists"
-        className="rounded-md bg-bad px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white hover:opacity-90 disabled:opacity-50"
-      >
-        {revoke.isPending ? "Revoking…" : "Confirm revoke"}
-      </button>
-      <button type="button" onClick={cancel} className="text-xs text-ink-2 hover:text-ink">
-        Cancel
-      </button>
-      {error && (
-        <span role="alert" className="text-xs text-bad-text">
-          {error}
-        </span>
-      )}
-    </span>
+    <ConfirmAction
+      label="Revoke"
+      confirm="Confirm revoke"
+      pending="Revoking…"
+      title="The finding comes back in the lists"
+      action={() => api.revokeException(e.id)}
+      onDone={() => invalidateExceptionViews(qc)}
+    />
   );
 }
 

@@ -125,7 +125,7 @@ func (a *Sessions) Middleware(next http.Handler) http.Handler {
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if u := a.current(r); u != nil {
 			// Asked again by what outlives the request of a page: the live stream.
-			ctx := context.WithValue(withUser(r.Context(), u), checkKey{}, func() bool { return a.current(r) != nil })
+			ctx := context.WithValue(WithUser(r.Context(), u), checkKey{}, func() bool { return a.current(r) != nil })
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}

@@ -173,6 +173,16 @@ password: signed out), OpenID Connect users and groups at sign-in only: their se
 instead of 12, which the UI renews by itself. Refresh tokens would shorten that, for one more secret
 to keep per user.
 
+### 26. API tokens that only read
+**Decision.** Personal tokens for scripts and agents, in every authentication mode: made in the UI,
+stored as a hash, 90 days at most, good for `GET /api/v1/` and nothing else. An agent gets one through
+the browser of its user (code and PKCE, on a loopback address).
+**Why.** Sessions are cookies, out of reach of a script, and each proxy has its own way for programs to
+sign in. An agent reads data that comes from images nobody vetted: if one of them talks it into
+something, that cannot be silencing a vulnerability.
+**Implies.** No scopes to choose, and no token for exceptions: recording one takes a person. In `oidc`
+and `pomerium` modes, the tokens of someone who leaves live until revoked or expired.
+
 ### 18. Session expiry reloads the page
 **Decision.** On a 401 or a login redirect, reload once (not more than once a minute, never while
 the exception form is open); otherwise show a banner.

@@ -227,6 +227,30 @@ export interface PromptResponse {
 /** What a fix prompt works on: the "To fix" list, or everything with a fix. */
 export type FixScope = "todo" | "fixable";
 
+// ---- API tokens of the signed-in user --------------------------------------------
+
+// GET /api/tokens: {items}, POST /api/tokens: NewApiToken, POST /api/tokens/{id}/revoke
+export interface ApiToken {
+  id: number;
+  name: string;
+  owner: string;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface NewApiToken extends ApiToken {
+  token: string; // shown once, never stored
+}
+
+/** What a client on this computer asks for, in the URL of the page (paindash-agent login). */
+export interface ClientRequest {
+  name: string;
+  challenge: string;
+  callback: string;
+  state: string;
+}
+
 // ---- Exceptions (OpenVEX "not_affected" statements) ----------------------------
 
 export type VexJustification =

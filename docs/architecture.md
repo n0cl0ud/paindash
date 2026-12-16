@@ -604,6 +604,8 @@ matched by value, without a foreign key. Deleting an image cascades to its findi
 | `events` | the live feed, per environment (`*` for every one), pruned after the retention period |
 | `history` | headline numbers per environment over time |
 | `history_facts` | what those numbers are made of, as validity intervals, to recount any scope |
+| `secrets`, `revoked_sessions` | the key of the session cookies, unless it comes from a file; the sessions signed out, until their expiry |
+| `api_tokens` | hash, owner, groups and expiry of the API tokens; deleted when revoked, or a week after their expiry |
 | `state` | `inventory_last_sync`, `vulndb_built_at`, `vulndb_checked_at`, `kev_loaded`, `initial_scan_done`, `match_rules_version`, `exposure_available`, `history_exception_markers_pruned` |
 
 ## Read model and caching
@@ -748,6 +750,12 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
     instead of 12 h). The sign-in form and sign-out accept posts from
     `PAINDASH_PUBLIC_URL` only (`Origin`, `Sec-Fetch-Site`), and redirects after sign-in stay on
     the site.
+  - API tokens: `pd_` and 200 random bits, kept as a SHA-256 hash, 90 days at most, 20 per user. The
+    middleware only lets them `GET` under `/api/v1/`, and the write handlers refuse them again. The
+    owner's groups are checked at each use, and in `local` mode their account too. A token never
+    falls back on a session cookie, nor works in another mode. A client gets its own through the
+    browser of its user: a code, valid once and for 2 minutes, goes to a loopback address, and is only
+    exchanged with the secret that the client started with (PKCE).
   - `PAINDASH_ALLOWED_GROUPS` decides who gets in, `PAINDASH_EDITOR_GROUPS` who may record and
     revoke exceptions (403 for the others).
   - `PAINDASH_AUTH=disabled` serves anyone reaching the port and records exceptions as `anonymous`:

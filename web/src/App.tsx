@@ -16,6 +16,7 @@ import { parseScope, scopeKey, type Scope } from "./lib/scope";
 import { ExceptionsView } from "./views/ExceptionsView";
 import { FindingsView } from "./views/FindingsView";
 import { TodoView } from "./views/TodoView";
+import { TokensView } from "./views/TokensView";
 import { WorkloadDetailView } from "./views/WorkloadDetailView";
 import { WorkloadsView } from "./views/WorkloadsView";
 
@@ -62,9 +63,9 @@ function Shell({ meta }: { meta: Meta }) {
     [rawNs, rawWl, rawExp, exposureAvailable],
   );
   const onWorkloadPage = location.pathname.startsWith("/workloads/");
-  // Exceptions apply to every env: no KPIs nor scope bar there (?env= and the
-  // scope stay in the URL for the other tabs).
-  const onExceptions = location.pathname === "/exceptions";
+  // Exceptions apply to every env, tokens to none: no KPIs nor scope bar there
+  // (?env= and the scope stay in the URL for the other tabs).
+  const aside = location.pathname === "/exceptions" || location.pathname === "/tokens";
 
   // Keep ?env= in the URL so that every view is a shareable link.
   useEffect(() => {
@@ -155,15 +156,16 @@ function Shell({ meta }: { meta: Meta }) {
       <ScansProvider>
         <TopBar meta={meta} live={live} onEnvChange={setEnv} onEnvHover={prefetch} />
         <main className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6">
-          {!onWorkloadPage && !onExceptions && <ScopeBar />}
-          {!onExceptions && <KpiRow />}
-          {!onExceptions && !onWorkloadPage && <HistoryPanel />}
+          {!onWorkloadPage && !aside && <ScopeBar />}
+          {!aside && <KpiRow />}
+          {!aside && !onWorkloadPage && <HistoryPanel />}
           <Routes>
             <Route path="/" element={<TodoView />} />
             <Route path="/workloads" element={<WorkloadsView />} />
             <Route path="/workloads/:cluster/:namespace/:kind/:name" element={<WorkloadDetailView />} />
             <Route path="/vulns" element={<FindingsView />} />
             <Route path="/exceptions" element={<ExceptionsView />} />
+            {meta.user && <Route path="/tokens" element={<TokensView />} />}
             <Route path="*" element={<Navigate to={ctx.href("/")} replace />} />
           </Routes>
         </main>

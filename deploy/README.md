@@ -411,6 +411,20 @@ auth:
   allowedGroups: []                  # optional app-side check on the "groups" claim
 ```
 
+<a id="scripts-behind-pomerium"></a>
+**Scripts and agents** have no browser to sign in with: they send an
+[API token](../docs/api.md#authentication), that paindash checks itself. Give `/api/v1/`, the only
+paths that tokens open, a route of its own:
+
+```yaml
+- from: https://paindash.example.com
+  prefix: /api/v1/
+  to: http://paindash.paindash.svc.cluster.local:8080
+  allow_public_unauthenticated_access: true
+```
+
+paindash answers 401 there to anything without a valid token. Without this route, tokens are of no use.
+
 ### OpenID Connect
 
 paindash signs users in with your identity provider, authorization code flow with PKCE, then keeps
@@ -502,6 +516,10 @@ only accepts posts from that origin.
 | Removed or locked in the accounts file, or given a new password (`local`) | within 10 seconds of the file reaching the pod (a Secret takes about a minute) |
 | Removed from the identity provider, or from a group (`oidc`) | when the session expires: `auth.sessionTtl`, 1 hour by default |
 | Everyone, now | replace the session key (below) |
+
+**API tokens** outlive sessions. Those of a `local` account end with it. In `oidc` and `pomerium` modes,
+revoke the ones of someone who leaves: `paindash token revoke <user>`
+([API tokens](../docs/api.md#authentication)).
 
 **The session key.** Whoever has it can make a session for any user and group. By default paindash
 makes one and keeps it in its database, so reading the database, or a backup of it, is enough. To keep

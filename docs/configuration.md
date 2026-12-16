@@ -111,7 +111,8 @@ applies to the next scans.
 | `PAINDASH_ALLOWED_GROUPS`<br><sub>`auth.allowedGroups`</sub> | | groups allowed in; empty allows any authenticated user |
 | `PAINDASH_EDITOR_GROUPS`<br><sub>`auth.editorGroups`</sub> | | groups that may record and revoke exceptions, the others are read-only; empty: everyone allowed in |
 
-Each mode, with examples: [Authentication](../deploy/README.md#authentication).
+Each mode, with examples: [Authentication](../deploy/README.md#authentication). API tokens have no
+setting: [Authentication of scripts](api.md#authentication).
 
 > [!WARNING]
 > `PAINDASH_AUTH=disabled` serves anyone who reaches port 8080 and records exceptions as

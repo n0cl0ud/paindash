@@ -278,8 +278,8 @@ much, not what moved it.
 - **Badges:** `DEMO` in demo mode; `No auth` when authentication is disabled; "N exceptions
   expiring soon" (links to Exceptions); the live stream status (Live, Connecting, Reconnecting,
   Offline after 20 s without a connection); the signed-in user; `Read-only` for a user outside the
-  editor groups (no "Mark as not affected", no "Revoke"); **Sign out** when paindash holds the
-  session (`oidc`, `local`).
+  editor groups (no "Mark as not affected", no "Revoke"); **API tokens**, to let scripts and agents
+  [read the API](api.md) in your name; **Sign out** when paindash holds the session (`oidc`, `local`).
 - **CVE DB badge:** the age of the vulnerability database build in use. It turns into a warning when
   the database was built more than 2 days ago ("is the feed still published?") or has not been
   checked for 3 hours ("is the scanner stuck?"). The tooltip gives the build and check times.

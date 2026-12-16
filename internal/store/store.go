@@ -235,6 +235,10 @@ func (s *Store) Prune(ctx context.Context, retention time.Duration) (images int6
 		if _, err := tx.Exec(ctx, `DELETE FROM events WHERE ts < $1`, cutoff); err != nil {
 			return err
 		}
+		// Listed as expired for a while, so that their owner knows what stopped.
+		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days'`); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM deployments d USING deployments n
 			WHERE n.cluster = d.cluster AND n.namespace = d.namespace AND n.kind = d.kind
 			  AND n.name = d.name AND n.container = d.container AND n.digest = d.digest AND n.id > d.id`)
@@ -1121,6 +1125,76 @@ func (s *Store) Secret(ctx context.Context, name string, size int) ([]byte, erro
 	var v []byte
 	err := s.pool.QueryRow(ctx, `SELECT value FROM secrets WHERE name = $1`, name).Scan(&v)
 	return v, err
+}
+
+// ---- API tokens -------------------------------------------------------------
+
+const tokenCols = `id, name, owner, created_at, expires_at, last_used_at, mode, groups, account`
+
+func scanToken(row pgx.CollectableRow) (model.APIToken, error) {
+	var t model.APIToken
+	err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Mode, &t.Groups, &t.Account)
+	return t, err
+}
+
+func (s *Store) AddToken(ctx context.Context, hash []byte, t model.APIToken) (model.APIToken, error) {
+	rows, err := s.pool.Query(ctx, `INSERT INTO api_tokens (hash, name, owner, mode, groups, account, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+tokenCols, hash, t.Name, t.Owner, t.Mode, nonNil(t.Groups), t.Account, t.ExpiresAt)
+	if err != nil {
+		return t, err
+	}
+	return pgx.CollectExactlyOneRow(rows, scanToken)
+}
+
+// TokenByHash returns a token that has not expired, nil when there is none, and
+// notes its use, to the minute.
+func (s *Store) TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens WHERE hash = $1 AND expires_at > now()`, hash)
+	if err != nil {
+		return nil, err
+	}
+	t, err := pgx.CollectExactlyOneRow(rows, scanToken)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if t.LastUsedAt == nil || time.Since(*t.LastUsedAt) > time.Minute {
+		_, err = s.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at = now() WHERE id = $1`, t.ID)
+	}
+	return &t, err
+}
+
+// CountTokens counts the tokens of a user that still work.
+func (s *Store) CountTokens(ctx context.Context, owner string) (n int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens WHERE owner = $1 AND expires_at > now()`, owner).Scan(&n)
+	return n, err
+}
+
+// ReplaceTokens revokes the other tokens of the same owner and name.
+func (s *Store) ReplaceTokens(ctx context.Context, by model.APIToken) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE owner = $1 AND name = $2 AND id <> $3`, by.Owner, by.Name, by.ID)
+	return err
+}
+
+// Tokens lists the tokens of a user, or of everyone (""), the recently expired
+// ones included.
+func (s *Store) Tokens(ctx context.Context, owner string) ([]model.APIToken, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens WHERE $1::text IN ('', owner) ORDER BY owner, expires_at DESC, id DESC`, owner)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanToken)
+}
+
+// RevokeTokens deletes a token (id 0: all of them) of a user ("": of anyone).
+func (s *Store) RevokeTokens(ctx context.Context, id int64, owner string) (int64, error) {
+	if id == 0 && owner == "" {
+		return 0, errors.New("revoke tokens: an id or an owner is required")
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE $1::bigint IN (0, id) AND $2::text IN ('', owner)`, id, owner)
+	return tag.RowsAffected(), err
 }
 
 // DeleteSecret forgets a secret that is not used anymore.

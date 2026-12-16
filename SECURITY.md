@@ -39,6 +39,9 @@ The latest release.
   expires (`PAINDASH_SESSION_TTL`, 1 hour by default). Whoever has the key that seals the sessions can
   make one for anybody: it is in the database, and its backups, unless `PAINDASH_SESSION_KEY_FILE` gives
   another.
+- **API tokens.** Shown once, stored as a SHA-256 hash, 90 days at most. They only read `/api/v1/`: no
+  token can record an exception. Those of a local account end with it; with OpenID Connect or Pomerium,
+  revoke the ones of someone who leaves (`paindash token revoke <user>`).
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on port 9090 without
   authentication, on a Service of their own that stays inside the cluster: never route it. The
   chart's optional NetworkPolicy closes it to everyone but your Prometheus.

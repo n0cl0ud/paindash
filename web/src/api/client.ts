@@ -3,6 +3,8 @@ import type { Scope } from "../lib/scope";
 import {
   SEVERITIES,
   type AffectedContainer,
+  type ApiToken,
+  type ClientRequest,
   type EventsResponse,
   type Exception,
   type ExceptionInput,
@@ -13,6 +15,7 @@ import {
   type HistoryResponse,
   type ImagesResponse,
   type Meta,
+  type NewApiToken,
   type PromptResponse,
   type Severity,
   type Summary,
@@ -264,6 +267,13 @@ export const api = {
   /** The author is taken from the Pomerium identity server-side, never sent. */
   createException: (input: ExceptionInput) => postJson<Exception>("/api/exceptions", input),
   revokeException: (id: number) => postJson<Exception>(`/api/exceptions/${id}/revoke`),
+  tokens: (signal?: AbortSignal) =>
+    getJson<{ items: ApiToken[] }>("/api/tokens", signal).then((r) => ({ items: arr(r.items) })),
+  createToken: (name: string, days: number) => postJson<NewApiToken>("/api/tokens", { name, days }),
+  /** Answers where to bring the code that the client exchanges for its token. */
+  authorizeToken: (r: ClientRequest, days: number) =>
+    postJson<{ redirect: string }>("/api/tokens/authorize", { ...r, days }),
+  revokeToken: (id: number) => postJson<{ id: number }>(`/api/tokens/${id}/revoke`),
   history: (days: number, scope: Scope, signal?: AbortSignal) =>
     getJson<HistoryResponse>(`/api/history?${qs({ days, ...scopeParams(scope) })}`, signal).then((r) => ({
       ...r,
@@ -342,6 +352,12 @@ export const queries = {
     queryOptions({
       queryKey: ["exceptions"],
       queryFn: ({ signal }) => api.exceptions(signal),
+    }),
+  /** Not env-scoped: those of the signed-in user. */
+  tokens: () =>
+    queryOptions({
+      queryKey: ["tokens"],
+      queryFn: ({ signal }) => api.tokens(signal),
     }),
   /** Every env at once (the chart compares them); 0 days = all. */
   history: (days: number, scope: Scope) =>

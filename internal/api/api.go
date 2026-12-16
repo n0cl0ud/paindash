@@ -43,6 +43,8 @@ type Server struct {
 	// Promotion is the order fixes travel through the envs (e.g. dev, test,
 	// prod): only an earlier env's image can be promoted to a later one.
 	Promotion []string
+	// Tokens let scripts read /api/v1, next to Auth (nil without it).
+	Tokens *auth.Tokens
 	// AuthDisabled: anyone reaching the port is served, the UI says so.
 	AuthDisabled bool
 	// SignOut: Auth keeps its own session cookie (oidc, local), ended by
@@ -117,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/history", s.history)
 	api.HandleFunc("GET /api/stream", s.stream)
 	s.v1Routes(api)
+	s.tokenRoutes(api)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
@@ -127,6 +130,9 @@ func (s *Server) Handler() http.Handler {
 	var h http.Handler = root
 	if s.Auth != nil {
 		h = s.Auth(h)
+	}
+	if s.Tokens != nil {
+		h = s.Tokens.Middleware(root, h)
 	}
 	return s.harden(h)
 }
