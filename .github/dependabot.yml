@@ -2,6 +2,8 @@
 # Monday 05:00 Europe/Paris. Minor and patch bumps are grouped per ecosystem;
 # every PR goes through pr-verify.yml and is merged by a human (weekly, see
 # CONTRIBUTING.md).
+# Security fixes come together too, one PR per directory: the checks scan the
+# whole project, so that a PR with one fix fails on the advisories of the others.
 # Docker digest pins are not tracked by Dependabot: see audit-docker-digests.yml.
 version: 2
 updates:
@@ -21,6 +23,9 @@ updates:
     go-deps:
       patterns: ["*"]
       update-types: ["minor", "patch"]
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
 
 # The scanners and the ECR credential helper. Go marks `tool` dependencies as indirect, which Dependabot skips
 # unless allowed by name; what they pull along moves with them. The cooldown is
@@ -40,6 +45,10 @@ updates:
   labels: [dependencies]
   commit-message:
     prefix: "chore(deps)"
+  groups:
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
 
 - package-ecosystem: gomod
   directory: /tools/grype
@@ -56,6 +65,10 @@ updates:
   labels: [dependencies]
   commit-message:
     prefix: "chore(deps)"
+  groups:
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
 
 - package-ecosystem: gomod
   directory: /tools/ecr-login
@@ -72,6 +85,10 @@ updates:
   labels: [dependencies]
   commit-message:
     prefix: "chore(deps)"
+  groups:
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
 
 - package-ecosystem: npm
   directory: /web
@@ -88,6 +105,9 @@ updates:
     web-deps:
       patterns: ["*"]
       update-types: ["minor", "patch"]
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
   # Follows the Node major of the build image, moved by hand to the next LTS.
   ignore:
     - dependency-name: "@types/node"
@@ -104,6 +124,10 @@ updates:
   labels: [dependencies, ci]
   commit-message:
     prefix: "chore(ci)"
+  groups:
+    security:
+      applies-to: security-updates
+      patterns: ["*"]
 
 - package-ecosystem: docker
   directory: /
