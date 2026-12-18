@@ -32,6 +32,7 @@ import (
 
 	"github.com/n0cl0ud/paindash/internal/api"
 	"github.com/n0cl0ud/paindash/internal/auth"
+	"github.com/n0cl0ud/paindash/internal/dbauth"
 	"github.com/n0cl0ud/paindash/internal/demo"
 	"github.com/n0cl0ud/paindash/internal/enrich"
 	"github.com/n0cl0ud/paindash/internal/inventory"
@@ -348,13 +349,28 @@ func snapshot(ctx context.Context) error {
 	return tw.Flush()
 }
 
+// databaseAWSIAM is the PAINDASH_DATABASE_AUTH of Amazon RDS and Aurora.
+const databaseAWSIAM = "aws-iam"
+
 func openStore(ctx context.Context, conns int) (*store.Store, error) {
 	// Either a URL, or the standard PGHOST/PGUSER/PGPASSWORD/... variables.
 	dbURL := os.Getenv("PAINDASH_DATABASE_URL")
 	if dbURL == "" && os.Getenv("PGHOST") == "" {
 		return nil, errors.New("set PAINDASH_DATABASE_URL or the PG* variables (PGHOST, PGUSER, PGPASSWORD, PGDATABASE)")
 	}
-	st, err := store.Open(ctx, dbURL, conns)
+	opts := store.Options{MaxConns: conns, Warn: slog.Default().Warn}
+	switch mode := env("PAINDASH_DATABASE_AUTH", "password"); mode {
+	case "password":
+	case databaseAWSIAM:
+		tokens, err := dbauth.AWSIAM(ctx, slog.Default().Warn)
+		if err != nil {
+			return nil, fmt.Errorf("PAINDASH_DATABASE_AUTH: %w", err)
+		}
+		opts.Token = tokens
+	default:
+		return nil, fmt.Errorf("PAINDASH_DATABASE_AUTH: unknown mode %q (password or aws-iam)", mode)
+	}
+	st, err := store.OpenWith(ctx, dbURL, opts)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
@@ -413,7 +429,10 @@ func scannerCLI() (*scan.CLI, error) {
 	if err != nil {
 		return nil, fmt.Errorf("PAINDASH_UPSTREAM_PACKAGES: %w", err)
 	}
-	return &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE"), Upstream: extra}, nil
+	// With IAM authentication, the AWS credentials of the pod open the database:
+	// the scanners only get them to pull from ECR.
+	noAWS := os.Getenv("PAINDASH_DATABASE_AUTH") == databaseAWSIAM && len(list(os.Getenv("PAINDASH_ECR_REGISTRIES"))) == 0
+	return &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE"), Upstream: extra, NoAWS: noAWS}, nil
 }
 
 // scanOne runs the real scanner pipeline (syft, grype, parsing) on one image

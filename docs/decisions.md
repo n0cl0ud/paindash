@@ -194,6 +194,16 @@ images change.
 **Implies.** A claimed vulnerability is still listed, counted and alerted on. paindash never asks GitHub about
 the pull request: it has no access to it.
 
+### 29. A database without a password, where the cloud signs
+**Decision.** `PAINDASH_DATABASE_AUTH=aws-iam`: each new connection signs in with a token made from the
+IAM role of the pod, with the AWS SDK. TLS is required, one host only.
+**Why.** A password in a Secret is copied, forgotten and rarely rotated. The role of the pod is already
+there, expires by itself, and its use is logged by the cloud. The SDK rather than our own signature: the
+ways a pod gets its credentials (IRSA, Pod Identity, node role) are many and move.
+**Implies.** 3.6 MB more in the binary. Other clouds have their own tokens, to add the same way. When the
+same role pulls from ECR, the scanners hold it: the isolation of the scanners is the answer, not a second
+role.
+
 ### 27. The MCP server runs on the computer of the user
 **Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads
 `/api/v1`. It uses the official Go SDK. Its answers are short, and all it can change is who works on a task.

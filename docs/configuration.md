@@ -19,6 +19,7 @@ defaults below.
 |---|---|---|
 | `PAINDASH_DATABASE_URL`<br><sub>`database.url`, or `database.existingSecret`</sub> | | PostgreSQL 14+, e.g. `postgres://paindash:…@db:5432/paindash?sslmode=require` |
 | `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`<br><sub>`extraEnv` or `envFrom`</sub> | | instead of the URL, the standard libpq variables |
+| `PAINDASH_DATABASE_AUTH`<br><sub>`database.auth`</sub> | `password` | `aws-iam` signs in to Amazon RDS or Aurora with the IAM role of the pod: a token per connection instead of a password. The URL then has no password, and must use TLS ([how](../deploy/README.md#without-a-password-iam-authentication-on-aws)) |
 | `PAINDASH_DB_MAX_CONNS`<br><sub>`database.maxConns`</sub> | `4` | connection pool size |
 
 Migrations run at startup. Unless `PAINDASH_SESSION_KEY_FILE` is set, the database also holds the key

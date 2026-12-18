@@ -14,6 +14,8 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
   hash) with user verification, enrolled after a fresh sign-in or through a short-lived invitation
   (`paindash passkey invite`); `*` in front of a hash keeps locking the account, passkeys included.
   Identity providers and Pomerium already offer passkeys in the other modes.
+- **A database without a password on other clouds** (Cloud SQL, Azure Database), like IAM
+  authentication on Amazon RDS.
 - **Dependabot alerts ingestion**, to cross-check source-level alerts with what runs.
 - **CVE delta on GitOps pull requests**: comment the vulnerabilities an image bump adds or removes.
 

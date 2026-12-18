@@ -37,6 +37,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `internal/inventory` | `Source` interface; `Prometheus` reads kube-state-metrics series, attributes pods to workloads, derives exposure |
 | `internal/pipeline` | `Syncer` (inventory every 30 s, events), `Worker` (scan queue, hourly DB check, rematch, retries), `Enricher` (KEV, EPSS) |
 | `internal/scan` | syft/grype CLIs, SBOM pruning and match rules (`RulesVersion`), registry auth, OCI provenance labels |
+| `internal/dbauth` | passwords of the database that are not in its URL: IAM tokens for Amazon RDS (`PAINDASH_DATABASE_AUTH`) |
 | `internal/store` | PostgreSQL (pgx), embedded migrations `migrations/NNN_*.sql` run at startup; `Dataset` loads the read model |
 | `internal/view` | pure read model: findings, summary, workloads, scope, promotion hints, image origin |
 | `internal/fix` | fix prompts for coding agents; their text is compared with `testdata/*.md` (`go test ./internal/fix -update`, then read the diff) |

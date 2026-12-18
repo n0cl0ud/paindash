@@ -51,6 +51,7 @@
   "PAINDASH_PULL_THROUGH_PREFIXES" (join "," .Values.fixPrompt.pullThroughPrefixes)
   "PAINDASH_GITOPS_REPO" .Values.fixPrompt.gitopsRepo
   "PAINDASH_RETENTION" .Values.retention
+  "PAINDASH_DATABASE_AUTH" .Values.database.auth
   "PAINDASH_DB_MAX_CONNS" .Values.database.maxConns
   "PAINDASH_DEMO" (ternary "1" "" .Values.demo.enabled)
 }}

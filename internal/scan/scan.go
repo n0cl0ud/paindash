@@ -38,6 +38,9 @@ type CLI struct {
 	Grype       string        // path to grype, default "grype"
 	SBOMTimeout time.Duration // pulling large images can be slow
 	Upstream    []Upstream    // packages to add to the built-in ones
+	// NoAWS keeps the AWS credentials of paindash away from the scanners: for
+	// when they open its database, and no image is pulled from ECR with them.
+	NoAWS bool
 }
 
 func (c *CLI) SBOM(ctx context.Context, ref string) ([]byte, error) {
@@ -50,12 +53,12 @@ func (c *CLI) SBOM(ctx context.Context, ref string) ([]byte, error) {
 	// registry: pulls straight from the registry, no container daemon needed.
 	// No -q: it also hides the error explaining a failed pull.
 	syft := or(c.Syft, "syft")
-	out, err := run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "-o", "syft-json")
+	out, err := c.run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "-o", "syft-json")
 	// syft picks the variant of its own platform, and a cluster can mix amd64
 	// and arm64 nodes: an image built for the other one only has a variant for it.
 	var ce *cmdError
 	if errors.As(err, &ce) && otherPlatform != "" && strings.Contains(ce.stderr, "no child with platform") {
-		return run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "--platform", otherPlatform, "-o", "syft-json")
+		return c.run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "--platform", otherPlatform, "-o", "syft-json")
 	}
 	return out, err
 }
@@ -101,7 +104,7 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	defer cancel()
 	// The DB is only updated by UpdateDB so that every image of a rematch run
 	// is matched against the same DB build.
-	out, err := run(ctx, []string{"GRYPE_DB_AUTO_UPDATE=false"}, or(c.Grype, "grype"), "sbom:"+f.Name(), "-o", "json")
+	out, err := c.run(ctx, []string{"GRYPE_DB_AUTO_UPDATE=false"}, or(c.Grype, "grype"), "sbom:"+f.Name(), "-o", "json")
 	if err != nil {
 		return Result{}, err
 	}
@@ -114,10 +117,10 @@ func (c *CLI) UpdateDB(ctx context.Context) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	grype := or(c.Grype, "grype")
-	if _, err := run(ctx, nil, grype, "db", "update"); err != nil {
+	if _, err := c.run(ctx, nil, grype, "db", "update"); err != nil {
 		return time.Time{}, err
 	}
-	out, err := run(ctx, nil, grype, "db", "status", "-o", "json")
+	out, err := c.run(ctx, nil, grype, "db", "status", "-o", "json")
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -140,27 +143,32 @@ var (
 		"GODEBUG", "GOMAXPROCS", "GOMEMLIMIT",
 		"TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", // paindash scan on Windows
 	}
-	scannerPrefixes = []string{"SYFT_", "GRYPE_", "AWS_", "SSL_CERT_", "XDG_"}
+	scannerPrefixes = []string{"SYFT_", "GRYPE_", "SSL_CERT_", "XDG_"}
+	awsPrefix       = "AWS_" // the ECR credential helper
 )
 
 // scannerEnv keeps the variables of environ meant for the scanners. They parse
 // whatever the images contain: the rest of the environment, with the database
 // URL and the identity provider's and Prometheus credentials, stays out.
-func scannerEnv(environ []string) []string {
+func scannerEnv(environ []string, aws bool) []string {
+	prefixes := scannerPrefixes
+	if aws {
+		prefixes = append(slices.Clone(prefixes), awsPrefix)
+	}
 	var out []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
 		name = strings.ToUpper(name) // http_proxy, or Path on Windows
-		if slices.Contains(scannerVars, name) || slices.ContainsFunc(scannerPrefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+		if slices.Contains(scannerVars, name) || slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
 			out = append(out, kv)
 		}
 	}
 	return out
 }
 
-func run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+func (c *CLI) run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(scannerEnv(os.Environ()), env...)
+	cmd.Env = append(scannerEnv(os.Environ(), !c.NoAWS), env...)
 	var stderr lastBytes
 	stdout := capped{max: maxOutput}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

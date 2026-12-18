@@ -33,6 +33,15 @@ tests:
       content:
         name: PAINDASH_DATABASE_URL
         valueFrom: {secretKeyRef: {name: RELEASE-NAME-paindash-db, key: url}}
+- it: signs in to the database with the IAM role of the pod
+  set:
+    database.auth: aws-iam
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_DATABASE_AUTH, value: aws-iam}}
+- it: leaves the password of the URL as the default
+  asserts:
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_DATABASE_AUTH}}
 - it: pulls the image by digest when it is given
   set: {image.tag: "1.2.3", image.digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
   asserts:

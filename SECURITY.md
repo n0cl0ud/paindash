@@ -23,7 +23,10 @@ The latest release.
   secret (and, on AWS, the ECR credential helper) you configure. They are never logged.
 - **Scanners.** syft and grype parse the content of images nobody vetted. They run as separate
   processes with a reduced environment: the registry credentials above, but none of paindash's own
-  secrets (database, identity provider, Prometheus).
+  secrets (database, identity provider, Prometheus). One exception: when the IAM role of the pod both
+  pulls from ECR and signs in to the database, the scanners hold that role.
+- **Database.** A password in its URL, or none with `PAINDASH_DATABASE_AUTH=aws-iam`: a token signed with
+  the IAM role of the pod for each connection, good for 15 minutes, and only sent over TLS.
 - **Outbound.** The vulnerability database (grype, configurable mirror), CISA KEV and FIRST EPSS
   (`PAINDASH_ENRICH=off` disables the last two).
 - **Writes.** Only to its own PostgreSQL database. It never writes to a cluster, a registry or a

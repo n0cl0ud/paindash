@@ -122,6 +122,70 @@ CREATE DATABASE paindash OWNER paindash;
 
 The pool holds up to `database.maxConns` connections (default 4).
 
+#### Without a password: IAM authentication on AWS
+
+On Amazon RDS and Aurora, paindash can sign in with the IAM role of its pod instead of a password. For each
+new connection it signs a token, good for 15 minutes, with the credentials of the pod (IRSA, EKS Pod
+Identity, or the role of the node): there is no database password to store, to rotate, or to leak.
+
+1. **The database.** Turn on IAM database authentication on the instance or the cluster, then:
+
+   ```sql
+   CREATE USER paindash;
+   GRANT rds_iam TO paindash;                -- from now on, no password signs that user in
+   GRANT paindash TO CURRENT_USER;
+   CREATE DATABASE paindash OWNER paindash;
+   ```
+
+2. **The role of the pod** may connect as that user, and only as that one:
+
+   ```json
+   {
+     "Effect": "Allow",
+     "Action": "rds-db:connect",
+     "Resource": "arn:aws:rds-db:eu-west-3:123456789012:dbuser:db-ABCDEFGHIJKL01234/paindash"
+   }
+   ```
+
+   `db-…` is the resource ID of the instance, not its name: `cluster-…` for Aurora, `prx-…` through RDS
+   Proxy.
+
+3. **The certificates of RDS**, which are not in the public bundles:
+
+   ```sh
+   curl -fsSO https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+   kubectl -n paindash create configmap rds-ca --from-file=global-bundle.pem
+   ```
+
+4. **The values:**
+
+   ```yaml
+   database:
+     auth: aws-iam
+     # No password. The host is the endpoint that RDS gives, not a DNS alias of it.
+     url: "postgres://paindash@mydb.abcdefgh.eu-west-3.rds.amazonaws.com:5432/paindash?sslmode=verify-full&sslrootcert=/etc/paindash/rds/global-bundle.pem"
+   serviceAccount:
+     annotations:
+       eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/paindash   # IRSA
+   extraVolumes:
+   - name: rds-ca
+     configMap: {name: rds-ca}
+   extraVolumeMounts:
+   - {name: rds-ca, mountPath: /etc/paindash/rds, readOnly: true}
+   ```
+
+- **TLS is not optional.** A token opens the database to whoever reads it: paindash refuses to start
+  without TLS, and warns when the certificate is not verified (`sslmode=require`).
+- **The region** is read from the endpoint, and from `AWS_REGION` for any other host.
+- **Egress:** the credentials come from AWS STS (port 443) with IRSA, and from the agent on the node
+  with EKS Pod Identity. With the NetworkPolicy of the chart, the latter needs
+  `networkPolicy.extraEgress`: `169.254.170.23/32`, port 80.
+- **With ECR**, the scanners pull with the same role: they could sign in to the database with it. Without
+  `registry.ecrRegistries`, they get none of the AWS variables of the pod.
+
+Not tried on other clouds: Cloud SQL and Azure Database have their own tokens, which paindash does not
+make yet.
+
 ### Registry credentials
 
 syft pulls every running image by digest. Public images need nothing. For private ones, create a
@@ -250,7 +314,8 @@ Traefik before v2.10 uses the `traefik.containo.us` group.
 If egress is restricted, allow: the Prometheus API, PostgreSQL, the registries of the scanned
 images (and their blob storage), the grype DB (`grype.anchore.io`, or `scanner.grypeDbUrl`), the
 Pomerium JWKS or the OpenID Connect provider, and, unless `enrichment.enabled=false`,
-`www.cisa.gov` (KEV) and `api.first.org` (EPSS).
+`www.cisa.gov` (KEV) and `api.first.org` (EPSS). With `database.auth=aws-iam`, also AWS STS
+(`sts.<region>.amazonaws.com`).
 
 ### Network policy
 

@@ -2,7 +2,7 @@
 fullnameOverride: paindash-with-a-name-long-enough-to-be-cut-in-its-metrics
 image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
 imagePullSecrets: [{name: regcred}]
-database: {url: "postgres://u:p@db/x", maxConns: 8}
+database: {url: "postgres://u@db/x?sslmode=verify-full", auth: aws-iam, maxConns: 8}
 prometheus: {url: "http://prometheus:9090", defaultEnv: prod, defaultCluster: main}
 envs: [prod, staging]
 promotion: [staging, prod]

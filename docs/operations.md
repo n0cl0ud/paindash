@@ -55,6 +55,11 @@ Its last line says why: `kubectl -n paindash logs deploy/paindash --previous | t
 
 - `database: …`: PostgreSQL is unreachable, or refuses the credentials. paindash does not start without
   it.
+- `database: … PAM authentication failed` with `database.auth=aws-iam`: RDS refuses the token. Check that
+  the user has `rds_iam`, that the role of the pod has `rds-db:connect` on the resource ID of that
+  instance and that user, and that the host of the URL is the endpoint of RDS, not an alias.
+- `database: database token: …`: the pod has no AWS credentials, or no region. Check the annotation of
+  the ServiceAccount (IRSA) or the Pod Identity association, and the egress to STS.
 - `database: migrate: …`: a migration failed, and was undone. The previous version still runs on that
   database: go back to it, and open an issue with the message.
 - `PAINDASH_…: …`: that setting is not valid.

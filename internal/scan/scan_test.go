@@ -29,15 +29,20 @@ func TestScannerEnv(t *testing.T) {
 	for _, name := range append(kept, dropped...) {
 		t.Setenv(name, "value-of-"+name)
 	}
-	out, err := run(context.Background(), []string{"SYFT_TEST_PRINT_ENV=1", "GRYPE_DB_AUTO_UPDATE=false"}, os.Args[0], "scan")
-	if err != nil {
-		t.Fatal(err)
+	seenBy := func(c *CLI) map[string]string {
+		t.Helper()
+		out, err := c.run(context.Background(), []string{"SYFT_TEST_PRINT_ENV=1", "GRYPE_DB_AUTO_UPDATE=false"}, os.Args[0], "scan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, kv := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
+			name, value, _ := strings.Cut(kv, "=")
+			got[strings.ToUpper(name)] = value
+		}
+		return got
 	}
-	got := map[string]string{}
-	for _, kv := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
-		name, value, _ := strings.Cut(kv, "=")
-		got[strings.ToUpper(name)] = value
-	}
+	got := seenBy(&CLI{})
 	for _, name := range kept {
 		if got[strings.ToUpper(name)] != "value-of-"+name {
 			t.Errorf("%s is missing", name)
@@ -50,6 +55,17 @@ func TestScannerEnv(t *testing.T) {
 	}
 	if got["GRYPE_DB_AUTO_UPDATE"] != "false" {
 		t.Error("the variables of the call are missing")
+	}
+	// When the AWS credentials open the database, and pull nothing.
+	t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/secrets/token")
+	got = seenBy(&CLI{NoAWS: true})
+	for name := range got {
+		if strings.HasPrefix(name, "AWS_") {
+			t.Errorf("%s reached the scanner", name)
+		}
+	}
+	if got["DOCKER_CONFIG"] == "" || got["GRYPE_DB_CACHE_DIR"] == "" {
+		t.Errorf("the rest is missing: %v", got)
 	}
 }
 

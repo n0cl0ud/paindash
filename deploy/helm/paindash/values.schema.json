@@ -32,6 +32,7 @@
       "additionalProperties": false,
       "properties": {
         "url": {"type": "string"},
+        "auth": {"enum": ["", "password", "aws-iam"]},
         "existingSecret": {"type": "string"},
         "existingSecretKey": {"type": "string"},
         "maxConns": {"type": ["string", "integer"]}

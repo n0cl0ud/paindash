@@ -22,12 +22,15 @@ serviceAccount:
   create: true
   # ServiceAccount name; defaults to the full name.
   name: ""
-  # Annotations, e.g. eks.amazonaws.com/role-arn for ECR pulls through IRSA.
+  # Annotations, e.g. eks.amazonaws.com/role-arn for ECR pulls and IAM database authentication through IRSA.
   annotations: {}
 
 database:
   # PostgreSQL 14+ URL (postgres://user:password@host:5432/paindash?sslmode=require), stored in a Secret.
   url: ""
+  # How paindash signs in: "password" (binary default), the one of the URL, or "aws-iam", a token made from the IAM role of
+  # the pod, for Amazon RDS and Aurora. The URL then has no password, and must use TLS (sslmode=verify-full).
+  auth: ""
   # Existing Secret holding the URL; takes precedence over url.
   existingSecret: ""
   # Key of the URL in existingSecret.

@@ -88,7 +88,9 @@ for the user you are talking to.
 
 All at once, with what you found and a suggestion for each:
 
-- **PostgreSQL** 14 or later: where, and is there an empty database that paindash owns? It is not bundled.
+- **PostgreSQL** 14 or later: where, and is there an empty database that paindash owns? It is not bundled. On
+  Amazon RDS or Aurora, suggest `database.auth: aws-iam` ("Without a password" in Deploying paindash): no database
+  password at all, then.
 - **URL** that browsers will use, and what routes it there: suggest what the cluster already uses (next
   section).
 - **Sign-in:** `oidc` with an identity provider (issuer and client ID), `pomerium`, or `local` accounts for a
@@ -148,7 +150,8 @@ Show the file to the user, and explain each line in a few words.
 ### 5. The Secrets
 
 Ask to create the namespace (`kubectl create namespace paindash`), then give the user the commands for the Secrets
-that the values name, to run in their own terminal. For the database:
+that the values name, to run in their own terminal. For the database, unless it signs in with IAM (its URL then
+has no password, and can be in the values):
 
 ```sh
 read -rs DATABASE_URL   # postgres://paindash:...@host:5432/paindash?sslmode=require

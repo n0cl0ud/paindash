@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -56,12 +57,24 @@ type Store struct {
 // keeps the password out of a URL where special characters would need
 // escaping. maxConns caps the pool: the database server may be shared.
 func Open(ctx context.Context, url string, maxConns int) (*Store, error) {
-	cfg, err := pgxpool.ParseConfig(url)
+	return OpenWith(ctx, url, Options{MaxConns: maxConns})
+}
+
+// Options of OpenWith.
+type Options struct {
+	MaxConns int
+	// Token, when set, gives the password of each new connection, in place of the
+	// one of the URL: one that expires, as with IAM authentication.
+	Token func(ctx context.Context, host string, port uint16, user string) (string, error)
+	// Warn tells what makes the connection weaker than it could be.
+	Warn func(msg string, args ...any)
+}
+
+// OpenWith is Open with a password that comes from somewhere else than the URL.
+func OpenWith(ctx context.Context, url string, o Options) (*Store, error) {
+	cfg, err := poolConfig(url, o)
 	if err != nil {
 		return nil, err
-	}
-	if maxConns > 0 && maxConns <= math.MaxInt32 {
-		cfg.MaxConns = int32(maxConns)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -77,6 +90,59 @@ func Open(ctx context.Context, url string, maxConns int) (*Store, error) {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return s, nil
+}
+
+func poolConfig(url string, o Options) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if o.MaxConns > 0 && o.MaxConns <= math.MaxInt32 {
+		cfg.MaxConns = int32(o.MaxConns)
+	}
+	if o.Token == nil {
+		return cfg, nil
+	}
+	return cfg, useTokens(cfg, o)
+}
+
+// useTokens makes each new connection ask for its password. A token opens the
+// database to whoever reads it, and is made for one host: it only goes to that
+// one, over TLS.
+func useTokens(cfg *pgxpool.Config, o Options) error {
+	c := cfg.ConnConfig
+	warn := o.Warn
+	if warn == nil {
+		warn = func(string, ...any) {}
+	}
+	if c.TLSConfig == nil {
+		return errors.New("a token is never sent in clear: add sslmode=verify-full to the URL of the database, with sslrootcert for a private CA")
+	}
+	var fallbacks []*pgconn.FallbackConfig
+	for _, f := range c.Fallbacks {
+		if f.Host != c.Host || f.Port != c.Port {
+			return errors.New("a token is made for one host: give only one in the URL of the database")
+		}
+		if f.TLSConfig != nil { // not the one of sslmode=prefer, in clear
+			fallbacks = append(fallbacks, f)
+		}
+	}
+	c.Fallbacks = fallbacks
+	if c.TLSConfig.InsecureSkipVerify && c.TLSConfig.VerifyPeerCertificate == nil {
+		warn("the certificate of the database is not verified: whoever answers in its place gets a token. Use sslmode=verify-full, with sslrootcert for a private CA")
+	}
+	if c.Password != "" {
+		warn("the password given for the database is not used: remove it")
+	}
+	cfg.BeforeConnect = func(ctx context.Context, c *pgx.ConnConfig) error {
+		token, err := o.Token(ctx, c.Host, c.Port, c.User)
+		if err != nil {
+			return fmt.Errorf("database token: %w", err)
+		}
+		c.Password = token
+		return nil
+	}
+	return nil
 }
 
 func (s *Store) Close() { s.pool.Close() }

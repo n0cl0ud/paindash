@@ -87,6 +87,7 @@ Then open http://localhost:8080.
 **Fit your setup**
 
 - Sign in through Pomerium, your OpenID Connect provider or local accounts; read-only users.
+- PostgreSQL with a password, or without one on Amazon RDS and Aurora (IAM authentication).
 - Several clusters and environments in one instance, told apart by series labels.
 - A Helm chart and plain manifests; signed amd64 and arm64 images with SLSA provenance and an SBOM.
 
