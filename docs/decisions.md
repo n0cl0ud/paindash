@@ -198,11 +198,11 @@ the pull request: it has no access to it.
 **Decision.** `PAINDASH_DATABASE_AUTH=aws-iam`: each new connection signs in with a token made from the
 IAM role of the pod, with the AWS SDK. TLS is required, one host only.
 **Why.** A password in a Secret is copied, forgotten and rarely rotated. The role of the pod is already
-there, expires by itself, and its use is logged by the cloud. The SDK rather than our own signature: the
-ways a pod gets its credentials (IRSA, Pod Identity, node role) are many and move.
-**Implies.** 3.6 MB more in the binary. Other clouds have their own tokens, to add the same way. When the
-same role pulls from ECR, the scanners hold it: the isolation of the scanners is the answer, not a second
-role.
+there, its credentials expire by themselves, and one policy says what it opens. The SDK rather than our
+own signature: the ways a pod gets its credentials (IRSA, Pod Identity, node role) are many and move.
+**Implies.** 3.6 MB more in the binary. Other clouds have their own tokens, to add the same way. The
+scanners run beside paindash, as the same user: one that an image takes over reaches the role, whatever
+its variables. A narrow role limits that today; scanners in a container of their own will end it.
 
 ### 27. The MCP server runs on the computer of the user
 **Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads

@@ -128,8 +128,11 @@ func useTokens(cfg *pgxpool.Config, o Options) error {
 		}
 	}
 	c.Fallbacks = fallbacks
-	if c.TLSConfig.InsecureSkipVerify && c.TLSConfig.VerifyPeerCertificate == nil {
+	switch t := c.TLSConfig; {
+	case t.InsecureSkipVerify && t.VerifyPeerCertificate == nil:
 		warn("the certificate of the database is not verified: whoever answers in its place gets a token. Use sslmode=verify-full, with sslrootcert for a private CA")
+	case t.InsecureSkipVerify: // verify-ca
+		warn("the name of the database is not checked against its certificate: any server with a certificate of the same CA gets a token. Use sslmode=verify-full")
 	}
 	if c.Password != "" {
 		warn("the password given for the database is not used: remove it")

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +40,7 @@ func awsTokens(creds aws.CredentialsProvider, region string, warn func(msg strin
 		there := rdsRegion(host)
 		if there == "" && warn != nil {
 			alias.Do(func() {
-				warn("the host of the database is not an endpoint of RDS: a token is made for that name, and RDS refuses the ones made for an alias of its endpoint", "host", host)
+				warn("the host of the database does not look like an endpoint of RDS: a token is made for that name, and RDS refuses the ones made for an alias of its endpoint", "host", host)
 			})
 		}
 		region := cmp.Or(there, region)
@@ -66,17 +65,15 @@ func rdsRegion(host string) string {
 	if n > 0 && labels[n-1] == "cn" {
 		n--
 	}
-	if n < 4 || labels[n-1] != "com" || labels[n-2] != "amazonaws" {
+	if n < 5 || labels[n-1] != "com" || labels[n-2] != "amazonaws" {
 		return ""
 	}
-	i := slices.Index(labels[:n-2], "rds")
-	if i < 0 {
-		return ""
-	}
-	for _, j := range []int{i - 1, i + 1} {
-		if j >= 0 && j < n-2 && awsRegion.MatchString(labels[j]) {
-			return labels[j]
-		}
+	// Read from the end: what comes before is named by the user, rds included.
+	switch a, b := labels[n-4], labels[n-3]; {
+	case b == "rds" && awsRegion.MatchString(a):
+		return a
+	case a == "rds" && awsRegion.MatchString(b):
+		return b
 	}
 	return ""
 }

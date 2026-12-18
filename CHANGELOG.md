@@ -5,7 +5,7 @@
 - **A database without a password** on Amazon RDS and Aurora: with `PAINDASH_DATABASE_AUTH=aws-iam`
   (`database.auth`), paindash signs in with the IAM role of its pod, a token per connection instead of a
   password in a Secret ([how](deploy/README.md#without-a-password-iam-authentication-on-aws)). It requires TLS.
-  The scanners then no longer get the AWS variables of the pod, unless they pull from ECR.
+  The scanners are then no longer given the AWS variables of the pod, unless they pull from ECR.
 
 ## 0.4.0
 

@@ -175,13 +175,19 @@ Identity, or the role of the node): there is no database password to store, to r
    ```
 
 - **TLS is not optional.** A token opens the database to whoever reads it: paindash refuses to start
-  without TLS, and warns when the certificate is not verified (`sslmode=require`).
+  without TLS, and warns when the certificate (`sslmode=require`) or its name (`verify-ca`) is not
+  verified. Only `verify-full` sends the token to that host and to no other.
 - **The region** is read from the endpoint, and from `AWS_REGION` for any other host.
 - **Egress:** the credentials come from AWS STS (port 443) with IRSA, and from the agent on the node
   with EKS Pod Identity. With the NetworkPolicy of the chart, the latter needs
-  `networkPolicy.extraEgress`: `169.254.170.23/32`, port 80.
-- **With ECR**, the scanners pull with the same role: they could sign in to the database with it. Without
-  `registry.ecrRegistries`, they get none of the AWS variables of the pod.
+  `networkPolicy.extraEgress`: `169.254.170.23/32`, port 80. The role of the node works too, where pods
+  reach the instance metadata (`169.254.169.254`, port 80), but every pod of that node has it: prefer
+  the other two.
+- **A narrow role:** `rds-db:connect` on that user and, with ECR, the pulls. Nothing else. The scanners
+  run beside paindash: without `registry.ecrRegistries` they are not given the AWS variables of the pod,
+  but that is no sandbox, and one that an image takes over can still reach the role.
+- **Taking the access back:** without `rds-db:connect`, no new connection opens. The ones that are open
+  stay: paindash keeps a connection for about an hour.
 
 Not tried on other clouds: Cloud SQL and Azure Database have their own tokens, which paindash does not
 make yet.

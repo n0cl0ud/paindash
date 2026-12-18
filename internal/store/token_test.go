@@ -271,23 +271,29 @@ func TestTokenPerConnection(t *testing.T) {
 }
 
 // A token is never sent in clear, nor to another host, whatever the URL says.
+// What the warnings about TLS say.
+const (
+	unverified    = "certificate of the database is not verified"
+	nameUnchecked = "name of the database is not checked"
+)
+
 func TestTokensOnlyOverTLS(t *testing.T) {
 	ctx := context.Background()
 	token := func(context.Context, string, uint16, string) (string, error) { return "the-token", nil }
 	rds := newFakeRDS(t, true)
 	for name, tc := range map[string]struct {
-		params     []string
-		refused    string // part of the error
-		unverified bool   // a warning
+		params  []string
+		refused string // part of the error
+		warned  string // part of the warning
 	}{
-		"verified, and the name too":   {[]string{"sslmode=verify-full", "sslrootcert"}, "", false},
-		"verified":                     {[]string{"sslmode=verify-ca", "sslrootcert"}, "", false},
-		"require with a CA: verified":  {[]string{"sslmode=require", "sslrootcert"}, "", false},
-		"require":                      {[]string{"sslmode=require"}, "", true},
-		"prefer, the default of libpq": {nil, "", true},
-		"prefer with a CA: no check":   {[]string{"sslrootcert"}, "", true},
-		"allow starts in clear":        {[]string{"sslmode=allow"}, "never sent in clear", false},
-		"disable":                      {[]string{"sslmode=disable"}, "never sent in clear", false},
+		"verified, and the name too":      {[]string{"sslmode=verify-full", "sslrootcert"}, "", ""},
+		"verified, but not the name":      {[]string{"sslmode=verify-ca", "sslrootcert"}, "", nameUnchecked},
+		"require with a CA: not the name": {[]string{"sslmode=require", "sslrootcert"}, "", nameUnchecked},
+		"require":                         {[]string{"sslmode=require"}, "", unverified},
+		"prefer, the default of libpq":    {nil, "", unverified},
+		"prefer with a CA: no check":      {[]string{"sslrootcert"}, "", unverified},
+		"allow starts in clear":           {[]string{"sslmode=allow"}, "never sent in clear", ""},
+		"disable":                         {[]string{"sslmode=disable"}, "never sent in clear", ""},
 	} {
 		var w warnings
 		cfg, err := poolConfig(rds.url("paindash", tc.params...), Options{Token: token, Warn: w.warn})
@@ -301,7 +307,11 @@ func TestTokensOnlyOverTLS(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if c := cfg.ConnConfig; c.TLSConfig == nil || len(c.Fallbacks) != 0 || w.has("not verified") != tc.unverified || w.has("is not used") {
+		about := len(w.msgs) == 0
+		if tc.warned != "" {
+			about = len(w.msgs) == 1 && w.has(tc.warned)
+		}
+		if c := cfg.ConnConfig; c.TLSConfig == nil || len(c.Fallbacks) != 0 || !about {
 			t.Errorf("%s: TLS %v, %d fallbacks, warnings %q", name, c.TLSConfig != nil, len(c.Fallbacks), w.msgs)
 		}
 		pool, err := pgxpool.NewWithConfig(ctx, cfg)

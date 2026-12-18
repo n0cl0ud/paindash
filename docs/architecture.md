@@ -324,7 +324,8 @@ tokens, values named as secrets.
   reach registries, never the database URL or the credentials of paindash. They parse whatever the
   images contain. The AWS variables of the pod are for the ECR credential helper: with
   `PAINDASH_DATABASE_AUTH=aws-iam` they open the database too, and are only passed when
-  `PAINDASH_ECR_REGISTRIES` is set.
+  `PAINDASH_ECR_REGISTRIES` is set. All of this is what a scanner inherits, not what it can reach: it
+  runs as the same user, in the same container.
 - syft and grype are **built from source** in the Dockerfile, pinned to releases at least two weeks
   old, compiled with the project's Go toolchain and with dependency overrides (see
   [tools/README.md](../tools/README.md)). They are run as CLIs rather than imported as libraries:
@@ -730,8 +731,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 - **Database credentials.** A password in the URL, or with `aws-iam` a token per connection
   (`internal/dbauth`): signed locally with the credentials of the pod, for one endpoint, one user and 15
   minutes. The store refuses to send it without TLS, drops the fallback in clear of `sslmode=prefer`, takes
-  one host only, and warns when the certificate is not verified. The scanners then get no AWS variable,
-  unless they pull from ECR.
+  one host only, and warns when the certificate or its name is not verified. The scanners are then given
+  no AWS variable, unless they pull from ECR.
 - **Writes** go to its own database only. Fix prompts are text; paindash runs nothing.
 - **Sensitive data.** The database and the UI list everything you run and its vulnerabilities:
   restrict access to both.

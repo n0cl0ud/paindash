@@ -137,6 +137,13 @@ func TestRDSRegion(t *testing.T) {
 		"c.cluster-ro-abc.ap-southeast-2.rds.amazonaws.com":    "ap-southeast-2",
 		"p.proxy-abc.us-gov-west-1.rds.amazonaws.com":          "us-gov-west-1",
 		"db.abcdefgh.rds.cn-north-1.amazonaws.com.cn":          "cn-north-1",
+		"rds.abcdefgh.eu-west-3.rds.amazonaws.com":             "eu-west-3", // an instance named rds
+		"rds.cluster-abc.rds.cn-northwest-1.amazonaws.com.cn":  "cn-northwest-1",
+		"us-east-1.abcdefgh.eu-west-3.rds.amazonaws.com":       "eu-west-3", // or after another region
+		"db.eu-west-3.rds.vpce.amazonaws.com":                  "",
+		"db.abcdefgh.eu-west-3.rds.example.com":                "",
+		"db.abcdefgh.eu-west-3.rds.amazonaws.org":              "",
+		"rds.eu-west-3.amazonaws.com":                          "", // the API of RDS, not a database
 		"db.abcdefgh.eu-west-3.rds.amazonaws.com.evil.example": "",
 		"eu-west-3.rds.amazonaws.com.example.com":              "",
 		"rds.amazonaws.com":                                    "",

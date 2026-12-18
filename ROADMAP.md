@@ -20,7 +20,8 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **CVE delta on GitOps pull requests**: comment the vulnerabilities an image bump adds or removes.
 
 - **Scanners in a container of their own**, with their own memory limit: an image that exhausts it would no
-  longer take the UI down with it.
+  longer take the UI down with it. And without the secrets of paindash within reach: today a scanner that
+  an image takes over runs as the same user, beside its environment and the IAM role of its pod.
 - **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
   of the day the token was made, for 90 days at most.
 
