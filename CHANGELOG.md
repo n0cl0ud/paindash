@@ -1,11 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+A database without a password on Amazon RDS and Aurora, and an installation that a coding agent does with you.
+
+Nothing to do when upgrading from 0.4.0: the schema does not change, and no setting changes its meaning.
 
 - **A database without a password** on Amazon RDS and Aurora: with `PAINDASH_DATABASE_AUTH=aws-iam`
   (`database.auth`), paindash signs in with the IAM role of its pod, a token per connection instead of a
   password in a Secret ([how](deploy/README.md#without-a-password-iam-authentication-on-aws)). It requires TLS.
-  The scanners are then no longer given the AWS variables of the pod, unless they pull from ECR.
+  The scanners are then no longer given the AWS variables of the pod, unless they pull from ECR. Tested
+  against a simulation of RDS, not on RDS itself yet: open an issue if yours refuses the token.
+- **Install with a coding agent:** [a prompt](deploy/install-prompt.md) to paste to yours. It looks at the
+  cluster, asks what it cannot guess, never handles a secret, and installs the chart once you agree, behind
+  the Ingress controller that is there or with the route to write for Gateway API, Traefik, OpenShift or
+  Istio.
 
 ## 0.4.0
 

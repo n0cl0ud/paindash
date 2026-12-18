@@ -189,8 +189,9 @@ Identity, or the role of the node): there is no database password to store, to r
 - **Taking the access back:** without `rds-db:connect`, no new connection opens. The ones that are open
   stay: paindash keeps a connection for about an hour.
 
-Not tried on other clouds: Cloud SQL and Azure Database have their own tokens, which paindash does not
-make yet.
+Tested against a simulation of RDS, not on RDS itself yet:
+[open an issue](https://github.com/n0cl0ud/paindash/issues) if yours refuses the token. Cloud SQL and Azure
+Database have their own tokens, which paindash does not make yet.
 
 ### Registry credentials
 
@@ -350,7 +351,7 @@ With a coding agent, [this prompt](install-prompt.md) goes through the steps bel
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.4.0@sha256:f43534e9ad1a4bb79f5818b3f465c15140b9b68460dea7aa926cffbdac559276 \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.5.0 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -366,7 +367,7 @@ Then install the chart published with each release:
 ```sh
 kubectl create namespace paindash
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.4.0 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.5.0 \
   -n paindash -f values.yaml
 ```
 
@@ -539,7 +540,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.4.0@sha256:f43534e9ad1a4bb79f5818b3f465c15140b9b68460dea7aa926cffbdac559276 hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.5.0 hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...
@@ -674,7 +675,7 @@ Known limits:
 ## Upgrades
 
 ```sh
-helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.4.0 \
+helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.5.0 \
   -n paindash -f values.yaml
 ```
 
