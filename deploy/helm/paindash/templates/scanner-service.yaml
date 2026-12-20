@@ -1,4 +1,4 @@
-{{- if .Values.scanner.pod.enabled }}
+{{- if include "paindash.scannerPod" . }}
 apiVersion: v1
 kind: Service
 metadata:

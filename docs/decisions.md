@@ -207,7 +207,7 @@ Pod Identity.
 
 ### 30. Scanners in a pod of their own, asked over HTTP
 **Decision.** `paindash scanner` serves syft and grype to a paindash that asks over HTTP, with a token
-they share; the chart deploys it as a second pod (`scanner.pod.enabled`). The scanner answers parsed
+they share; the chart deploys it as a second pod. The scanner answers parsed
 results and pulls by digest, from the registries of `PAINDASH_REGISTRY_ALLOW` when there is such a list.
 paindash keeps of an answer what a scan can say.
 **Why.** syft and grype parse images that anyone can publish, and a child process reads what its parent
@@ -215,8 +215,9 @@ holds: same user, same container. A second container in the same pod would share
 given per pod. paindash calls the scanner, not the reverse: the scanner needs no way into paindash nor
 into its database. And it is the same image and the same code as the scans in one pod: one pipeline.
 **Implies.** One more Deployment, a token to keep, and SBOMs that cross the network, 256 MB at most
-each. The token crosses in clear: a NetworkPolicy lets only paindash in. Optional for now, because the
-role that pulls and the pull secret change pods, which an upgrade must not do by itself. A scanner that
+each. The token crosses in clear: a NetworkPolicy lets only paindash in. The default of the chart
+since 0.7.0, with a token that the chart makes: the role that pulls changes pods, so the chart refuses
+to render what an upgrade would break without a word. `scanner.pod.enabled=false` keeps one pod. A scanner that
 an image takes over can still lie about the images it scans. A scanner that is away is no failure of
 the images: the scans wait for it. One that goes away during a scan is, as the image may be why.
 

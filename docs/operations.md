@@ -12,7 +12,7 @@ Commands assume the namespace and the release are both named `paindash`.
 
 | Check | Healthy |
 |---|---|
-| `kubectl -n paindash get pods` | one pod, `1/1`, and the one of the scanners with `scanner.pod.enabled` |
+| `kubectl -n paindash get pods` | two pods, `1/1`: paindash and its scanner (one with `scanner.pod.enabled=false`) |
 | `/healthz`, on port 9090 | the process answers |
 | `/readyz`, on port 9090 | the database answers too |
 | `paindash_inventory_last_sync_timestamp_seconds` | less than a minute old |
@@ -120,7 +120,7 @@ way until the scanner has loaded its database:
 
 | The error mentions | |
 |---|---|
-| `the scanner refuses the token` | the two pods do not read the same token: after a new one in `scanner.pod.existingSecret`, restart both Deployments |
+| `the scanner refuses the token` | the two pods do not have the same token yet: each reads it again within a minute or two after the Secret changes. If it lasts, they do not mount the same Secret |
 | `the scanner has other matching rules` | the two pods are not of the same version, or only one of them has `PAINDASH_UPSTREAM_PACKAGES` (set through `extraEnv` instead of `scanner.upstreamPackages`) |
 | `the vulnerability DB of the scanner is not ready` | the scanner is starting, or cannot get the database: its own log says why (`vulnerability DB not ready, scans refused`) |
 | `scanner: Post "http://…:8081/…"` | the pod of the scanner is away, or a NetworkPolicy of yours keeps paindash from its port |

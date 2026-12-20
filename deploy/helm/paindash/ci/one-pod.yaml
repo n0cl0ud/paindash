@@ -1,0 +1,19 @@
+# syft and grype beside paindash, in one pod, with what pulls the images.
+database: {url: "postgres://u@db/x?sslmode=verify-full", auth: aws-iam}
+prometheus: {url: "http://prometheus:9090"}
+auth:
+  pomerium:
+    jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
+    audience: paindash.example.com
+serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}}
+registry:
+  pullSecret: regcred
+  ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+scanner:
+  grypeDbUrl: "https://mirror.example.com/listing.json"
+  pod: {enabled: false}
+extraEnv: [{name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}]
+networkPolicy:
+  enabled: true
+  httpFrom:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}

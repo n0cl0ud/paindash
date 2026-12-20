@@ -1,4 +1,4 @@
-{{- if .Values.scanner.pod.enabled }}
+{{- if include "paindash.scannerPod" . }}
 # There with the scanner, whatever networkPolicy.enabled: its token crosses in clear, and only paindash has a use for
 # its port. The egress is as closed as the one of paindash: when networkPolicy.enabled.
 apiVersion: networking.k8s.io/v1

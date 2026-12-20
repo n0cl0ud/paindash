@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+- **The scanners in a pod of their own, by default:** the chart now deploys the scanner of 0.6.0 without
+  being asked, with a token that it makes and keeps. One pod more, whatever the number of clusters and of
+  workloads: syft and grype read images that anyone can publish, away from the database and the secrets
+  of paindash ([how](deploy/README.md#scanners-in-a-pod-of-their-own)). `scanner.pod.enabled=false`
+  keeps them beside paindash, in one pod. The plain manifests have the two Deployments too, and a second
+  Secret to create.
+- **When upgrading the chart,** paindash and its scanner both start, and the scanner takes the volume
+  of the grype DB. What pulls the images is now a setting of the scanner. Upgrade with your values file
+  (`-f values.yaml`), and the image with the chart: `--reuse-values` keeps the single pod of 0.6.0, and
+  an older image does not read the token again.
+  - **The chart refuses to render,** and says what to move:
+    - `registry.ecrRegistries` with a role in `serviceAccount.annotations` and none in
+      `scanner.pod.serviceAccount.annotations`, which is where the role that pulls goes;
+    - the settings of the scans in `extraEnv`: `SYFT_*`, `GRYPE_*`, `XDG_*`, `DOCKER_CONFIG`,
+      `PAINDASH_SYFT`, `PAINDASH_GRYPE`, `PAINDASH_PULL_SECRET`, `PAINDASH_ECR_REGISTRIES` and
+      `PAINDASH_GRYPE_DB_URL` go to `scanner.pod.extraEnv`; `PAINDASH_UPSTREAM_PACKAGES` and
+      `PAINDASH_REGISTRY_ALLOW` to `scanner.upstreamPackages` and `registry.allow`, for both pods.
+  - **To check by hand,** as the chart cannot tell:
+    - ECR with a ServiceAccount that the chart does not make, EKS Pod Identity or the role of the node:
+      the images are pulled as the ServiceAccount `<name>-scanner`, which needs the role;
+    - a proxy or a CA that the registries need (`extraEnv`, `envFrom`, `extraVolumes`): copy them to
+      `scanner.pod.extraEnv` and `scanner.pod.extraVolumes`;
+    - `resources` raised for the scans: the same in `scanner.pod.resources`. The requests of the two
+      pods add up (500m of CPU, 1Gi of memory), which a ResourceQuota may refuse;
+    - with `networkPolicy.enabled`, the registries are reached by the scanner, on `scannerEgressPorts`
+      (`[443]`) and `scannerExtraEgress`: the rules of `egressPorts` and `extraEgress` that were for
+      them, a registry on another port or `169.254.169.254` for the role of the node, go there;
+    - a chart rendered without the cluster (Argo CD, `helm template`) makes another token each time:
+      give it `scanner.pod.existingSecret`;
+    - with the plain manifests, create the `paindash-scanner` Secret before `kubectl apply`.
+- The token of the scanner is read again at each call: a Secret that changes restarts no pod, and the
+  scans wait while the two pods do not have the same yet.
+
 ## 0.6.0
 
 Scanners that can run in a pod of their own, away from the database and the secrets of paindash, and scans

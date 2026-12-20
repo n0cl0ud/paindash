@@ -46,7 +46,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
-{{/* Name of what the scanner has of its own (scanner.pod.enabled), within 63 characters too. */}}
+{{/* "true" when the scanners have a pod of their own: not for a demo, which scans nothing. */}}
+{{- define "paindash.scannerPod" -}}
+{{- if and .Values.scanner.pod.enabled (not .Values.demo.enabled) }}true{{ end }}
+{{- end }}
+
+{{/* Name of what the scanner has of its own, within 63 characters too. */}}
 {{- define "paindash.scannerName" -}}
 {{- printf "%s-scanner" (include "paindash.fullname" . | trunc 55 | trimSuffix "-") }}
 {{- end }}
@@ -163,15 +168,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "serviceMonitor.enabled with networkPolicy.enabled needs networkPolicy.metricsFrom: the namespace of Prometheus, or its scrapes are blocked" }}
 {{- end }}
 {{- end }}
-{{- if .Values.scanner.pod.enabled }}
-{{- if and (not .Values.scanner.pod.existingSecret) (lt (len .Values.scanner.pod.token) 32) }}
-{{- fail "scanner.pod.enabled needs the token that paindash gives its scanner: scanner.pod.existingSecret, or scanner.pod.token, 32 random characters at least (openssl rand -hex 32)" }}
+{{- if and .Values.scanner.pod.token (lt (len .Values.scanner.pod.token) 32) }}
+{{- fail "scanner.pod.token: 32 random characters at least (openssl rand -hex 32); left empty, the chart makes one" }}
 {{- end }}
+{{- if include "paindash.scannerPod" . }}
 {{- if $scannerEnv }}
-{{- fail "scanner.pod.enabled sets PAINDASH_SCANNER_URL and PAINDASH_SCANNER_TOKEN_FILE: remove them from extraEnv, or the scanner of the chart is deployed for nothing" }}
+{{- fail "the chart sets PAINDASH_SCANNER_URL and PAINDASH_SCANNER_TOKEN_FILE for the scanner it deploys: remove them from extraEnv, or set scanner.pod.enabled=false for a scanner of your own" }}
 {{- end }}
-{{- if .Values.demo.enabled }}
-{{- fail "scanner.pod.enabled with demo.enabled: the demo scans nothing, and a scanner would hold the registry credentials for nothing" }}
+{{- /* What a mere upgrade would break without a word. */}}
+{{- range .Values.extraEnv }}
+{{- if or (has .name (list "PAINDASH_SYFT" "PAINDASH_GRYPE" "PAINDASH_PULL_SECRET" "PAINDASH_ECR_REGISTRIES" "PAINDASH_GRYPE_DB_URL" "DOCKER_CONFIG")) (hasPrefix "SYFT_" .name) (hasPrefix "GRYPE_" .name) (hasPrefix "XDG_" .name) }}
+{{- fail (printf "extraEnv sets %s, a setting of syft and grype, which run in a pod of their own: move it to scanner.pod.extraEnv, or set scanner.pod.enabled=false to keep them beside paindash" .name) }}
+{{- end }}
+{{- /* Both pods need the same: only the values give it to both. */}}
+{{- if eq .name "PAINDASH_UPSTREAM_PACKAGES" }}
+{{- fail "extraEnv sets PAINDASH_UPSTREAM_PACKAGES, which paindash and its scanner must both have, or the scanner refuses to work: set scanner.upstreamPackages instead" }}
+{{- end }}
+{{- if eq .name "PAINDASH_REGISTRY_ALLOW" }}
+{{- fail "extraEnv sets PAINDASH_REGISTRY_ALLOW, which the scanner would not have, and it is the one that holds the registry credentials: set registry.allow instead" }}
+{{- end }}
+{{- end }}
+{{- $role := "eks.amazonaws.com/role-arn" }}
+{{- if and .Values.registry.ecrRegistries .Values.scanner.pod.serviceAccount.create (hasKey .Values.serviceAccount.annotations $role) (not (hasKey .Values.scanner.pod.serviceAccount.annotations $role)) }}
+{{- fail "registry.ecrRegistries: the images are pulled by the pod of the scanner, with its own ServiceAccount: give scanner.pod.serviceAccount.annotations the eks.amazonaws.com/role-arn of a role that pulls from ECR (or a ServiceAccount of yours: scanner.pod.serviceAccount.create=false and its name), or set scanner.pod.enabled=false to keep syft and grype beside paindash" }}
 {{- end }}
 {{- end }}
 {{- range $class, $level := .Values.exposure.ingressClasses }}

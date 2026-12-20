@@ -22,8 +22,8 @@ serviceAccount:
   create: true
   # ServiceAccount name; defaults to the full name.
   name: ""
-  # Annotations, e.g. eks.amazonaws.com/role-arn for ECR pulls and IAM database authentication through IRSA.
-  # With scanner.pod, the role that pulls goes to scanner.pod.serviceAccount.
+  # Annotations, e.g. eks.amazonaws.com/role-arn for IAM database authentication through IRSA. The role that
+  # pulls from ECR goes to scanner.pod.serviceAccount (here, with scanner.pod.enabled=false).
   annotations: {}
 
 database:
@@ -153,11 +153,13 @@ scanner:
   # (persistence), and nothing of paindash: no database nor IAM role of it, no session key, no OIDC secret.
   pod:
     # Deploys it: a Deployment, <name>-scanner, its Service on port 8081, and a NetworkPolicy that lets only paindash in.
-    # Not with demo.enabled, which scans nothing.
-    enabled: false
-    # Token that paindash gives its scanner: 32 random characters at least (openssl rand -hex 32), stored in a Secret.
+    # false keeps syft and grype in the pod of paindash. A demo (demo.enabled) scans nothing, and has no such pod.
+    enabled: true
+    # Token that paindash gives its scanner, stored in a Secret: 32 random characters at least (openssl rand -hex 32).
+    # Empty: the chart makes one at the first install and keeps it. Rendered without the cluster, as by helm template
+    # or Argo CD, it would make another one each time: give one here, or existingSecret.
     token: ""
-    # Existing Secret holding the token; takes precedence over token. Both pods read it at startup: restart them when it changes.
+    # Existing Secret holding the token; takes precedence over token. Both pods read it again when it changes.
     existingSecret: ""
     # Key of the token in existingSecret.
     existingSecretKey: token

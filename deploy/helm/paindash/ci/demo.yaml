@@ -1,0 +1,4 @@
+# A demo on a cluster: simulated clusters and scanner, so no pod for the scanners.
+database: {existingSecret: paindash-db}
+demo: {enabled: true}
+auth: {mode: disabled}

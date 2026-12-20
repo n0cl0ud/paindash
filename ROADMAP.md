@@ -19,10 +19,10 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **Dependabot alerts ingestion**, to cross-check source-level alerts with what runs.
 - **CVE delta on GitOps pull requests**: comment the vulnerabilities an image bump adds or removes.
 
-- **Scanners in a pod of their own, by default.** The chart deploys them there on request
-  (`scanner.pod.enabled`): their own memory limit, and nothing of paindash within reach. As the default,
-  the role that pulls and the pull secret change pods at the upgrade: that needs its release notes, and
-  an egress of the scanner that is closed to the instance metadata whatever `networkPolicy.enabled`.
+- **An egress of the scanner closed to the instance metadata**, whatever `networkPolicy.enabled`: with
+  the IAM role of the node, the pod of the scanner has it too. Not done by a rule of the chart yet: a
+  node-local DNS cache is on a link-local address, and some network plugins do not let an `ipBlock`
+  reach the addresses of the nodes.
 - **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
   of the day the token was made, for 90 days at most.
 

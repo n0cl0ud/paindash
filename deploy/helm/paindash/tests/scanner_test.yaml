@@ -1,23 +1,36 @@
 suite: the scanners in a pod of their own
 values: [../ci/pomerium.yaml]
 tests:
-- it: deploys no scanner by default
+- it: gives the scanners a pod of their own by default
+  templates: [scanner-deployment.yaml, scanner-service.yaml, scanner-serviceaccount.yaml, scanner-secret.yaml, scanner-networkpolicy.yaml]
+  asserts:
+  - hasDocuments: {count: 1}
+- it: deploys no scanner when they stay beside paindash
+  set: {scanner.pod.enabled: false}
   templates: [scanner-deployment.yaml, scanner-service.yaml, scanner-serviceaccount.yaml, scanner-secret.yaml, scanner-networkpolicy.yaml]
   asserts:
   - hasDocuments: {count: 0}
-- it: leaves paindash its scanners by default
+- it: leaves paindash its scanners then
+  set: {scanner.pod.enabled: false, registry.pullSecret: regcred}
   template: deployment.yaml
   asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_PULL_SECRET, value: /etc/paindash/pull/.dockerconfigjson}}
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_SCANNER_URL}}
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_SCANNER_TOKEN_FILE}}
   - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: cache, mountPath: /var/cache/paindash}}
   - contains: {path: spec.template.spec.volumes, content: {name: cache, persistentVolumeClaim: {claimName: RELEASE-NAME-paindash-cache}}}
 
-- it: needs a token
-  set: {scanner.pod.enabled: true}
-  template: deployment.yaml
+- it: makes the token that nobody gave, and restarts no pod for it
+  templates: [scanner-secret.yaml, scanner-deployment.yaml, deployment.yaml]
   asserts:
-  - failedTemplate: {errorPattern: "scanner.pod.enabled needs the token"}
+  - template: scanner-secret.yaml
+    equal: {path: metadata.name, value: RELEASE-NAME-paindash-scanner-token}
+  - template: scanner-secret.yaml
+    matchRegex: {path: stringData.token, pattern: "^[A-Za-z0-9]{48}$"}
+  - template: scanner-deployment.yaml
+    notExists: {path: spec.template.metadata.annotations}
+  - template: deployment.yaml
+    notExists: {path: 'spec.template.metadata.annotations["checksum/scanner-token"]'}
 - it: needs a token that is not a word
   set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-t}}
   template: deployment.yaml
@@ -46,10 +59,8 @@ tests:
       content: {name: scanner-token, secret: {secretName: RELEASE-NAME-paindash-scanner-token, items: [{key: token, path: token}]}}
   - notContains: {path: spec.template.spec.volumes, any: true, content: {name: cache}}
   - notContains: {path: spec.template.spec.volumes, any: true, content: {name: pull-secret}}
-  # sha256 of the token: another one restarts the pod.
-  - equal:
-      path: 'spec.template.metadata.annotations["checksum/scanner-token"]'
-      value: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786
+  # Read again at each call: another token restarts no pod.
+  - notExists: {path: 'spec.template.metadata.annotations["checksum/scanner-token"]'}
 
 - it: gives the scanner what pulls and matches, and nothing of paindash
   set:
@@ -91,9 +102,7 @@ tests:
       - {name: cache, persistentVolumeClaim: {claimName: RELEASE-NAME-paindash-cache}}
       - {name: scanner-token, secret: {secretName: RELEASE-NAME-paindash-scanner-token, items: [{key: token, path: token}]}}
       - {name: pull-secret, secret: {secretName: regcred}}
-  - equal:
-      path: 'spec.template.metadata.annotations["checksum/scanner-token"]'
-      value: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786
+  - notExists: {path: spec.template.metadata.annotations}
   # Ready with its vulnerability DB, alive without.
   - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: scanner}}
   - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /healthz, port: scanner}}
@@ -134,7 +143,7 @@ tests:
   - equal: {path: metadata.name, value: RELEASE-NAME-paindash-scanner-token}
   - equal: {path: stringData.token, value: test-test-test-test-test-test-test}
 - it: reads the token of an existing Secret in both pods
-  set: {scanner.pod: {enabled: true, existingSecret: scanner-token, existingSecretKey: current, token: ignored}}
+  set: {scanner.pod: {enabled: true, existingSecret: scanner-token, existingSecretKey: current, token: test-test-test-test-test-test-test}}
   templates: [scanner-secret.yaml, scanner-deployment.yaml, deployment.yaml]
   asserts:
   - template: scanner-secret.yaml
@@ -147,10 +156,6 @@ tests:
     contains:
       path: spec.template.spec.volumes
       content: {name: scanner-token, secret: {secretName: scanner-token, items: [{key: current, path: token}]}}
-  - template: scanner-deployment.yaml
-    notExists: {path: spec.template.metadata.annotations}
-  - template: deployment.yaml
-    notExists: {path: 'spec.template.metadata.annotations["checksum/scanner-token"]'}
 
 - it: gives the scanner a ServiceAccount of its own, for a role that only pulls
   set:
@@ -213,11 +218,111 @@ tests:
     hasDocuments: {count: 0}
   - template: scanner-deployment.yaml
     contains: {path: spec.template.spec.volumes, content: {name: cache, emptyDir: {}}}
-- it: refuses a scanner for a demo, which scans nothing
-  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, demo.enabled: true}
+- it: has no pod for the scanners in a demo, which scans nothing
+  set:
+    demo.enabled: true
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+  templates: [scanner-deployment.yaml, scanner-service.yaml, scanner-serviceaccount.yaml, scanner-secret.yaml, scanner-networkpolicy.yaml]
+  asserts:
+  - hasDocuments: {count: 0}
+- it: leaves the pod of a demo as it was
+  set: {demo.enabled: true}
   template: deployment.yaml
   asserts:
-  - failedTemplate: {errorPattern: "scanner.pod.enabled with demo.enabled"}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_SCANNER_URL}}
+  - contains: {path: spec.template.spec.volumes, content: {name: cache, persistentVolumeClaim: {claimName: RELEASE-NAME-paindash-cache}}}
+
+- it: refuses an upgrade that would leave the scanner without the role that pulls from ECR
+  set:
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "give scanner.pod.serviceAccount.annotations the eks.amazonaws.com/role-arn"}
+- it: takes a role for the scanner
+  set:
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+    scanner.pod.serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}
+  template: scanner-serviceaccount.yaml
+  asserts:
+  - equal: {path: metadata.annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}}
+- it: takes a ServiceAccount for the scanner that the chart does not make
+  set:
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+    scanner.pod.serviceAccount: {create: false, name: puller}
+  template: scanner-deployment.yaml
+  asserts:
+  - equal: {path: spec.template.spec.serviceAccountName, value: puller}
+- it: takes the scanners beside paindash, with its role
+  set:
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+    scanner.pod.enabled: false
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}}
+- it: takes ECR without a role in the annotations, as with EKS Pod Identity
+  set: {registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]}
+  template: scanner-deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}}
+
+- it: refuses the settings of syft that an upgrade would leave with paindash
+  set: {extraEnv: [{name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "extraEnv sets SYFT_GOLANG_CAPTURE_SYMBOLS, a setting of syft and grype.*move it to scanner.pod.extraEnv"}
+- it: refuses the ones of grype
+  set: {extraEnv: [{name: PGHOST, value: db}, {name: GRYPE_DB_MAX_ALLOWED_BUILT_AGE, value: 240h}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "extraEnv sets GRYPE_DB_MAX_ALLOWED_BUILT_AGE"}
+- it: refuses the ones of paindash that are for the scans
+  set: {extraEnv: [{name: PAINDASH_GRYPE_DB_URL, value: "https://mirror.example.com/listing.json"}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "extraEnv sets PAINDASH_GRYPE_DB_URL"}
+- it: refuses the ones that only syft reads
+  set: {extraEnv: [{name: DOCKER_CONFIG, value: /etc/docker}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "extraEnv sets DOCKER_CONFIG, a setting of syft and grype"}
+- it: refuses the cache of the scanners too
+  set: {extraEnv: [{name: XDG_CACHE_HOME, value: /scratch/cache}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "extraEnv sets XDG_CACHE_HOME"}
+- it: refuses matching rules that the scanner would not have
+  set: {extraEnv: [{name: PAINDASH_UPSTREAM_PACKAGES, value: "[]"}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "set scanner.upstreamPackages instead"}
+- it: refuses a list of registries that the scanner would not have
+  set: {extraEnv: [{name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "set registry.allow instead"}
+- it: leaves them where they are with the scanners beside paindash, and takes them for the scanner
+  set:
+    extraEnv:
+      - {name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}
+      - {name: PAINDASH_UPSTREAM_PACKAGES, value: "[]"}
+      - {name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}
+      - {name: DOCKER_CONFIG, value: /etc/docker}
+    scanner.pod.enabled: false
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}}
+- it: leaves paindash the proxy and the other variables that are its own
+  set: {extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}, {name: PAINDASH_LOG_LEVEL, value: debug}]}
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: HTTPS_PROXY, value: "http://proxy:3128"}}
+
 - it: refuses two scanners, the one of the chart and the one of extraEnv
   set:
     scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
@@ -234,6 +339,7 @@ tests:
   - failedTemplate: {errorPattern: "remove them from extraEnv"}
 - it: leaves a scanner of extraEnv alone when the chart deploys none
   set:
+    scanner.pod.enabled: false
     extraEnv: [{name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}, {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/t/token}]
   template: deployment.yaml
   asserts:
@@ -292,7 +398,7 @@ tests:
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: HTTPS_PROXY, value: "http://proxy:3128"}}
   - equal:
       path: spec.template.metadata.annotations
-      value: {checksum/scanner-token: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786, example.com/a: b}
+      value: {example.com/a: b}
   - equal:
       path: spec.template.metadata.labels
       value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME, team: security}

@@ -1,8 +1,9 @@
 # Deploying paindash
 
-paindash runs as a single pod. It reads the kube-state-metrics series of your clusters through a
-Prometheus-compatible API, scans each running image digest with syft and grype, and stores the
-results in PostgreSQL. It never calls the Kubernetes API: no RBAC, no ServiceAccount token.
+paindash runs as two pods: paindash itself, and its scanner. It reads the kube-state-metrics series
+of your clusters through a Prometheus-compatible API, has each running image digest scanned with
+syft and grype, and stores the results in PostgreSQL. It never calls the Kubernetes API: no RBAC, no
+ServiceAccount token. Nothing runs beside your workloads.
 
 - [`helm/paindash`](helm/paindash): the Helm chart.
 - [`kubernetes/paindash.yaml`](kubernetes/paindash.yaml): the same defaults as plain manifests.
@@ -20,9 +21,10 @@ results in PostgreSQL. It never calls the Kubernetes API: no RBAC, no ServiceAcc
 
 ### Cluster resources
 
-One pod: 250m CPU and 512Mi requested, up to 4Gi of memory; a 10Gi ReadWriteOnce volume for the
-grype DB (about 4 GB); a 10Gi scratch volume where syft unpacks image layers, on node ephemeral
-storage (2Gi requested, 12Gi limit).
+Two pods, each with 250m CPU and 512Mi requested, up to 4Gi of memory. The one of the
+[scanner](#scanners-in-a-pod-of-their-own) has a 10Gi ReadWriteOnce volume for the grype DB (about
+4 GB), and a 10Gi scratch volume where syft unpacks image layers, on node ephemeral storage (2Gi
+requested, 12Gi limit). That is for any number of clusters and of workloads.
 
 ### kube-state-metrics and a Prometheus-compatible API
 
@@ -183,12 +185,12 @@ Identity, or the role of the node): there is no database password to store, to r
   `networkPolicy.extraEgress`: `169.254.170.23/32`, port 80. The role of the node works too, where pods
   reach the instance metadata (`169.254.169.254`, port 80), but every pod of that node has it: prefer
   the other two.
-- **A narrow role:** `rds-db:connect` on that user and, with ECR, the pulls. Nothing else. The scanners
-  run beside paindash: without `registry.ecrRegistries` they are not given the AWS variables of the pod,
-  but that is no sandbox, and one that an image takes over can still reach the role. In [a pod of their
-  own](#scanners-in-a-pod-of-their-own) they cannot, with IRSA or EKS Pod Identity: paindash says so at
-  startup until they have one. The role of the node is the one of that pod too, unless the
-  NetworkPolicy of the chart (`networkPolicy.enabled`) keeps it from the instance metadata.
+- **A narrow role:** `rds-db:connect` on that user, and nothing else. The pulls from ECR are for
+  another role, the one of [the pod of the scanners](#scanners-in-a-pod-of-their-own), which cannot
+  reach this one with IRSA or EKS Pod Identity. The role of the node is the one of that pod too,
+  unless the NetworkPolicy of the chart (`networkPolicy.enabled`) keeps it from the instance
+  metadata. With `scanner.pod.enabled=false`, syft and grype run beside paindash, as the same user:
+  one that an image takes over can reach the role, and paindash says so at startup.
 - **Taking the access back:** without `rds-db:connect`, no new connection opens. The ones that are open
   stay: paindash keeps a connection for about an hour.
 
@@ -207,48 +209,55 @@ kubectl -n paindash create secret docker-registry regcred \
   --docker-server=ghcr.io --docker-username=USER --docker-password="$READ_ONLY_TOKEN"
 ```
 
-For Amazon ECR, list the registries in `registry.ecrRegistries` and give the pod an IAM role
-allowed to pull (`ecr:GetAuthorizationToken`, `ecr:BatchGetImage`,
+For Amazon ECR, list the registries in `registry.ecrRegistries` and give the pod of the scanner an
+IAM role allowed to pull (`ecr:GetAuthorizationToken`, `ecr:BatchGetImage`,
 `ecr:GetDownloadUrlForLayer`), e.g. IRSA through
-`serviceAccount.annotations.eks\.amazonaws\.com/role-arn`.
+`scanner.pod.serviceAccount.annotations.eks\.amazonaws\.com/role-arn`: a role of its own, not the
+one that opens the database.
 
 ### Scanners in a pod of their own
 
-syft and grype read images that anyone can publish, and by default they run in the container of
-paindash, as the same user: one that an image takes over reads what paindash holds. With
-`scanner.pod.enabled`, they run in a second pod, which paindash asks over HTTP. It is one pod,
-whatever the number of clusters and of workloads: it pulls their images from the registries, as
-paindash does without it, and nothing runs beside your workloads.
+syft and grype read images that anyone can publish. The chart runs them in a second pod,
+`<name>-scanner`, which paindash asks over HTTP: one that an image takes over holds what pulls the
+images, and nothing of paindash. It is one pod, whatever the number of clusters and of workloads:
+it pulls their images from the registries, and nothing runs beside your workloads.
 
-```sh
-kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
-```
+Nothing to set for public images. What pulls the private ones is a setting of that pod:
 
 ```yaml
+registry:
+  pullSecret: regcred                  # mounted in the scanner, not in paindash
 scanner:
   pod:
-    enabled: true
-    existingSecret: paindash-scanner   # key "token"; or scanner.pod.token, kept in a Secret of the chart
     serviceAccount:
       annotations:                     # with ECR: a role that only pulls, not the one of the database
         eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/paindash-ecr
+    extraEnv:                          # a proxy, a CA, SYFT_* and GRYPE_* settings
+    - {name: HTTPS_PROXY, value: "http://proxy.example.com:3128"}
 ```
 
-- **What moves to that pod:** the pull secret, the ECR registries and their role
-  (`scanner.pod.serviceAccount`), the mirror of the grype DB, and its volume (`persistence`): the
-  claim that paindash had is the one that the scanner mounts, so nothing is downloaded again.
-  `registry.allow` and `scanner.upstreamPackages` go to both. Without `persistence.enabled`, the
+- **In that pod:** the pull secret, the ECR registries and their role (`scanner.pod.serviceAccount`),
+  the mirror of the grype DB, and its volume (`persistence`). Without `persistence.enabled`, the
   scanner downloads the DB each time it starts, and a restart leaves nothing of what an image could
-  have written there. That pod is not for `demo.enabled`, which scans nothing.
-- **What stays with paindash:** the database and its IAM role (`serviceAccount`), the OIDC secret, the
-  session keys, and everything of `extraEnv`, `envFrom` and `extraVolumes`. The scanner has its own
-  `scanner.pod.extraEnv`, `scanner.pod.extraVolumes` and `scanner.pod.extraVolumeMounts`: move there
-  what was for syft and grype (`SYFT_*`, `GRYPE_*`, a proxy or a CA for the registries), which
-  `extraEnv` no longer gives them. And its own `scanner.pod.resources`: the 4Gi are for the scans, and
-  `resources` can be lowered for paindash.
-- **The token** is what paindash gives the scanner with each request. Both read it at startup: after
-  a new one in `scanner.pod.existingSecret`, restart both Deployments (the chart does it for
-  `scanner.pod.token`).
+  have written there. `registry.allow` and `scanner.upstreamPackages` go to both pods.
+- **With paindash:** the database and its IAM role (`serviceAccount`), the OIDC secret, the session
+  keys, and everything of `extraEnv`, `envFrom` and `extraVolumes`, which the scanner does not get. It
+  has its own `scanner.pod.extraEnv`, `scanner.pod.extraVolumes`, `scanner.pod.extraVolumeMounts` and
+  `scanner.pod.resources`: the 4Gi are for the scans, and `resources` can be lowered for paindash.
+- **The token** is what paindash gives the scanner with each request. The chart makes one at the
+  first install and keeps it. Both pods read it again when it changes, within a minute or two, and the
+  scans wait meanwhile. A chart rendered without the cluster, as by `helm template` or Argo CD, would
+  make another token each time: give it one, `scanner.pod.token` or a Secret of yours:
+
+  ```sh
+  kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
+  ```
+
+  ```yaml
+  scanner:
+    pod:
+      existingSecret: paindash-scanner   # key "token"
+  ```
 - **The network:** a NetworkPolicy lets only the pod of paindash reach port 8081 of the scanner, with
   or without `networkPolicy.enabled`, for a network plugin that enforces them. The token crosses in
   clear between the two pods.
@@ -257,9 +266,11 @@ scanner:
   `paindash_scans_on_hold` is 1, and the alert `PaindashScansOnHold` fires after 15 minutes. Not
   behind a mesh or a proxy, whose own answer in place of the scanner is a failed scan
   ([why](../docs/configuration.md#a-scanner-in-its-own-process)).
+- **A demo** (`demo.enabled`) scans nothing, and has no such pod.
 
-Optional for now, it is meant to become the default: the role that pulls and the pull secret then
-change pods, which an upgrade does not do by itself.
+To keep syft and grype beside paindash, in one pod: `scanner.pod.enabled=false`. They then run as
+the same user as paindash, in its container: what pulls the images is a setting of paindash
+(`serviceAccount`, `extraEnv`), and one that an image takes over reads what paindash holds.
 
 ### Exposure data
 
@@ -370,11 +381,11 @@ Traefik before v2.10 uses the `traefik.containo.us` group.
 
 ### Network egress
 
-If egress is restricted, allow: the Prometheus API, PostgreSQL, the registries of the scanned
-images (and their blob storage), the grype DB (`grype.anchore.io`, or `scanner.grypeDbUrl`), the
-Pomerium JWKS or the OpenID Connect provider, and, unless `enrichment.enabled=false`,
-`www.cisa.gov` (KEV) and `api.first.org` (EPSS). With `database.auth=aws-iam`, also AWS STS
-(`sts.<region>.amazonaws.com`).
+If egress is restricted, allow, for paindash: the Prometheus API, PostgreSQL, the Pomerium JWKS or
+the OpenID Connect provider and, unless `enrichment.enabled=false`, `www.cisa.gov` (KEV) and
+`api.first.org` (EPSS). With `database.auth=aws-iam`, also AWS STS (`sts.<region>.amazonaws.com`).
+And for its [scanner](#scanners-in-a-pod-of-their-own): the registries of the scanned images (and
+their blob storage), and the grype DB (`grype.anchore.io`, or `scanner.grypeDbUrl`).
 
 ### Network policy
 
@@ -392,15 +403,15 @@ networkPolicy:
 ```
 
 `egressPorts` are TCP ports on any address. Behind a Service, give the port of its pods rather than
-the Service's (`10902` for a Thanos Query, for example). `extraEgress` adds full rules, e.g. for a
-registry on another port, or port 80 of `169.254.169.254` when ECR pulls use the node's IAM role.
+the Service's (`10902` for a Thanos Query, for example). `extraEgress` adds full rules.
 
-With [scanners in a pod of their own](#scanners-in-a-pod-of-their-own), the registries and the grype
-DB are theirs to reach: `scannerEgressPorts` (`[443]`) are the TCP ports of that pod, in the cluster
-or outside, and never on the link-local addresses (`169.254.0.0/16`, `fe80::/10`), where the instance
-metadata are over IPv4. `scannerExtraEgress` adds full rules, e.g. `169.254.170.23/32`, port 80, for
-ECR pulls with EKS Pod Identity. Port 443 of paindash is then for what is left, such as CISA, FIRST
-and the identity provider.
+The registries and the grype DB are for the [pod of the scanner](#scanners-in-a-pod-of-their-own) to
+reach: `scannerEgressPorts` (`[443]`) are the TCP ports of that pod, in the cluster or outside, and
+never on the link-local addresses (`169.254.0.0/16`, `fe80::/10`), where the instance metadata are
+over IPv4. `scannerExtraEgress` adds full rules, e.g. for a registry on another port, or for ECR
+pulls: `169.254.170.23/32`, port 80, with EKS Pod Identity, and `169.254.169.254/32`, port 80, with
+the IAM role of the node. `egressPorts` and `extraEgress` are
+for paindash: port 443 is for what is left to it, such as CISA, FIRST and the identity provider.
 
 ## Install with Helm
 
@@ -487,19 +498,25 @@ fails, with a message saying what is missing, without a database (`database.url`
 
 ## Install with kubectl
 
-[`kubernetes/paindash.yaml`](kubernetes/paindash.yaml) holds the Namespace, ServiceAccount, cache
-PersistentVolumeClaim, Deployment and the two Services (UI, metrics). Replace the placeholders (`PROMETHEUS_URL`,
-`POMERIUM_JWKS_URL`, `POMERIUM_AUDIENCE`) and review the lines marked `EDIT`, then:
+[`kubernetes/paindash.yaml`](kubernetes/paindash.yaml) holds the Namespace, the cache
+PersistentVolumeClaim, the Deployment of paindash with its two Services (UI, metrics), and the one of
+its scanner with its Service and its NetworkPolicy, each with its ServiceAccount. Replace the
+placeholders (`PROMETHEUS_URL`, `POMERIUM_JWKS_URL`, `POMERIUM_AUDIENCE`) and review the lines marked
+`EDIT`, then:
 
 ```sh
 kubectl apply -f deploy/kubernetes/paindash.yaml
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
+kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
 ```
+
+When upgrading from manifests that had one Deployment, create the `paindash-scanner` Secret first:
+the pod of paindash waits for it.
 
 Each [release](https://github.com/n0cl0ud/paindash/releases) also carries this file with its image
 pinned by digest (`paindash-<version>.yaml`).
 
-The pod starts once the `paindash-db` Secret exists. Other settings are `PAINDASH_*` environment
+The pods start once the two Secrets exist. Other settings are `PAINDASH_*` environment
 variables: see [Configuration](../docs/configuration.md).
 
 ## Authentication

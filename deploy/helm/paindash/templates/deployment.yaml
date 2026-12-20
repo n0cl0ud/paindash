@@ -12,7 +12,7 @@
 {{- $headers = append $headers (printf "%s=%s" $name $value) }}
 {{- end }}
 {{- /* With a pod of its own, the scanner has what pulls and matches the images: see scanner-deployment.yaml. */}}
-{{- $scannerPod := .Values.scanner.pod.enabled }}
+{{- $scannerPod := eq (include "paindash.scannerPod" .) "true" }}
 {{- /* Set only when non-empty, so the binary's defaults apply. */}}
 {{- $config := dict
   "PAINDASH_PROMETHEUS_URL" .Values.prometheus.url
@@ -59,8 +59,6 @@
   "PAINDASH_DEMO" (ternary "1" "" .Values.demo.enabled)
 }}
 {{- $dbSecret := include "paindash.databaseSecret" . }}
-{{- /* Read at startup only: a new token restarts the pod. */}}
-{{- $tokenChecksum := and $scannerPod (not .Values.scanner.pod.existingSecret) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -83,13 +81,10 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations (and .Values.database.url (not .Values.database.existingSecret)) $tokenChecksum }}
+      {{- if or .Values.podAnnotations (and .Values.database.url (not .Values.database.existingSecret)) }}
       annotations:
         {{- if and .Values.database.url (not .Values.database.existingSecret) }}
         checksum/database: {{ .Values.database.url | sha256sum }}
-        {{- end }}
-        {{- if $tokenChecksum }}
-        checksum/scanner-token: {{ .Values.scanner.pod.token | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}

@@ -69,9 +69,9 @@ How each workload gets its exposure:
 | `PAINDASH_SCAN_CONCURRENCY`<br><sub>`scanner.concurrency`</sub> | `2` | images scanned in parallel |
 | `PAINDASH_RETENTION`<br><sub>`retention`</sub> | `720h` | how long images that stopped running, and old events, are kept |
 | `PAINDASH_PROGRESS_INTERVAL`<br><sub>`extraEnv`</sub> | `1m` | progress events while the first scan of a fresh install runs |
-| `PAINDASH_SYFT`, `PAINDASH_GRYPE`<br><sub>`extraEnv`</sub> | `syft`, `grype` | scanner binaries, from `PATH` |
-| `PAINDASH_SCANNER_URL`<br><sub>`scanner.pod.enabled`</sub> | | the URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
-| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`scanner.pod.token`, `scanner.pod.existingSecret`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least |
+| `PAINDASH_SYFT`, `PAINDASH_GRYPE`<br><sub>`scanner.pod.extraEnv`</sub> | `syft`, `grype` | scanner binaries, from `PATH` |
+| `PAINDASH_SCANNER_URL`<br><sub>set by the chart (`scanner.pod.enabled`)</sub> | | the URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
+| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`scanner.pod.token`, `scanner.pod.existingSecret`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least, read again at each call |
 | `PAINDASH_SCANNER_LISTEN`<br><sub>not set by the chart (port 8081)</sub> | `:8081` | where `paindash scanner` listens |
 
 Failed scans are retried every 6 hours. An image published for a single platform is scanned for
@@ -80,7 +80,7 @@ that platform, so amd64 and arm64 nodes can be mixed.
 syft and grype do not get paindash's environment, which holds its secrets: only `PATH`, `HOME`,
 `TMPDIR`, `DOCKER_CONFIG`, the proxy variables, `SSL_CERT_*`, `AWS_*`, `XDG_*`, the Go runtime's
 (`GOMEMLIMIT`...), and their own `SYFT_*` and `GRYPE_*` settings, which can be set through
-`extraEnv`. One of them has another default here: `SYFT_GOLANG_CAPTURE_SYMBOLS` is `all`, to report
+`scanner.pod.extraEnv` (`extraEnv` with `scanner.pod.enabled=false`). One of them has another default here: `SYFT_GOLANG_CAPTURE_SYMBOLS` is `all`, to report
 the vulnerabilities of Go binaries [by the functions they
 link](guide.md#go-binaries-the-functions-they-link). `extended-stdlib` (the standard library and
 `golang.org/x`) makes the stored SBOMs of Go images 2 to 5 times smaller, and slightly less precise. It
@@ -113,15 +113,16 @@ still holds each SBOM, 256 MB at most, while it stores it.
   no attempt is counted, and `paindash_scans_on_hold` is 1. A scanner that goes away during a scan is
   a failed scan, as the image may be why. So is a 502, 503 or 504 that a mesh or a proxy answers in
   its place: nothing tells it from a scanner that an image stopped.
-- **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`. Whoever has it makes the scanner
-  pull an image with its registry credentials: give the file to these two only, and let nothing else
-  reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts it or
-  `PAINDASH_SCANNER_URL` starts with `https://`.
+- **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`, at each call: a file that changes
+  needs no restart, and the scans wait while the two do not have the same yet. Whoever has it makes
+  the scanner pull an image with its registry credentials: give the file to these two only, and let
+  nothing else reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts
+  it or `PAINDASH_SCANNER_URL` starts with `https://`.
 
-With the chart, `scanner.pod.enabled=true` deploys that scanner and sends paindash to it: [Scanners
-in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own). The settings of syft and
-grype that `extraEnv` gave them (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the proxy
-variables, `SSL_CERT_*`) are then given by `scanner.pod.extraEnv`.
+The chart deploys that scanner and sends paindash to it, unless `scanner.pod.enabled=false`:
+[Scanners in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own). The settings of
+syft and grype (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the proxy variables,
+`SSL_CERT_*`) are then given by `scanner.pod.extraEnv`, not by `extraEnv`.
 
 ## Enrichment
 

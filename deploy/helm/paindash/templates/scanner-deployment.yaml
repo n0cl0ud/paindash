@@ -1,4 +1,4 @@
-{{- if .Values.scanner.pod.enabled }}
+{{- if include "paindash.scannerPod" . }}
 {{- /* What pulls and matches the images, and nothing else: no database, no secret of paindash. */}}
 {{- $config := dict
   "PAINDASH_ECR_REGISTRIES" (join "," .Values.registry.ecrRegistries)
@@ -6,7 +6,6 @@
   "PAINDASH_GRYPE_DB_URL" .Values.scanner.grypeDbUrl
   "PAINDASH_UPSTREAM_PACKAGES" (empty .Values.scanner.upstreamPackages | ternary "" (toJson .Values.scanner.upstreamPackages))
 }}
-{{- $tokenChecksum := not .Values.scanner.pod.existingSecret }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,14 +28,9 @@ spec:
         {{- with .Values.scanner.pod.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.scanner.pod.podAnnotations $tokenChecksum }}
+      {{- with .Values.scanner.pod.podAnnotations }}
       annotations:
-        {{- if $tokenChecksum }}
-        checksum/scanner-token: {{ .Values.scanner.pod.token | sha256sum }}
-        {{- end }}
-        {{- with .Values.scanner.pod.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
       {{- end }}
     spec:
       serviceAccountName: {{ include "paindash.scannerServiceAccountName" . }}

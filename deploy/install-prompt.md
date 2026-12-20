@@ -101,10 +101,11 @@ All at once, with what you found and a suggestion for each:
   database and in its backups.
 - **Private registries** among the images that run (step 2 lists them): a read-only pull Secret, or an IAM role
   on EKS with ECR.
-- **Scanners in a pod of their own** (`scanner.pod.enabled`, under that name in Deploying paindash): suggest it
-  when the database signs in with IAM, or when the registries are private. The scanners then hold what pulls
-  the images, and nothing of paindash. It needs a token in a Secret, and the role that pulls from ECR goes to
-  `scanner.pod.serviceAccount`.
+- **The pod of the scanners** ("Scanners in a pod of their own" in Deploying paindash): the chart runs syft and
+  grype in a second pod, which holds what pulls the images and nothing of paindash. The pull Secret is mounted
+  there, and the role that pulls from ECR goes to `scanner.pod.serviceAccount`, not to `serviceAccount`. If the
+  chart is rendered without the cluster (Argo CD, `helm template`), ask for a Secret with the token of the scanner
+  (`scanner.pod.existingSecret`): the chart would make another one at each rendering.
 - **Egress:** can the pod reach the registries, the grype database, cisa.gov and first.org?
 - **Their own images:** GitHub owners (`fixPrompt.githubOwners`) and GitOps repository
   (`fixPrompt.gitopsRepo`), to know where fixes go. Optional.

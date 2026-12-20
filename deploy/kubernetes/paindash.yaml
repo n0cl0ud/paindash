@@ -2,7 +2,9 @@
 # Edit every line marked EDIT, then:
 #   kubectl apply -f paindash.yaml
 #   kubectl -n paindash create secret generic paindash-db --from-literal=url='postgres://USER:PASSWORD@HOST:5432/paindash?sslmode=require'
-# The pod starts once the Secret exists. Other settings: the PAINDASH_* variables
+#   kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
+# The pods start once the Secrets exist. syft and grype run in a pod of their own, paindash-scanner, with
+# what pulls the images and nothing of paindash. Other settings: the PAINDASH_* variables
 # of the project README, or their chart equivalents in ../helm/paindash/values.yaml.
 ---
 apiVersion: v1
@@ -18,6 +20,19 @@ metadata:
   labels:
     app.kubernetes.io/name: paindash
 # paindash never calls the Kubernetes API.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: paindash-scanner
+  namespace: paindash
+  labels:
+    app.kubernetes.io/name: paindash-scanner
+  # EDIT: Amazon ECR. A role that only pulls, not the one of the database.
+  # annotations:
+  #   eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/paindash-ecr
+# The scanner never calls the Kubernetes API.
 automountServiceAccountToken: false
 ---
 # grype vulnerability DB (~4 GB), kept across restarts.
@@ -44,7 +59,7 @@ metadata:
   labels:
     app.kubernetes.io/name: paindash
 spec:
-  # One pod: it runs the single scan pipeline and holds a ReadWriteOnce cache.
+  # One pod: it runs the single scan pipeline.
   replicas: 1
   strategy:
     type: Recreate
@@ -99,11 +114,11 @@ spec:
           value: POMERIUM_JWKS_URL
         - name: PAINDASH_POMERIUM_AUDIENCE
           value: POMERIUM_AUDIENCE
-        # EDIT: private images. Mount a kubernetes.io/dockerconfigjson Secret
-        # (volume pull-secret below) and point to it:
-        # - name: PAINDASH_PULL_SECRET
-        #   value: /etc/paindash/pull/.dockerconfigjson
-        # syft unpacks image layers under TMPDIR; tools writing under HOME get the same volume.
+        # syft and grype, in the pod of the scanner below.
+        - name: PAINDASH_SCANNER_URL
+          value: http://paindash-scanner.paindash.svc:8081
+        - name: PAINDASH_SCANNER_TOKEN_FILE
+          value: /etc/paindash/scanner/token
         - name: TMPDIR
           value: /scratch
         - name: HOME
@@ -144,9 +159,110 @@ spec:
         volumeMounts:
         - name: scratch
           mountPath: /scratch
+        - name: scanner-token
+          mountPath: /etc/paindash/scanner
+          readOnly: true
+      volumes:
+      - name: scratch
+        emptyDir:
+          sizeLimit: 10Gi
+      - name: scanner-token
+        secret:
+          secretName: paindash-scanner
+          items:
+          - key: token
+            path: token
+---
+# syft and grype, for paindash only: they read images that anyone can publish, away
+# from its database and its secrets.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: paindash-scanner
+  namespace: paindash
+  labels:
+    app.kubernetes.io/name: paindash-scanner
+spec:
+  # One pod: it holds the vulnerability DB that paindash has it update, on a ReadWriteOnce volume.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: paindash-scanner
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: paindash-scanner
+    spec:
+      serviceAccountName: paindash-scanner
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # EDIT on OpenShift: remove runAsUser, runAsGroup and fsGroup (the
+      # restricted-v2 SCC assigns them).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: scanner
+        # EDIT if you pin by digest: append @sha256:<digest>, given by the release notes.
+        image: ghcr.io/n0cl0ud/paindash:0.6.0@sha256:e89eb86c0d1df3dc72fe1c7fa6756face41c0c0f939de4ad9fc0d81fd764e786
+        imagePullPolicy: IfNotPresent
+        args: ["scanner"]
+        env:
+        - name: PAINDASH_SCANNER_TOKEN_FILE
+          value: /etc/paindash/scanner/token
+        # EDIT: private images. Mount a kubernetes.io/dockerconfigjson Secret
+        # (volume pull-secret below) and point to it:
+        # - name: PAINDASH_PULL_SECRET
+        #   value: /etc/paindash/pull/.dockerconfigjson
+        # syft unpacks image layers under TMPDIR; tools writing under HOME get the same volume.
+        - name: TMPDIR
+          value: /scratch
+        - name: HOME
+          value: /scratch
+        ports:
+        - name: scanner
+          containerPort: 8081
+          protocol: TCP
+        # Ready once it has a vulnerability DB: it scans nothing before, and paindash waits for it.
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: scanner
+          timeoutSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: scanner
+          periodSeconds: 20
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+            ephemeral-storage: 2Gi
+          limits:
+            memory: 4Gi
+            ephemeral-storage: 12Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: scratch
+          mountPath: /scratch
         # The image sets GRYPE_DB_CACHE_DIR=/var/cache/paindash/grype.
         - name: cache
           mountPath: /var/cache/paindash
+        - name: scanner-token
+          mountPath: /etc/paindash/scanner
+          readOnly: true
         # - name: pull-secret
         #   mountPath: /etc/paindash/pull
         #   readOnly: true
@@ -157,9 +273,54 @@ spec:
       - name: cache
         persistentVolumeClaim:
           claimName: paindash-cache
+      - name: scanner-token
+        secret:
+          secretName: paindash-scanner
+          items:
+          - key: token
+            path: token
       # - name: pull-secret
       #   secret:
       #     secretName: regcred  # EDIT: existing kubernetes.io/dockerconfigjson Secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: paindash-scanner
+  namespace: paindash
+  labels:
+    app.kubernetes.io/name: paindash-scanner
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: paindash-scanner
+  ports:
+  # For paindash, and nobody else: see the NetworkPolicy of the same name.
+  - name: scanner
+    port: 8081
+    targetPort: scanner
+    protocol: TCP
+---
+# The token of the scanner crosses in clear, and only paindash has a use for its port.
+# For a network plugin that enforces NetworkPolicies; the kubelet's probes always pass.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: paindash-scanner
+  namespace: paindash
+  labels:
+    app.kubernetes.io/name: paindash-scanner
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: paindash-scanner
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: paindash
+    ports: [{port: 8081, protocol: TCP}]
 ---
 apiVersion: v1
 kind: Service
@@ -223,3 +384,5 @@ spec:
 #   egress:
 #   - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
 #   - ports: [{port: 443, protocol: TCP}, {port: 5432, protocol: TCP}, {port: 9090, protocol: TCP}]
+#   - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash-scanner}}}]
+#     ports: [{port: 8081, protocol: TCP}]

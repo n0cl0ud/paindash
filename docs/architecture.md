@@ -3,10 +3,9 @@
 ![paindash architecture](architecture.svg)
 
 paindash is one Go binary (the React UI is embedded in it) running as a single pod, with
-PostgreSQL as its only state. Background loops turn what runs into an inventory, scan each new image
+PostgreSQL as its only state, and a second pod of the same binary for its scanners. Background loops turn what runs into an inventory, scan each new image
 digest once, rematch stored SBOMs when the vulnerability database changes, and push what changed to
-the browsers. The scanners can have [a pod of their own](#scanners-in-a-pod-of-their-own). This page
-describes each part. For what the UI shows, see the [user guide](guide.md); to install, see
+the browsers. This page describes each part. For what the UI shows, see the [user guide](guide.md); to install, see
 [Deploying paindash](../deploy/README.md).
 
 **Contents:** [Overview](#overview) · [Inventory](#inventory-and-workload-attribution) ·
@@ -28,11 +27,14 @@ flowchart LR
     PROM["Prometheus-compatible API<br/>Prometheus, Thanos, Mimir..."]
     KSM -->|"scraped"| PROM
 
+    subgraph scanner ["its scanner, one pod"]
+        SYFT["syft<br/>SBOM of a digest"]
+        GRYPE["grype<br/>match an SBOM"]
+    end
+
     subgraph pod ["paindash, one pod"]
         SYNC["Inventory sync<br/>every 30 s"]
         QUEUE["Scan queue<br/>priority env first"]
-        SYFT["syft<br/>SBOM of a digest"]
-        GRYPE["grype<br/>match an SBOM"]
         ENRICH["Enrichment<br/>CISA KEV, FIRST EPSS"]
         READ["Read model<br/>views per env and scope"]
         API["JSON API and SSE stream<br/>port 8080"]
@@ -335,7 +337,7 @@ tokens, values named as secrets.
 
 ### Scanners in a pod of their own
 
-With `PAINDASH_SCANNER_URL` (`scanner.pod.enabled` in the chart), syft and grype run in another process,
+With `PAINDASH_SCANNER_URL`, which the chart sets, syft and grype run in another process,
 `paindash scanner`: the same image, started with that argument, in a second pod. The scan queue and the
 rematch are unchanged: they call a `scan.Scanner`, which is then `scan.Remote` instead of `scan.CLI`.
 
