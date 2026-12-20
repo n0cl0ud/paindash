@@ -70,6 +70,9 @@ How each workload gets its exposure:
 | `PAINDASH_RETENTION`<br><sub>`retention`</sub> | `720h` | how long images that stopped running, and old events, are kept |
 | `PAINDASH_PROGRESS_INTERVAL`<br><sub>`extraEnv`</sub> | `1m` | progress events while the first scan of a fresh install runs |
 | `PAINDASH_SYFT`, `PAINDASH_GRYPE`<br><sub>`extraEnv`</sub> | `syft`, `grype` | scanner binaries, from `PATH` |
+| `PAINDASH_SCANNER_URL`<br><sub>`extraEnv`</sub> | | the URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
+| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`extraEnv`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least |
+| `PAINDASH_SCANNER_LISTEN`<br><sub>`extraEnv`</sub> | `:8081` | where `paindash scanner` listens |
 
 Failed scans are retried every 6 hours. An image published for a single platform is scanned for
 that platform, so amd64 and arm64 nodes can be mixed.
@@ -82,6 +85,27 @@ the vulnerabilities of Go binaries [by the functions they
 link](guide.md#go-binaries-the-functions-they-link). `extended-stdlib` (the standard library and
 `golang.org/x`) makes the stored SBOMs of Go images 2 to 5 times smaller, and slightly less precise. It
 applies to the next scans.
+
+### A scanner in its own process
+
+`paindash scanner` runs syft and grype for a paindash that has neither: the same image, started with
+that argument, somewhere else. paindash asks it over HTTP for the SBOM of an image, for the matches of
+an SBOM, and to update the vulnerability database.
+
+What the images contain is then parsed where there is no database to reach and no secret of paindash to
+read, with its own memory: a scan that takes too much of it stops the scanner, not the UI.
+
+- **The scanner** takes the settings of the scans: `PAINDASH_PULL_SECRET`, `PAINDASH_ECR_REGISTRIES`,
+  `PAINDASH_GRYPE_DB_URL`, `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*` and
+  `GRYPE_*`, with the volume of the vulnerability database. It needs neither PostgreSQL nor Prometheus.
+- **paindash** keeps `PAINDASH_UPSTREAM_PACKAGES`: the same as the scanner, of the same version. A
+  scanner with other matching rules is refused, and the images are tried again later.
+- **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`. Whoever has it makes the scanner
+  pull an image with its registry credentials: give the file to these two only, and let nothing else
+  reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts it or
+  `PAINDASH_SCANNER_URL` starts with `https://`.
+
+The chart does not deploy one yet.
 
 ## Enrichment
 

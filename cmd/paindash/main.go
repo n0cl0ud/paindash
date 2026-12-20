@@ -65,6 +65,8 @@ func main() {
 		err = hashPassword()
 	case len(os.Args) > 1 && os.Args[1] == "token":
 		err = tokenCommand(ctx, os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "scanner":
+		err = serveScanner(ctx, log)
 	default:
 		err = run(ctx, log)
 	}
@@ -102,20 +104,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if source, err = prometheusSource(envs); err != nil {
 			return err
 		}
-		cli, err := scannerCLI()
-		if err != nil {
+		if scanner, rules, err = scannerFor(log); err != nil {
 			return err
-		}
-		scanner, rules = cli, scan.Rules(cli.Upstream)
-		if u := os.Getenv("PAINDASH_GRYPE_DB_URL"); u != "" {
-			os.Setenv("GRYPE_DB_UPDATE_URL", u) // a mirror, for air-gapped clusters; inherited by grype
-		}
-		if pull, ecr := os.Getenv("PAINDASH_PULL_SECRET"), list(os.Getenv("PAINDASH_ECR_REGISTRIES")); pull != "" || len(ecr) > 0 {
-			dir, err := scan.PrepareDockerConfig(pull, ecr, filepath.Join(os.TempDir(), "docker"))
-			if err != nil {
-				return fmt.Errorf("registry auth: %w", err)
-			}
-			os.Setenv("DOCKER_CONFIG", dir) // inherited by syft
 		}
 	}
 
@@ -423,6 +413,120 @@ func tokenCommand(ctx context.Context, args []string) error {
 	return tw.Flush()
 }
 
+// scannerFor returns the scanner of this paindash and its matching rules:
+// another process, or syft and grype in this one's container.
+func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
+	u := os.Getenv("PAINDASH_SCANNER_URL")
+	if u == "" {
+		cli, err := localScanner()
+		if err != nil {
+			return nil, "", err
+		}
+		return cli, scan.Rules(cli.Upstream), nil
+	}
+	if parsed, err := url.Parse(u); err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, "", fmt.Errorf("PAINDASH_SCANNER_URL: %q is not the http(s) URL of a scanner", u)
+	}
+	token, err := scannerToken()
+	if err != nil {
+		return nil, "", err
+	}
+	extra, err := scan.ParseUpstream(os.Getenv("PAINDASH_UPSTREAM_PACKAGES"))
+	if err != nil {
+		return nil, "", fmt.Errorf("PAINDASH_UPSTREAM_PACKAGES: %w", err)
+	}
+	for _, name := range []string{"PAINDASH_PULL_SECRET", "PAINDASH_ECR_REGISTRIES", "PAINDASH_GRYPE_DB_URL"} {
+		if os.Getenv(name) != "" {
+			log.Warn(name + " is not used here: it is a setting of the scanner")
+		}
+	}
+	rules := scan.Rules(extra)
+	return &scan.Remote{URL: u, Token: token, Rules: rules}, rules, nil
+}
+
+// scannerToken is what a scanner asks of its paindash: a file that both have.
+func scannerToken() (string, error) {
+	const name = "PAINDASH_SCANNER_TOKEN_FILE"
+	file := os.Getenv(name)
+	if file == "" {
+		return "", errors.New(name + ": paindash and its scanner need the file of the token they share")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	token := strings.TrimSpace(string(b))
+	if len(token) < 32 {
+		return "", errors.New(name + ": a token has 32 random characters at least")
+	}
+	return token, nil
+}
+
+// scannerServer is `paindash scanner`: syft and grype for a paindash that has
+// neither. What the images contain is parsed here, where there is no database
+// to reach and no secret of paindash to read.
+func scannerServer(log *slog.Logger) (*http.Server, error) {
+	token, err := scannerToken()
+	if err != nil {
+		return nil, err
+	}
+	cli, err := localScanner()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"PAINDASH_DATABASE_URL", "PGPASSWORD", "PAINDASH_OIDC_CLIENT_SECRET"} {
+		if os.Getenv(name) != "" {
+			log.Warn(name + " is set in the scanner, which has no use for it: an image that takes a scanner over reads it")
+		}
+	}
+	return &http.Server{
+		Addr: env("PAINDASH_SCANNER_LISTEN", ":8081"), Handler: scan.Handler(cli, scan.Rules(cli.Upstream), token),
+		// No other timeout: an SBOM takes minutes to make, and seconds to cross.
+		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+	}, nil
+}
+
+func serveScanner(ctx context.Context, log *slog.Logger) error {
+	srv, err := scannerServer(log)
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("scanner listening", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	// The scans in progress stop with their requests: paindash asks again.
+	return srv.Close()
+}
+
+// localScanner runs syft and grype in the container of this process, with the
+// registry credentials and the vulnerability DB mirror of its settings.
+func localScanner() (*scan.CLI, error) {
+	cli, err := scannerCLI()
+	if err != nil {
+		return nil, err
+	}
+	if u := os.Getenv("PAINDASH_GRYPE_DB_URL"); u != "" {
+		os.Setenv("GRYPE_DB_UPDATE_URL", u) // a mirror, for air-gapped clusters; inherited by grype
+	}
+	if pull, ecr := os.Getenv("PAINDASH_PULL_SECRET"), list(os.Getenv("PAINDASH_ECR_REGISTRIES")); pull != "" || len(ecr) > 0 {
+		dir, err := scan.PrepareDockerConfig(pull, ecr, filepath.Join(os.TempDir(), "docker"))
+		if err != nil {
+			return nil, fmt.Errorf("registry auth: %w", err)
+		}
+		os.Setenv("DOCKER_CONFIG", dir) // inherited by syft
+	}
+	return cli, nil
+}
+
 // scannerCLI runs the syft and grype binaries.
 func scannerCLI() (*scan.CLI, error) {
 	extra, err := scan.ParseUpstream(os.Getenv("PAINDASH_UPSTREAM_PACKAGES"))
@@ -438,7 +542,7 @@ func scannerCLI() (*scan.CLI, error) {
 // scanOne runs the real scanner pipeline (syft, grype, parsing) on one image
 // reference and prints its findings, to debug registry access or a result.
 func scanOne(ctx context.Context, ref string) error {
-	s, err := scannerCLI()
+	s, _, err := scannerFor(slog.Default()) // the one of the server
 	if err != nil {
 		return err
 	}

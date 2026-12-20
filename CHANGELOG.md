@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **A scanner in its own process:** `paindash scanner` runs syft and grype for a paindash that asks it
+  over HTTP (`PAINDASH_SCANNER_URL`, `PAINDASH_SCANNER_TOKEN_FILE`). What the images contain is then
+  parsed away from the database and the secrets of paindash, with its own memory
+  ([how](docs/configuration.md#a-scanner-in-its-own-process)). Not in the chart yet.
+- `paindash scan` uses the registry credentials and the vulnerability database mirror of the settings,
+  like the server.
+
 ## 0.5.0
 
 A database without a password on Amazon RDS and Aurora, and an installation that a coding agent does with you.

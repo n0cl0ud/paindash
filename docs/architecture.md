@@ -77,7 +77,7 @@ flowchart LR
 
 | Package | Role |
 |---|---|
-| `cmd/paindash` | Entry point: the server, `paindash snapshot` (print the inventory) and `paindash scan <ref>` (scan one image) |
+| `cmd/paindash` | Entry point: the server, `paindash snapshot` (print the inventory), `paindash scan <ref>` (scan one image) and `paindash scanner` (syft and grype for another paindash) |
 | `internal/inventory` | Reads the kube-state-metrics series, attributes containers to workloads, derives exposure |
 | `internal/pipeline` | Background loops: inventory sync, scan workers, rematch, retries, enrichment, initial scan progress; turns changes into events |
 | `internal/scan` | Runs syft and grype, parses their output, prunes misidentified binaries, reads provenance labels, prepares registry credentials |
@@ -827,5 +827,6 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 | Command | |
 |---|---|
 | `paindash snapshot` (or `make snapshot PROMETHEUS_URL=…`) | Prints every container seen through Prometheus (env, cluster, namespace, kind, name, container, image, digest, exposure), without a database |
-| `paindash scan <repo@sha256:…>` | Runs the real pipeline (database update, syft, grype, parsing) on one image and prints its matches: registry access, platform, results |
+| `paindash scan <repo@sha256:…>` | Runs the real pipeline (database update, syft, grype, parsing) on one image and prints its matches: registry access, platform, results. With the scanner of the server: its settings, here or [in its own process](configuration.md#a-scanner-in-its-own-process) |
+| `paindash scanner` | Serves syft and grype to a paindash that runs elsewhere (`PAINDASH_SCANNER_URL`) |
 | `PAINDASH_LOG_LEVEL=debug` | Debug logs (JSON on stdout) |
