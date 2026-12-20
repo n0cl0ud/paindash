@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.7.0
+## 0.7.1
 
 The scanners in a pod of their own, by default: syft and grype read the images away from the database
 and the secrets of paindash, without anything to set.
+
+This is what 0.7.0 was to be: its image was built, but neither its chart nor its release, as the
+plain manifests could not be packaged with their two images. That is fixed, and checked before a tag.
 
 When upgrading the chart, read "it refuses to render" and "to check by hand" below: what pulls the
 images is now a setting of the scanner. The schema does not change. Upgrade with your values file
@@ -44,6 +47,10 @@ older image does not read the token again.
   a registry on another port or `169.254.169.254` for the role of the node, go there;
 - a chart rendered without the cluster (Argo CD, `helm template`) makes another token each time: give
   it `scanner.pod.existingSecret`.
+
+## 0.7.0
+
+Not released: see 0.7.1. Its image, `ghcr.io/n0cl0ud/paindash:0.7.0`, has no chart.
 
 ## 0.6.0
 

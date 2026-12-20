@@ -216,7 +216,7 @@ given per pod. paindash calls the scanner, not the reverse: the scanner needs no
 into its database. And it is the same image and the same code as the scans in one pod: one pipeline.
 **Implies.** One more Deployment, a token to keep, and SBOMs that cross the network, 256 MB at most
 each. The token crosses in clear: a NetworkPolicy lets only paindash in. The default of the chart
-since 0.7.0, with a token that the chart makes: the role that pulls changes pods, so the chart refuses
+since 0.7.1, with a token that the chart makes: the role that pulls changes pods, so the chart refuses
 to render what an upgrade would break without a word. `scanner.pod.enabled=false` keeps one pod. A scanner that
 an image takes over can still lie about the images it scans. A scanner that is away is no failure of
 the images: the scans wait for it. One that goes away during a scan is, as the image may be why.
