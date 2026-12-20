@@ -11,7 +11,9 @@ set -euo pipefail
 #      file of deploy/helm/paindash/ci; values.schema.json refuses a value it
 #      does not know, so a new value must be added there too;
 #   3. promtool on the alerting rules (files/alerts.yaml) and their tests;
-#   4. kubeconform on everything rendered and on deploy/kubernetes.
+#   4. kubeconform on everything rendered and on deploy/kubernetes;
+#   5. contribs/package-release, which only runs for a tag: the chart and the
+#      manifests of a release, by digest, and kubeconform on these manifests.
 #
 # Needs the `docker` CLI only. The sources go through stdin rather than a bind
 # mount, so that it also works with a remote or a virtual machine's daemon.
@@ -26,7 +28,8 @@ CRDS=https://raw.githubusercontent.com/datreeio/CRDs-catalog/c8d113b36f975e6aa94
 
 cd "$(dirname "$0")/.."
 manifests=$(mktemp)
-trap 'rm -f "${manifests}"' EXIT
+release=$(mktemp -d)
+trap 'rm -rf "${manifests}" "${release}"' EXIT
 
 # shellcheck disable=SC2016 # expanded in the container
 tar -C deploy/helm -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -euc '
@@ -47,4 +50,9 @@ tar -C deploy/helm/paindash -cf - files/alerts.yaml tests/alerts_promtool.yaml |
 { cat "${manifests}"; echo "---"; cat deploy/kubernetes/*.yaml; } | docker run --rm -i "${KUBECONFORM}" \
   -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
   -schema-location default -schema-location "${CRDS}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+# A digest that is none: the image of a release is only known once built.
+version=$(sed -n 's/^version: //p' deploy/helm/paindash/Chart.yaml)
+contribs/package-release "${version}" "ghcr.io/n0cl0ud/paindash@sha256:$(printf '0%.0s' {1..64})" "${release}"
+docker run --rm -i "${KUBECONFORM}" -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
+  < "${release}/paindash-${version}.yaml"
 echo "✓ chart and manifests"

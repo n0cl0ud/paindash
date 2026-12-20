@@ -35,11 +35,11 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp}"' EXIT
 
-# replace <file> <sed expression> <line it must give, once>
+# replace <file> <sed expression> <line it must give> [how many times: once]
 replace() {
   sed -i.bak -E "$2" "$1" && rm "$1.bak"
-  if [[ $(grep -cxF -- "$3" "$1") -ne 1 ]]; then
-    echo "✗ ${1##*/}: expected one line: $3" >&2
+  if [[ $(grep -cxF -- "$3" "$1") -ne ${4:-1} ]]; then
+    echo "✗ ${1##*/}: expected ${4:-1} of: $3" >&2
     exit 1
   fi
 }
@@ -51,9 +51,15 @@ tar -C "${tmp}" -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -e
   helm package paindash >&2
   cat paindash-*.tgz' > "${out}/paindash-${version}.tgz"
 
+# Every container of the manifests runs that image: paindash and its scanner.
 cp deploy/kubernetes/paindash.yaml "${tmp}/manifests.yaml"
 pinned="        image: ${image}:${version}@${digest}"
-replace "${tmp}/manifests.yaml" "s|^ +image: ${image}:.*$|${pinned}|" "${pinned}"
+containers=$(grep -cE "^ +image: " "${tmp}/manifests.yaml" || true)
+if [[ ${containers} -lt 1 ]]; then
+  echo "✗ manifests.yaml: no image to pin" >&2
+  exit 1
+fi
+replace "${tmp}/manifests.yaml" "s|^ +image: ${image}:.*$|${pinned}|" "${pinned}" "${containers}"
 cp "${tmp}/manifests.yaml" "${out}/paindash-${version}.yaml"
 
 echo "✓ ${out}/paindash-${version}.tgz and .yaml, with ${image}@${digest}" >&2
