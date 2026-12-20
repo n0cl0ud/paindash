@@ -55,6 +55,24 @@ tests:
       exp_annotations:
         summary: "paindash has not read what runs for 2h 0m 0s"
         runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-inventory-is-frozen
+- name: no scanner to ask
+  interval: 1m
+  input_series:
+  # A restart of the scanner (on hold from 6 to 11 min), then one that stays away (from 23 min on). Two pods of
+  # paindash during an upgrade.
+  - {series: 'paindash_scans_on_hold{instance="a"}', values: '0x5 1x5 0x10 1x40'}
+  - {series: 'paindash_scans_on_hold{instance="b"}', values: '0x63'}
+  - {series: 'paindash_stream_clients', values: '1x63'}
+  alert_rule_test:
+  - {eval_time: 12m, alertname: PaindashScansOnHold}
+  - {eval_time: 37m, alertname: PaindashScansOnHold}
+  - eval_time: 39m
+    alertname: PaindashScansOnHold
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "The scans of paindash wait for its scanner, or for the vulnerability database"
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#scans-are-on-hold
 - name: gone
   interval: 1m
   input_series:

@@ -278,7 +278,7 @@
         "alertLabels": {"type": "object", "additionalProperties": {"type": "string"}},
         "disabled": {
           "type": "array",
-          "items": {"enum": ["PaindashExploitedOnInternet", "PaindashScansFailing", "PaindashVulnDBStale", "PaindashInventoryStale", "PaindashAbsent"]}
+          "items": {"enum": ["PaindashExploitedOnInternet", "PaindashScansFailing", "PaindashScansOnHold", "PaindashVulnDBStale", "PaindashInventoryStale", "PaindashAbsent"]}
         }
       }
     },

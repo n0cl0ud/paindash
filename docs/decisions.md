@@ -217,7 +217,8 @@ into its database. And it is the same image and the same code as the scans in on
 **Implies.** One more Deployment, a token to keep, and SBOMs that cross the network, 256 MB at most
 each. The token crosses in clear: a NetworkPolicy lets only paindash in. Optional for now, because the
 role that pulls and the pull secret change pods, which an upgrade must not do by itself. A scanner that
-an image takes over can still lie about the images it scans.
+an image takes over can still lie about the images it scans. A scanner that is away is no failure of
+the images: the scans wait for it. One that goes away during a scan is, as the image may be why.
 
 ### 27. The MCP server runs on the computer of the user
 **Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads

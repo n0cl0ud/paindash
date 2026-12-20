@@ -11,6 +11,12 @@
   Optional for now, meant to become the default.
   Without the chart: `PAINDASH_SCANNER_URL` and `PAINDASH_SCANNER_TOKEN_FILE`
   ([reference](docs/configuration.md#a-scanner-in-its-own-process)).
+- **Scans that wait instead of failing:** while that scanner is away, starting, or not set as paindash
+  is, no image fails and no attempt is counted, unless a mesh or a proxy answers in its place.
+  `paindash_scans_on_hold` is then 1, as it is while paindash waits for its first vulnerability
+  database, and the new alert `PaindashScansOnHold` fires after 15 minutes
+  ([what to look at](docs/operations.md#scans-are-on-hold)). The scanner loads the vulnerability
+  database by itself when it starts: it needs no persistent volume.
 - With `PAINDASH_DATABASE_AUTH=aws-iam`, paindash warns at startup while the scanners run in its
   container, where the role of the database is.
 - `paindash scan` uses the registry credentials and the vulnerability database mirror of the settings,

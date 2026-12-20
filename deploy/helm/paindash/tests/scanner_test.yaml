@@ -94,7 +94,9 @@ tests:
   - equal:
       path: 'spec.template.metadata.annotations["checksum/scanner-token"]'
       value: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786
-  - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /healthz, port: scanner}}
+  # Ready with its vulnerability DB, alive without.
+  - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: scanner}}
+  - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /healthz, port: scanner}}
 
 - it: is not selected by what selects paindash
   set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
@@ -203,11 +205,14 @@ tests:
     hasDocuments: {count: 0}
   - template: scanner-deployment.yaml
     contains: {path: spec.template.spec.volumes, content: {name: cache, persistentVolumeClaim: {claimName: grype-db}}}
-- it: refuses a scanner that would restart without a vulnerability DB
+- it: keeps the grype DB with the scanner when it is not persisted
   set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, persistence.enabled: false}
-  template: deployment.yaml
+  templates: [scanner-deployment.yaml, pvc.yaml]
   asserts:
-  - failedTemplate: {errorPattern: "scanner.pod.enabled needs persistence.enabled"}
+  - template: pvc.yaml
+    hasDocuments: {count: 0}
+  - template: scanner-deployment.yaml
+    contains: {path: spec.template.spec.volumes, content: {name: cache, emptyDir: {}}}
 - it: refuses a scanner for a demo, which scans nothing
   set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, demo.enabled: true}
   template: deployment.yaml

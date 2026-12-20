@@ -103,9 +103,16 @@ still holds each SBOM, 256 MB at most, while it stores it.
   `PAINDASH_REGISTRY_ALLOW` when there are some, and never from an address local to its pod, whoever
   asks: its credentials go nowhere else.
 - **paindash** keeps `PAINDASH_REGISTRY_ALLOW` and `PAINDASH_UPSTREAM_PACKAGES`: the same as the
-  scanner, of the same version. A scanner with other matching rules is refused, and the images are
-  tried again later. Of what it answers, paindash keeps what a scan can say: no redirection is
+  scanner, of the same version. A scanner with other matching rules is refused, and the scans wait
+  until both have the same. Of what it answers, paindash keeps what a scan can say: no redirection is
   followed, and a severity, a score or a link that are not ones are dropped.
+- **The vulnerability database** is the scanner's. It loads it when it starts and scans nothing
+  before (`/readyz` on its port says when), then updates it when paindash asks, every
+  `PAINDASH_REMATCH_INTERVAL`.
+- **While the scanner is away,** starting, or not set as paindash is, the scans wait: no image fails,
+  no attempt is counted, and `paindash_scans_on_hold` is 1. A scanner that goes away during a scan is
+  a failed scan, as the image may be why. So is a 502, 503 or 504 that a mesh or a proxy answers in
+  its place: nothing tells it from a scanner that an image stopped.
 - **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`. Whoever has it makes the scanner
   pull an image with its registry credentials: give the file to these two only, and let nothing else
   reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts it or

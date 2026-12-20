@@ -102,6 +102,8 @@ added. `internal/api/testdata/v1` shows what a change does to it.
   matched against: any other build than the current one makes it a rematch candidate at each check.
 - **Scans**: a digest is scanned once; failures retry every 6 h; single-arch images are retried on
   the other platform. Changing pruning or matching rules: bump `scan.RulesVersion` (rematches all).
+  A scanner that could not be asked (`scan.ErrUnavailable`) is no failure: the image goes back in the
+  queue, the scans wait (`Worker.OnHold`, `paindash_scans_on_hold`).
 - **Session expiry**: API calls get a 401 (paindash's sessions) or a redirect/HTML page (Pomerium);
   the UI reloads itself once a minute at most, never while the exception form is open
   (`holdReload`). A JSON 403 is a read-only user (outside `PAINDASH_EDITOR_GROUPS`), not an ended

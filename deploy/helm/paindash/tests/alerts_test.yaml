@@ -8,7 +8,7 @@ tests:
 - it: holds every alert, with its templates untouched
   set: {prometheusRule.enabled: true}
   asserts:
-  - lengthEqual: {path: "spec.groups[0].rules", count: 5}
+  - lengthEqual: {path: "spec.groups[0].rules", count: 6}
   - equal: {path: "spec.groups[0].rules[0].alert", value: PaindashExploitedOnInternet}
   - equal: {path: "spec.groups[0].rules[0].labels", value: {severity: critical}}
   - matchRegex: {path: "spec.groups[0].rules[0].annotations.summary", pattern: '^\{\{ \$labels\.namespace \}\}/'}
@@ -22,5 +22,5 @@ tests:
   set:
     prometheusRule: {enabled: true, disabled: [PaindashExploitedOnInternet, PaindashAbsent]}
   asserts:
-  - lengthEqual: {path: "spec.groups[0].rules", count: 3}
+  - lengthEqual: {path: "spec.groups[0].rules", count: 4}
   - equal: {path: "spec.groups[0].rules[0].alert", value: PaindashScansFailing}

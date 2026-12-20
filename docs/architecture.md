@@ -378,8 +378,13 @@ flowchart LR
   `PAINDASH_UPSTREAM_PACKAGES`), sent with each call: a scanner with other ones answers nothing.
 - **In the chart:** a second Deployment with its Service, its ServiceAccount, the volume of the grype DB
   and a NetworkPolicy that lets only paindash in ([Scanners in a pod of their
-  own](../deploy/README.md#scanners-in-a-pod-of-their-own)). While that pod is away, scans fail and are
-  tried again like any failed scan.
+  own](../deploy/README.md#scanners-in-a-pod-of-their-own)).
+- **A scanner that could not be asked** says nothing of the image (`scan.ErrUnavailable`): not
+  reached, starting without its vulnerability DB yet (it loads it by itself, and answers a 503 of its
+  own until then, not the one of a proxy in front of it), another token or other rules. The image
+  goes back in the queue without a counted attempt, the scans wait 30 seconds, and
+  `paindash_scans_on_hold` is 1. One that goes away once asked is a failed scan, counted: the image
+  may be what stopped it.
 
 ## Sequence: a new image is deployed
 

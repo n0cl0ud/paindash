@@ -20,9 +20,9 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **CVE delta on GitOps pull requests**: comment the vulnerabilities an image bump adds or removes.
 
 - **Scanners in a pod of their own, by default.** The chart deploys them there on request
-  (`scanner.pod.enabled`): their own memory limit, and nothing of paindash within reach. Before it is the
-  default: paindash should wait for a scanner that is away rather than count failed scans, and the scanner
-  should load the vulnerability database by itself, to do without a persistent volume.
+  (`scanner.pod.enabled`): their own memory limit, and nothing of paindash within reach. As the default,
+  the role that pulls and the pull secret change pods at the upgrade: that needs its release notes, and
+  an egress of the scanner that is closed to the instance metadata whatever `networkPolicy.enabled`.
 - **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
   of the day the token was made, for 90 days at most.
 
@@ -35,6 +35,13 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
   findings date from the last DB it was matched against until the next DB check (an hour at most).
 - **IRSA with `automountServiceAccountToken: false`**: the EKS webhook projects its own token, so
   ECR pulls should work, but this has not been tested yet with the chart.
+- **A scanner in a pod of its own that restarts while the mirror of the vulnerability database is
+  away** is not ready until the mirror is back, even with a database on its volume: it only tells that
+  it has one after an update that worked.
+- **Behind a mesh or a proxy**, a scanner that is away still fails the scans, three attempts each:
+  what answers in its place cannot be told from a scanner that an image stopped.
+- **No bound on the wait for a scanner**: one that an image took over can hold an image back for as
+  long as it refuses to answer for it. It could already lie about what that image contains.
 
 ## Maintenance
 

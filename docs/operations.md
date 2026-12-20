@@ -18,6 +18,7 @@ Commands assume the namespace and the release are both named `paindash`.
 | `paindash_inventory_last_sync_timestamp_seconds` | less than a minute old |
 | `paindash_vulndb_built_timestamp_seconds` | less than two days old |
 | `paindash_images{status="failed"}` | 0: a failed image is a blind spot |
+| `paindash_scans_on_hold` | 0: the scans wait for nothing |
 
 ```sh
 kubectl -n paindash port-forward svc/paindash-metrics 9090 &
@@ -41,7 +42,7 @@ still on its volume. Without one (`persistence.enabled=false`), it is downloaded
 scanned until then.
 
 With [scanners in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own),
-`deploy/paindash-scanner` restarts the same way. The scans that fail meanwhile are tried again.
+`deploy/paindash-scanner` restarts the same way. The scans wait for it meanwhile.
 
 ## Backups
 
@@ -104,6 +105,32 @@ Deployments no longer show up, and `paindash_inventory_last_sync_timestamp_secon
 partially (Thanos with a store down, which paindash refuses so as not to take its workloads for removed).
 What is shown stays what ran at the last sync.
 
+### Scans are on hold
+
+New images stay `pending`, nothing fails, and `paindash_scans_on_hold` is 1. The log of paindash says
+why, every 30 seconds:
+
+- `vulnerability DB not ready, scans on hold`: paindash could not get or update the vulnerability
+  database when it started. See [egress](../deploy/README.md#network-egress), or `scanner.grypeDbUrl`.
+- `scanner not available, scans on hold`: the [scanner in a pod of its
+  own](../deploy/README.md#scanners-in-a-pod-of-their-own) could not be asked.
+
+With such a scanner, both messages give its answer. At each start of the two pods, paindash waits that
+way until the scanner has loaded its database:
+
+| The error mentions | |
+|---|---|
+| `the scanner refuses the token` | the two pods do not read the same token: after a new one in `scanner.pod.existingSecret`, restart both Deployments |
+| `the scanner has other matching rules` | the two pods are not of the same version, or only one of them has `PAINDASH_UPSTREAM_PACKAGES` (set through `extraEnv` instead of `scanner.upstreamPackages`) |
+| `the vulnerability DB of the scanner is not ready` | the scanner is starting, or cannot get the database: its own log says why (`vulnerability DB not ready, scans refused`) |
+| `scanner: Post "http://…:8081/…"` | the pod of the scanner is away, or a NetworkPolicy of yours keeps paindash from its port |
+
+The scans go on by themselves once the scanner answers: no attempt was counted. The metric goes
+back to 0 with the next scan, or the next update of the database, that works. A scanner that goes
+away during a scan is another matter: that scan failed, as the image may be why. So did the scans
+that a mesh or a proxy answered in place of a scanner that was away: they are in [A scan
+failed](#a-scan-failed).
+
 ### A scan failed
 
 The **Images scanned** tile lists the images and the error of the scanner. They are tried again every 6
@@ -113,10 +140,10 @@ The first line that matches, from the top:
 
 | The error mentions | |
 |---|---|
-| `the scanner refuses the token` | the two pods do not read the same token: after a new one in `scanner.pod.existingSecret`, restart both Deployments |
-| `the scanner has other matching rules` | the two pods are not of the same version, or only one of them has `PAINDASH_UPSTREAM_PACKAGES` (set through `extraEnv` instead of `scanner.upstreamPackages`) |
-| `not a registry that the scanner pulls from` | the scanner has another `PAINDASH_REGISTRY_ALLOW` than paindash (set through `extraEnv` instead of `registry.allow`) |
-| `scanner: Post "http://…:8081/…"` | the [pod of the scanners](../deploy/README.md#scanners-in-a-pod-of-their-own) is away, or a NetworkPolicy of yours keeps paindash from its port |
+| `not a registry that the scanner pulls from` | the [scanner in a pod of its own](../deploy/README.md#scanners-in-a-pod-of-their-own) has another `PAINDASH_REGISTRY_ALLOW` than paindash (set through `extraEnv` instead of `registry.allow`) |
+| `scanner: Post "http://…:8081/…": EOF`, `connection reset` | that scanner went away during the scan: restarted, or out of memory (`scanner.pod.resources`) |
+| `scanner: 502`, `scanner: 503`, `scanner: 504` | a mesh or a proxy answered in place of that scanner: it was away, stopped during the scan, or took longer than their timeout |
+| `scanner: Post … context deadline exceeded` | that scanner did not answer in 20 minutes |
 | `401`, `403`, `unauthorized`, `denied` | [registry credentials](../deploy/README.md#registry-credentials) |
 | `timeout`, `no such host`, `connection refused` | [egress](../deploy/README.md#network-egress), or a registry that is down |
 | `manifest unknown`, `404` | the image was deleted from the registry while it still runs: redeploy one that exists |

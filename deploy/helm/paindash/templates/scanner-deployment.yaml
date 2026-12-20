@@ -85,9 +85,10 @@ spec:
         - name: scanner
           containerPort: 8081
           protocol: TCP
+        # Ready once it has a vulnerability DB: it scans nothing before, and paindash waits for it.
         readinessProbe:
           httpGet:
-            path: /healthz
+            path: /readyz
             port: scanner
           timeoutSeconds: 5
         livenessProbe:

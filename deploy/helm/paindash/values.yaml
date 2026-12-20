@@ -153,7 +153,7 @@ scanner:
   # (persistence), and nothing of paindash: no database nor IAM role of it, no session key, no OIDC secret.
   pod:
     # Deploys it: a Deployment, <name>-scanner, its Service on port 8081, and a NetworkPolicy that lets only paindash in.
-    # Not with demo.enabled, which scans nothing, and for now only with persistence.enabled.
+    # Not with demo.enabled, which scans nothing.
     enabled: false
     # Token that paindash gives its scanner: 32 random characters at least (openssl rand -hex 32), stored in a Secret.
     token: ""
@@ -287,7 +287,7 @@ serviceMonitor:
 
 prometheusRule:
   # Creates a Prometheus Operator PrometheusRule with the alerts of files/alerts.yaml: exploited vulnerability on an
-  # internet-facing workload, scans failing, stale vulnerability database, stale inventory, paindash gone.
+  # internet-facing workload, scans failing, scans on hold, stale vulnerability database, stale inventory, paindash gone.
   enabled: false
   # Extra labels, e.g. to match the Prometheus ruleSelector.
   labels: {}

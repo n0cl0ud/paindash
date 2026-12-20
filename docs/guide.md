@@ -600,6 +600,7 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 | `paindash_vulndb_built_timestamp_seconds` | | build time of the vulnerability database in use |
 | `paindash_inventory_last_sync_timestamp_seconds` | | last successful inventory sync |
 | `paindash_inventory_skipped_containers` | `reason` (`no_digest`, `invalid`, `registry`) | running containers left out at the last sync: image ID without a manifest digest (an image loaded on the node), not an image reference, or a registry that is not in `PAINDASH_REGISTRY_ALLOW` |
+| `paindash_scans_on_hold` | | 1 while the scans wait for the vulnerability database or for a scanner that is away: nothing fails, and nothing is scanned |
 | `paindash_metrics_computed_timestamp_seconds` | | when the metrics above were computed |
 | `paindash_stream_clients` | | browsers connected to the live stream |
 
@@ -621,6 +622,7 @@ Plus the standard Go and process metrics.
 |---|---|---|
 | `PaindashExploitedOnInternet` | critical | an internet-facing workload runs a vulnerability known to be exploited, in any environment. One alert per workload, to route to its team by `namespace` |
 | `PaindashScansFailing` | warning | images could not be scanned for an hour: blind spots |
+| `PaindashScansOnHold` | warning | the scans have waited for their scanner, or for the vulnerability database, for 15 minutes: new images are not scanned |
 | `PaindashVulnDBStale` | warning | no new vulnerability database for two days: new CVEs are not matched |
 | `PaindashInventoryStale` | warning | nothing read for 15 minutes: deployments and removals are not seen |
 | `PaindashAbsent` | warning | paindash is down, or not scraped: none of the others can fire |

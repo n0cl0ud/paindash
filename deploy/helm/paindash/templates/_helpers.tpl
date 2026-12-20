@@ -173,9 +173,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if .Values.demo.enabled }}
 {{- fail "scanner.pod.enabled with demo.enabled: the demo scans nothing, and a scanner would hold the registry credentials for nothing" }}
 {{- end }}
-{{- if not .Values.persistence.enabled }}
-{{- fail "scanner.pod.enabled needs persistence.enabled for now: a scanner that restarts alone with an empty volume has no vulnerability DB until paindash asks for one, up to an hour later" }}
-{{- end }}
 {{- end }}
 {{- range $class, $level := .Values.exposure.ingressClasses }}
 {{- if not (has $level (list "internet" "internal")) }}

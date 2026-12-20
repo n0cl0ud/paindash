@@ -30,6 +30,15 @@ groups:
     annotations:
       summary: "{{ $value }} images that run in {{ $labels.environment }} could not be scanned"
       runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#a-scan-failed
+  # Nothing fails, and nothing is scanned: new images are a blind spot too.
+  - alert: PaindashScansOnHold
+    expr: max(paindash_scans_on_hold) > 0
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: "The scans of paindash wait for its scanner, or for the vulnerability database"
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#scans-are-on-hold
   # New vulnerabilities are not matched.
   - alert: PaindashVulnDBStale
     expr: time() - max(paindash_vulndb_built_timestamp_seconds) > 2 * 86400

@@ -235,8 +235,9 @@ scanner:
 - **What moves to that pod:** the pull secret, the ECR registries and their role
   (`scanner.pod.serviceAccount`), the mirror of the grype DB, and its volume (`persistence`): the
   claim that paindash had is the one that the scanner mounts, so nothing is downloaded again.
-  `registry.allow` and `scanner.upstreamPackages` go to both. For now that pod needs
-  `persistence.enabled`, the default, and it is not for `demo.enabled`, which scans nothing.
+  `registry.allow` and `scanner.upstreamPackages` go to both. Without `persistence.enabled`, the
+  scanner downloads the DB each time it starts, and a restart leaves nothing of what an image could
+  have written there. That pod is not for `demo.enabled`, which scans nothing.
 - **What stays with paindash:** the database and its IAM role (`serviceAccount`), the OIDC secret, the
   session keys, and everything of `extraEnv`, `envFrom` and `extraVolumes`. The scanner has its own
   `scanner.pod.extraEnv`, `scanner.pod.extraVolumes` and `scanner.pod.extraVolumeMounts`: move there
@@ -249,8 +250,11 @@ scanner:
 - **The network:** a NetworkPolicy lets only the pod of paindash reach port 8081 of the scanner, with
   or without `networkPolicy.enabled`, for a network plugin that enforces them. The token crosses in
   clear between the two pods.
-- **One scanner:** one replica, `Recreate`, like paindash. While it restarts, scans fail and are
-  tried again later.
+- **One scanner:** one replica, `Recreate`, like paindash. It loads the vulnerability DB when it
+  starts, and is ready once it has it. While it is away, or not ready, the scans wait: nothing fails,
+  `paindash_scans_on_hold` is 1, and the alert `PaindashScansOnHold` fires after 15 minutes. Not
+  behind a mesh or a proxy, whose own answer in place of the scanner is a failed scan
+  ([why](../docs/configuration.md#a-scanner-in-its-own-process)).
 
 Optional for now, it is meant to become the default: the role that pulls and the pull secret then
 change pods, which an upgrade does not do by itself.
@@ -742,4 +746,4 @@ When something looks wrong afterwards: [Operating paindash](../docs/operations.m
 One replica, `Recreate` strategy: the old pod stops before the new one starts, so the UI is
 unavailable for a few seconds. The grype DB on the PersistentVolumeClaim is kept. A [scanner in a pod
 of its own](#scanners-in-a-pod-of-their-own) is upgraded with paindash, by the same chart: one with
-other matching rules is refused until both have the same.
+other matching rules is refused until both have the same, and the scans wait meanwhile.
