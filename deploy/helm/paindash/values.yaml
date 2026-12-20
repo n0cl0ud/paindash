@@ -222,7 +222,7 @@ extraVolumes: []
 extraVolumeMounts: []
 
 persistence:
-  # Keeps the grype DB (~3 GB) on a PersistentVolumeClaim; disabled, an emptyDir downloaded again on every restart.
+  # Keeps the grype DB (~4 GB) on a PersistentVolumeClaim; disabled, an emptyDir downloaded again on every restart.
   enabled: true
   # Existing claim to use instead of creating one.
   existingClaim: ""

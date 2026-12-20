@@ -84,7 +84,7 @@ distribute: the certificate names the workflow and the tag it ran for. With
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3:
 
 ```sh
-VERSION=0.5.0
+VERSION=0.6.0
 for artifact in paindash:$VERSION charts/paindash:$VERSION; do
   cosign verify ghcr.io/n0cl0ud/$artifact \
     --certificate-identity=https://github.com/n0cl0ud/paindash/.github/workflows/docker.yml@refs/tags/v$VERSION \

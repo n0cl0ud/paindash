@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Scanners that can run in a pod of their own, away from the database and the secrets of paindash, and scans
+that wait for them instead of failing.
+
+Nothing to do when upgrading from 0.5.0: the schema does not change, and no setting changes its meaning.
+With `prometheusRule.enabled`, there is one more alert, `PaindashScansOnHold`.
 
 - **Scanners in a pod of their own:** with `scanner.pod.enabled`, the chart runs syft and grype in a
-  second pod, `paindash scanner`, that paindash asks over HTTP. What the images contain is then parsed
+  second pod, `paindash scanner`, that paindash asks over HTTP: one pod, whatever the number of clusters
+  and of workloads, which pulls their images from the registries. What the images contain is then parsed
   away from the database, its IAM role and the secrets of paindash, with its own memory, its own
   ServiceAccount for the registries, and a NetworkPolicy that lets only paindash in
   ([how](deploy/README.md#scanners-in-a-pod-of-their-own)). That scanner only pulls images by their digest,

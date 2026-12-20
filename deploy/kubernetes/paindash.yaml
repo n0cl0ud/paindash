@@ -20,7 +20,7 @@ metadata:
 # paindash never calls the Kubernetes API.
 automountServiceAccountToken: false
 ---
-# grype vulnerability DB (~3 GB), kept across restarts.
+# grype vulnerability DB (~4 GB), kept across restarts.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -73,7 +73,7 @@ spec:
       containers:
       - name: paindash
         # EDIT if you pin by digest: append @sha256:<digest>, given by the release notes.
-        image: ghcr.io/n0cl0ud/paindash:0.5.0@sha256:d9bbd5c21cd301bc65d269ac68d193f1a72ad737e196f7d641a093ab2f8eafde
+        image: ghcr.io/n0cl0ud/paindash:0.6.0
         imagePullPolicy: IfNotPresent
         env:
         - name: PAINDASH_DATABASE_URL

@@ -1,5 +1,5 @@
 {{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
-# grype vulnerability DB (~3 GB), kept across restarts.
+# grype vulnerability DB (~4 GB), kept across restarts.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

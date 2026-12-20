@@ -319,7 +319,7 @@ tokens, values named as secrets.
 ### Vulnerability database and scanners
 
 - `PAINDASH_GRYPE_DB_URL` points grype at a mirror of its database listing (it sets
-  `GRYPE_DB_UPDATE_URL`), for air-gapped clusters. The database (about 3 GB) lives in
+  `GRYPE_DB_UPDATE_URL`), for air-gapped clusters. The database (about 4 GB) lives in
   `GRYPE_DB_CACHE_DIR`, on a persistent volume in the provided manifests.
 - syft and grype run with a **reduced environment** (`scannerEnv`): what they need to run and to
   reach registries, never the database URL or the credentials of paindash. They parse whatever the

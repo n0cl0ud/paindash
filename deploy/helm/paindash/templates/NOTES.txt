@@ -5,7 +5,7 @@ paindash {{ .Chart.AppVersion }} is deployed as {{ $fullname }} in namespace {{ 
 Demo mode: simulated clusters and scanner, fake CVEs (CVE-2099-*). Nothing real is scanned.
 {{- else }}
 
-The first start downloads the grype DB (~3 GB) before scanning the running images:
+The first start downloads the grype DB (~4 GB) before scanning the running images:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -f
 {{- end }}
 {{- if .Values.scanner.pod.enabled }}

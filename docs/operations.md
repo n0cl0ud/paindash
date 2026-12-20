@@ -157,7 +157,7 @@ The first line that matches, from the top:
 - **Built more than two days ago:** the feed is not published anymore, or your mirror does not follow it.
   Known vulnerabilities are still there; those of the last days are missing.
 - **Not checked for 3 hours:** look for `vulnerability DB refresh failed` in the log. Usually the egress to
-  the database, or a full volume (it takes about 3 GB).
+  the database, or a full volume (it takes about 4 GB).
 
 ### The live feed is "Offline"
 

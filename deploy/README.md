@@ -21,7 +21,7 @@ results in PostgreSQL. It never calls the Kubernetes API: no RBAC, no ServiceAcc
 ### Cluster resources
 
 One pod: 250m CPU and 512Mi requested, up to 4Gi of memory; a 10Gi ReadWriteOnce volume for the
-grype DB (about 3 GB); a 10Gi scratch volume where syft unpacks image layers, on node ephemeral
+grype DB (about 4 GB); a 10Gi scratch volume where syft unpacks image layers, on node ephemeral
 storage (2Gi requested, 12Gi limit).
 
 ### kube-state-metrics and a Prometheus-compatible API
@@ -216,7 +216,9 @@ allowed to pull (`ecr:GetAuthorizationToken`, `ecr:BatchGetImage`,
 
 syft and grype read images that anyone can publish, and by default they run in the container of
 paindash, as the same user: one that an image takes over reads what paindash holds. With
-`scanner.pod.enabled`, they run in a second pod, which paindash asks over HTTP:
+`scanner.pod.enabled`, they run in a second pod, which paindash asks over HTTP. It is one pod,
+whatever the number of clusters and of workloads: it pulls their images from the registries, as
+paindash does without it, and nothing runs beside your workloads.
 
 ```sh
 kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
@@ -408,7 +410,7 @@ With a coding agent, [this prompt](install-prompt.md) goes through the steps bel
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.5.0@sha256:d9bbd5c21cd301bc65d269ac68d193f1a72ad737e196f7d641a093ab2f8eafde \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.6.0 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -424,7 +426,7 @@ Then install the chart published with each release:
 ```sh
 kubectl create namespace paindash
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.5.0 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.6.0 \
   -n paindash -f values.yaml
 ```
 
@@ -597,7 +599,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.5.0@sha256:d9bbd5c21cd301bc65d269ac68d193f1a72ad737e196f7d641a093ab2f8eafde hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.6.0 hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...
@@ -732,7 +734,7 @@ Known limits:
 ## Upgrades
 
 ```sh
-helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.5.0 \
+helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.6.0 \
   -n paindash -f values.yaml
 ```
 
