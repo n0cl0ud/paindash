@@ -202,7 +202,22 @@ there, its credentials expire by themselves, and one policy says what it opens. 
 own signature: the ways a pod gets its credentials (IRSA, Pod Identity, node role) are many and move.
 **Implies.** 3.6 MB more in the binary. Other clouds have their own tokens, to add the same way. The
 scanners run beside paindash, as the same user: one that an image takes over reaches the role, whatever
-its variables. A narrow role limits that today; scanners in a container of their own will end it.
+its variables. A narrow role limits that; scanners in a pod of their own (30) end it, with IRSA or EKS
+Pod Identity.
+
+### 30. Scanners in a pod of their own, asked over HTTP
+**Decision.** `paindash scanner` serves syft and grype to a paindash that asks over HTTP, with a token
+they share; the chart deploys it as a second pod (`scanner.pod.enabled`). The scanner answers parsed
+results and pulls by digest, from the registries of `PAINDASH_REGISTRY_ALLOW` when there is such a list.
+paindash keeps of an answer what a scan can say.
+**Why.** syft and grype parse images that anyone can publish, and a child process reads what its parent
+holds: same user, same container. A second container in the same pod would share its IAM role, which is
+given per pod. paindash calls the scanner, not the reverse: the scanner needs no way into paindash nor
+into its database. And it is the same image and the same code as the scans in one pod: one pipeline.
+**Implies.** One more Deployment, a token to keep, and SBOMs that cross the network, 256 MB at most
+each. The token crosses in clear: a NetworkPolicy lets only paindash in. Optional for now, because the
+role that pulls and the pull secret change pods, which an upgrade must not do by itself. A scanner that
+an image takes over can still lie about the images it scans.
 
 ### 27. The MCP server runs on the computer of the user
 **Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads

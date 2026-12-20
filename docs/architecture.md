@@ -5,8 +5,9 @@
 paindash is one Go binary (the React UI is embedded in it) running as a single pod, with
 PostgreSQL as its only state. Background loops turn what runs into an inventory, scan each new image
 digest once, rematch stored SBOMs when the vulnerability database changes, and push what changed to
-the browsers. This page describes each part. For what the UI shows, see the [user guide](guide.md);
-to install, see [Deploying paindash](../deploy/README.md).
+the browsers. The scanners can have [a pod of their own](#scanners-in-a-pod-of-their-own). This page
+describes each part. For what the UI shows, see the [user guide](guide.md); to install, see
+[Deploying paindash](../deploy/README.md).
 
 **Contents:** [Overview](#overview) · [Inventory](#inventory-and-workload-attribution) ·
 [Exposure](#exposure-derivation) · [Scanning](#scanning) ·
@@ -325,11 +326,60 @@ tokens, values named as secrets.
   images contain. The AWS variables of the pod are for the ECR credential helper: with
   `PAINDASH_DATABASE_AUTH=aws-iam` they open the database too, and are only passed when
   `PAINDASH_ECR_REGISTRIES` is set. All of this is what a scanner inherits, not what it can reach: it
-  runs as the same user, in the same container.
+  runs as the same user, in the same container, unless the scanners have [a pod of their
+  own](#scanners-in-a-pod-of-their-own).
 - syft and grype are **built from source** in the Dockerfile, pinned to releases at least two weeks
   old, compiled with the project's Go toolchain and with dependency overrides (see
   [tools/README.md](../tools/README.md)). They are run as CLIs rather than imported as libraries:
   their JSON outputs are stable, their Go APIs move fast.
+
+### Scanners in a pod of their own
+
+With `PAINDASH_SCANNER_URL` (`scanner.pod.enabled` in the chart), syft and grype run in another process,
+`paindash scanner`: the same image, started with that argument, in a second pod. The scan queue and the
+rematch are unchanged: they call a `scan.Scanner`, which is then `scan.Remote` instead of `scan.CLI`.
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEF2FF", "primaryBorderColor": "#6366F1", "primaryTextColor": "#1E1B4B", "secondaryColor": "#ECFEFF", "secondaryBorderColor": "#06B6D4", "tertiaryColor": "#F8FAFC", "tertiaryBorderColor": "#94A3B8", "lineColor": "#06B6D4", "edgeLabelBackground": "#FFFFFF", "clusterBkg": "#F5F3FF", "clusterBorder": "#A78BFA", "titleColor": "#7C3AED", "actorBkg": "#EEF2FF", "actorBorder": "#6366F1", "actorTextColor": "#1E1B4B", "actorLineColor": "#A5B4FC", "signalColor": "#06B6D4", "signalTextColor": "#64748B", "labelBoxBkgColor": "#EEF2FF", "labelBoxBorderColor": "#6366F1", "labelTextColor": "#1E1B4B", "loopTextColor": "#64748B", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#F59E0B", "noteTextColor": "#451A03", "activationBkgColor": "#E0E7FF", "activationBorderColor": "#6366F1", "sequenceNumberColor": "#FFFFFF", "attributeBackgroundColorOdd": "#FFFFFF", "attributeBackgroundColorEven": "#F8FAFC"}}}%%
+flowchart LR
+    subgraph pd ["paindash pod"]
+        WORKER["Scan queue and rematch<br/>scan.Remote"]
+    end
+    subgraph sc ["scanner pod: paindash scanner"]
+        HANDLER["scan.Handler<br/>port 8081, bearer token"]
+        SYFT["syft"]
+        GRYPE["grype"]
+        VDB[("grype DB<br/>on its volume")]
+    end
+    PG[("PostgreSQL")]
+    REG["Container registries"]
+
+    WORKER -->|"POST /sbom: a reference by digest"| HANDLER
+    WORKER -->|"POST /match: an SBOM"| HANDLER
+    WORKER -->|"POST /db: update the DB"| HANDLER
+    HANDLER --> SYFT
+    HANDLER --> GRYPE
+    REG -->|"pull by digest"| SYFT
+    VDB --> GRYPE
+    WORKER -->|"SBOMs, findings"| PG
+```
+
+- **Three calls**, each with the token that both read from `PAINDASH_SCANNER_TOKEN_FILE`: the SBOM of a
+  reference, the matches of an SBOM (parsed by the scanner, answered as JSON), and the update of the
+  vulnerability database. A reference is 4 KiB at most, an SBOM and an answer 256 MB.
+- **The scanner checks what it pulls:** a reference with its digest, of a registry of
+  `PAINDASH_REGISTRY_ALLOW` when there is such a list, and never of an address local to its pod, whoever
+  asks. Its credentials are the ones of the registries: the pull secret, and its own ServiceAccount for
+  ECR.
+- **paindash checks what comes back:** the scanner is the side that parses what anyone can publish. No
+  redirection is followed, no proxy is used, and an answer keeps what a scan can say: a severity of the
+  scale, scores and links that are ones, valid identifiers, never a KEV flag nor an EPSS score.
+- **The same matching rules** on both sides (`scan.Rules`: the version of the rules and the packages of
+  `PAINDASH_UPSTREAM_PACKAGES`), sent with each call: a scanner with other ones answers nothing.
+- **In the chart:** a second Deployment with its Service, its ServiceAccount, the volume of the grype DB
+  and a NetworkPolicy that lets only paindash in ([Scanners in a pod of their
+  own](../deploy/README.md#scanners-in-a-pod-of-their-own)). While that pod is away, scans fail and are
+  tried again like any failed scan.
 
 ## Sequence: a new image is deployed
 
@@ -732,7 +782,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   (`internal/dbauth`): signed locally with the credentials of the pod, for one endpoint, one user and 15
   minutes. The store refuses to send it without TLS, drops the fallback in clear of `sslmode=prefer`, takes
   one host only, and warns when the certificate or its name is not verified. The scanners are then given
-  no AWS variable, unless they pull from ECR.
+  no AWS variable, unless they pull from ECR. In a pod of their own, they have another ServiceAccount: the
+  role of the database is not theirs, with IRSA or EKS Pod Identity.
 - **Writes** go to its own database only. Fix prompts are text; paindash runs nothing.
 - **Sensitive data.** The database and the UI list everything you run and its vulnerabilities:
   restrict access to both.

@@ -12,7 +12,7 @@ Commands assume the namespace and the release are both named `paindash`.
 
 | Check | Healthy |
 |---|---|
-| `kubectl -n paindash get pods` | one pod, `1/1` |
+| `kubectl -n paindash get pods` | one pod, `1/1`, and the one of the scanners with `scanner.pod.enabled` |
 | `/healthz`, on port 9090 | the process answers |
 | `/readyz`, on port 9090 | the database answers too |
 | `paindash_inventory_last_sync_timestamp_seconds` | less than a minute old |
@@ -39,6 +39,9 @@ Always safe. The UI is away for a few seconds: there is one replica, and the old
 in progress start again, failed ones are tried again, sessions go on, and the vulnerability database is
 still on its volume. Without one (`persistence.enabled=false`), it is downloaded again, and nothing is
 scanned until then.
+
+With [scanners in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own),
+`deploy/paindash-scanner` restarts the same way. The scans that fail meanwhile are tried again.
 
 ## Backups
 
@@ -106,13 +109,20 @@ What is shown stays what ran at the last sync.
 The **Images scanned** tile lists the images and the error of the scanner. They are tried again every 6
 hours and at each restart.
 
+The first line that matches, from the top:
+
 | The error mentions | |
 |---|---|
+| `the scanner refuses the token` | the two pods do not read the same token: after a new one in `scanner.pod.existingSecret`, restart both Deployments |
+| `the scanner has other matching rules` | the two pods are not of the same version, or only one of them has `PAINDASH_UPSTREAM_PACKAGES` (set through `extraEnv` instead of `scanner.upstreamPackages`) |
+| `not a registry that the scanner pulls from` | the scanner has another `PAINDASH_REGISTRY_ALLOW` than paindash (set through `extraEnv` instead of `registry.allow`) |
+| `scanner: Post "http://…:8081/…"` | the [pod of the scanners](../deploy/README.md#scanners-in-a-pod-of-their-own) is away, or a NetworkPolicy of yours keeps paindash from its port |
 | `401`, `403`, `unauthorized`, `denied` | [registry credentials](../deploy/README.md#registry-credentials) |
 | `timeout`, `no such host`, `connection refused` | [egress](../deploy/README.md#network-egress), or a registry that is down |
 | `manifest unknown`, `404` | the image was deleted from the registry while it still runs: redeploy one that exists |
 | `no space left on device` | raise `scratch` and the ephemeral storage of `resources` |
-| `signal: killed`, `paindash stopped during each…` | memory: raise `resources.limits.memory`. An image that stops the whole pod three times is left alone for 6 hours |
+| `signal: killed` | the memory of the scans: raise `resources.limits.memory`, or the one of `scanner.pod.resources` for scanners in a pod of their own |
+| `paindash stopped during each…` | the memory of the pod of paindash: raise `resources.limits.memory`. An image that stops the whole pod three times is left alone for 6 hours |
 | `more than 256 MB of output` | an abnormal image: look at what it contains |
 
 ### The "CVE DB" badge is a warning

@@ -25,7 +25,9 @@ The latest release.
   processes with a reduced environment: the registry credentials above, but none of paindash's own
   secrets (database, identity provider, Prometheus). That is what they are given, not a sandbox: they
   run as the same user in the same container, and a scanner that an image takes over can read the rest
-  there, the environment of paindash and the IAM role of its pod included.
+  there, the environment of paindash and the IAM role of its pod included. With `scanner.pod.enabled`,
+  the chart runs them in [a pod of their own](deploy/README.md#scanners-in-a-pod-of-their-own), which
+  holds the registry credentials and nothing of paindash.
 - **Database.** A password in its URL, or none with `PAINDASH_DATABASE_AUTH=aws-iam`: a token signed with
   the IAM role of the pod for each connection, good for 15 minutes, and only sent over TLS. Give that
   role `rds-db:connect` on that one user, and the pulls from ECR if any: nothing else.
@@ -66,8 +68,9 @@ What paindash reads is written by others. What each of them could try, and what 
 | Who | Could | What limits it |
 |---|---|---|
 | **Whoever writes to the metrics backend** | add a container with an image of their choice: syft then connects to that registry, with your credentials for it, and parses the image | references must be well-formed; `PAINDASH_REGISTRY_ALLOW` limits the registries. **Not covered:** hiding a workload, or lying about its exposure: paindash shows what the metrics say |
-| **Whoever builds an image that you run** | craft its content to attack the scanners | syft and grype are separate processes, without paindash's own secrets, as an unprivileged user on a read-only filesystem. They do have the registry credentials: make these read-only |
-| **The same** | exhaust the memory of the pod, at each restart | bounded outputs, and an image that stops the pod three times is left alone for 6 hours. Meanwhile the UI suffers: the scanners share the memory limit of paindash |
+| **Whoever builds an image that you run** | craft its content to attack the scanners | syft and grype are separate processes, without paindash's own secrets, as an unprivileged user on a read-only filesystem. They do have the registry credentials: make these read-only. In a pod of their own (`scanner.pod.enabled`), what paindash holds is out of their reach too |
+| **The same** | exhaust the memory of the pod, at each restart | bounded outputs, and an image that stops the pod three times is left alone for 6 hours. Meanwhile the UI suffers: the scanners share the memory limit of paindash, unless they have a pod of their own |
+| **A scanner that an image took over**, in a pod of its own | answer anything about the images it scans, invent findings or hide them, and about the build date of the vulnerability database; read the SBOMs it is sent at each rematch; pull with the registry credentials | it holds no database URL, no OIDC secret, no session key, and not the role of the pod of paindash (IRSA, EKS Pod Identity). paindash follows none of its redirections, and keeps of an answer what a scan can say: a severity of the scale, scores and links that are ones, never a KEV flag nor an EPSS score. **Not covered:** what it says of the images it scans, and of that date, is shown as it is |
 | **The same** | choose package names, versions, paths and labels that read as instructions for a coding agent | each is reduced to a single word of a small set of characters, in prompts and in the answers of `paindash-agent`; a Data section that the agent is told not to obey, no advisory text, a source repository that a label alone never decides. **Not covered:** an agent that obeys anyway. Review its pull requests, and protect the default branches |
 | **The same** | hide a vulnerable package, by removing it from the package database | nothing: no scanner sees what is not declared |
 | **A coding agent, or a script, gone wrong** | use its token | it reads `/api/v1/` and, if allowed, says what it works on: it cannot record an exception to silence what it should fix, and a claim hides nothing |

@@ -100,7 +100,8 @@ still holds each SBOM, 256 MB at most, while it stores it.
   `PAINDASH_REGISTRY_ALLOW`, `PAINDASH_GRYPE_DB_URL`, `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`,
   `PAINDASH_GRYPE`, `SYFT_*` and `GRYPE_*`, with the volume of the vulnerability database. It needs
   neither PostgreSQL nor Prometheus. It pulls an image by its digest only, from the registries of
-  `PAINDASH_REGISTRY_ALLOW`, whoever asks: its credentials go nowhere else.
+  `PAINDASH_REGISTRY_ALLOW` when there are some, and never from an address local to its pod, whoever
+  asks: its credentials go nowhere else.
 - **paindash** keeps `PAINDASH_REGISTRY_ALLOW` and `PAINDASH_UPSTREAM_PACKAGES`: the same as the
   scanner, of the same version. A scanner with other matching rules is refused, and the images are
   tried again later. Of what it answers, paindash keeps what a scan can say: no redirection is

@@ -19,9 +19,10 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **Dependabot alerts ingestion**, to cross-check source-level alerts with what runs.
 - **CVE delta on GitOps pull requests**: comment the vulnerabilities an image bump adds or removes.
 
-- **Scanners in a container of their own**, with their own memory limit: an image that exhausts it would no
-  longer take the UI down with it. And without the secrets of paindash within reach: today a scanner that
-  an image takes over runs as the same user, beside its environment and the IAM role of its pod.
+- **Scanners in a pod of their own, by default.** The chart deploys them there on request
+  (`scanner.pod.enabled`): their own memory limit, and nothing of paindash within reach. Before it is the
+  default: paindash should wait for a scanner that is away rather than count failed scans, and the scanner
+  should load the vulnerability database by itself, to do without a persistent volume.
 - **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
   of the day the token was made, for 90 days at most.
 

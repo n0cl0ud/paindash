@@ -6,7 +6,9 @@
   second pod, `paindash scanner`, that paindash asks over HTTP. What the images contain is then parsed
   away from the database, its IAM role and the secrets of paindash, with its own memory, its own
   ServiceAccount for the registries, and a NetworkPolicy that lets only paindash in
-  ([how](deploy/README.md#scanners-in-a-pod-of-their-own)). Optional for now, meant to become the default.
+  ([how](deploy/README.md#scanners-in-a-pod-of-their-own)). That scanner only pulls images by their digest,
+  from the registries of `registry.allow` when there are some, and never from an address local to its pod.
+  Optional for now, meant to become the default.
   Without the chart: `PAINDASH_SCANNER_URL` and `PAINDASH_SCANNER_TOKEN_FILE`
   ([reference](docs/configuration.md#a-scanner-in-its-own-process)).
 - With `PAINDASH_DATABASE_AUTH=aws-iam`, paindash warns at startup while the scanners run in its

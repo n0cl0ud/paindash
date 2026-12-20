@@ -107,6 +107,9 @@ added. `internal/api/testdata/v1` shows what a change does to it.
   (`holdReload`). A JSON 403 is a read-only user (outside `PAINDASH_EDITOR_GROUPS`), not an ended
   session.
 - **Single replica**: the scan queue, history writer and RWO grype cache assume one pod (Recreate).
+- **Scanner pod** (`scanner.pod.enabled`): a second Deployment of the same image
+  (`templates/scanner-deployment.yaml`), with the settings of the scans and nothing of paindash (database,
+  auth, `extraEnv`). A new setting of the scans goes to both templates, or to the right one.
 
 ## Before you open a PR
 
