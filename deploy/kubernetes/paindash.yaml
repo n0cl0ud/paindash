@@ -73,7 +73,7 @@ spec:
       containers:
       - name: paindash
         # EDIT if you pin by digest: append @sha256:<digest>, given by the release notes.
-        image: ghcr.io/n0cl0ud/paindash:0.6.0
+        image: ghcr.io/n0cl0ud/paindash:0.6.0@sha256:e89eb86c0d1df3dc72fe1c7fa6756face41c0c0f939de4ad9fc0d81fd764e786
         imagePullPolicy: IfNotPresent
         env:
         - name: PAINDASH_DATABASE_URL
