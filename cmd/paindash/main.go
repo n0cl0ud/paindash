@@ -448,20 +448,17 @@ func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
 	return &scan.Remote{URL: u, Token: token, Rules: rules}, rules, nil
 }
 
-// scannerToken is what a scanner asks of its paindash: a file that both have.
-func scannerToken() (string, error) {
+// scannerToken is what a scanner asks of its paindash: a file that both have,
+// read at each call. Checked now, as a missing file is a deployment error.
+func scannerToken() (scan.Token, error) {
 	const name = "PAINDASH_SCANNER_TOKEN_FILE"
 	file := os.Getenv(name)
 	if file == "" {
-		return "", errors.New(name + ": paindash and its scanner need the file of the token they share")
+		return nil, errors.New(name + ": paindash and its scanner need the file of the token they share")
 	}
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", name, err)
-	}
-	token := strings.TrimSpace(string(b))
-	if len(token) < 32 {
-		return "", errors.New(name + ": a token has 32 random characters at least")
+	token := scan.TokenFile(file)
+	if _, err := token(); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return token, nil
 }

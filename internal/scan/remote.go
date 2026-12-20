@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -51,11 +52,32 @@ func (u unavailable) Is(target error) bool { return target == ErrUnavailable }
 // Server is its other end.
 type Remote struct {
 	URL   string // of the scanner: http://paindash-scanner:8081
-	Token string // what it expects from its callers
+	Token Token  // what it expects from its callers
 	// Rules are the matching rules of paindash. A scanner with other ones is
 	// another version of it, or has other settings: its matches would be
 	// recorded as made with these.
 	Rules string
+}
+
+// Token gives the token that paindash and its scanner share: where no
+// NetworkPolicy is enforced, it is all that stands between a caller and the
+// credentials of the registries. It is asked for at each call, so that the
+// Secret that holds it changes without a restart of either.
+type Token func() (string, error)
+
+// TokenFile reads the token from a file, such as a mounted Secret.
+func TokenFile(path string) Token {
+	return func() (string, error) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		token := strings.TrimSpace(string(b))
+		if len(token) < 32 {
+			return "", errors.New("a token has 32 random characters at least")
+		}
+		return token, nil
+	}
 }
 
 // scannerClient asks the scanner, and nothing else. It follows no redirection:
@@ -150,7 +172,11 @@ func (r *Remote) post(ctx context.Context, path, contentType string, body []byte
 	if err != nil {
 		return nil, fmt.Errorf("scanner: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+r.Token)
+	token, err := r.Token()
+	if err != nil {
+		return nil, unavailable{fmt.Errorf("the token of the scanner: %w", err)}
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set(rulesHeader, r.Rules)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
@@ -204,7 +230,7 @@ type Server struct {
 	// nothing, before an SBOM that takes minutes to make and whose matches would
 	// be refused.
 	Rules string
-	Token string
+	Token Token
 	// Registries are the only ones it pulls from, when there are some (see
 	// Allowed): a reference to pull is a way to use the credentials of the
 	// registries, which go nowhere else, whoever asks.
@@ -247,12 +273,12 @@ func (s *Server) updateDB(ctx context.Context) (time.Time, error) {
 }
 
 func (s *Server) Handler() http.Handler {
-	want := sha256.Sum256([]byte(s.Token))
 	authorized := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
+			token, err := s.Token()
 			got, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			sum := sha256.Sum256([]byte(got))
-			if s.Token == "" || !bearer || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+			sum, want := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(token))
+			if err != nil || token == "" || !bearer || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}

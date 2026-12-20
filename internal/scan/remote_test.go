@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -65,9 +67,12 @@ func (f *fakeScanner) UpdateDB(context.Context) (time.Time, error) {
 	return f.built, f.err
 }
 
+// fixed is a token that does not change.
+func fixed(token string) Token { return func() (string, error) { return token, nil } }
+
 // served is what a scanner that has its vulnerability DB answers.
 func served(s Scanner, rules, token string, registries []string) http.Handler {
-	srv := &Server{Scanner: s, Rules: rules, Token: token, Registries: registries}
+	srv := &Server{Scanner: s, Rules: rules, Token: fixed(token), Registries: registries}
 	srv.loaded.Store(true)
 	return srv.Handler()
 }
@@ -81,7 +86,7 @@ func remote(t *testing.T, s Scanner, rules, token string) *Remote {
 	t.Helper()
 	srv := httptest.NewServer(served(s, rules, token, nil))
 	t.Cleanup(srv.Close)
-	return &Remote{URL: srv.URL + "/", Token: testToken, Rules: "rules-1"} // a last slash is not one more
+	return &Remote{URL: srv.URL + "/", Token: fixed(testToken), Rules: "rules-1"} // a last slash is not one more
 }
 
 // fill gives every field of v a value of its own: a field that JSON does not
@@ -186,7 +191,7 @@ func TestRemoteToken(t *testing.T) {
 	} {
 		fake := &fakeScanner{}
 		r := remote(t, fake, "rules-1", tc.server)
-		r.Token = tc.client
+		r.Token = fixed(tc.client)
 		_, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
 		_, errDB := r.UpdateDB(ctx)
@@ -259,7 +264,7 @@ func TestScannerReferences(t *testing.T) {
 	} {
 		fake := &fakeScanner{}
 		srv := httptest.NewServer(served(fake, "rules-1", testToken, tc.registries))
-		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+		r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 		sbom, err := r.SBOM(ctx, tc.ref)
 		srv.Close()
 		switch {
@@ -295,7 +300,7 @@ func TestRemoteOtherRules(t *testing.T) {
 		_, _ = w.Write([]byte(`{"Matches":[{"Vuln":{"ID":"CVE-2099-0001"}}]}`))
 	}))
 	defer srv.Close()
-	r = &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+	r = &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if res, err := r.Match(ctx, []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "rules-3, not rules-1") || len(res.Matches) != 0 {
 		t.Errorf("%v, %d matches", err, len(res.Matches))
 	}
@@ -317,7 +322,7 @@ func TestRemoteFollowsNothing(t *testing.T) {
 			w.Header().Set(rulesHeader, "rules-1")
 			http.Redirect(w, r, inside.URL+"/latest/meta-data/", status)
 		}))
-		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+		r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 		sbom, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
 		_, errDB := r.UpdateDB(ctx)
@@ -521,6 +526,74 @@ func TestRemoteNoAnswer(t *testing.T) {
 	}
 }
 
+// The token is read at each call: the Secret that holds it changes without a
+// restart, and paindash waits while the two do not have the same yet.
+func TestTokenFile(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	write := func(name, token string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first, second := strings.Repeat("a", 32), strings.Repeat("b", 40)
+	of, ofPaindash := write("scanner", first+"\n"), write("paindash", "  "+first+"\n")
+	fake := &fakeScanner{}
+	server := &Server{Scanner: fake, Rules: "rules-1", Token: TokenFile(of)}
+	server.loaded.Store(true)
+	srv := httptest.NewServer(server.Handler())
+	defer srv.Close()
+	r := &Remote{URL: srv.URL, Token: TokenFile(ofPaindash), Rules: "rules-1"}
+	if _, err := r.SBOM(ctx, testRef); err != nil {
+		t.Fatalf("the same token: %v", err)
+	}
+	write("scanner", second) // the scanner has the new one first
+	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "refuses the token") {
+		t.Errorf("a new token, for the scanner only: %v", err)
+	}
+	write("paindash", second)
+	if _, err := r.SBOM(ctx, testRef); err != nil {
+		t.Errorf("the new token, for both: %v", err)
+	}
+	// A token that is no longer one: nothing is asked, nothing is answered.
+	calls := fake.calls.Load()
+	for name, content := range map[string]string{"too short": strings.Repeat("c", 31), "empty": ""} {
+		write("paindash", content)
+		if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "32 random characters") {
+			t.Errorf("paindash, %s: %v", name, err)
+		}
+		write("paindash", second)
+		write("scanner", content)
+		if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "refuses the token") {
+			t.Errorf("scanner, %s: %v", name, err)
+		}
+		write("scanner", second)
+	}
+	other := &Remote{URL: srv.URL, Token: fixed(""), Rules: "rules-1"}
+	write("scanner", "")
+	if _, err := other.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("no token on either side: %v", err)
+	}
+	if err := os.Remove(of); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a scanner that lost its token: %v", err)
+	}
+	if err := os.Remove(ofPaindash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "the token of the scanner") {
+		t.Errorf("a paindash that lost its token: %v", err)
+	}
+	if n := fake.calls.Load(); n != calls {
+		t.Errorf("the scanner ran %d times without the token", n-calls)
+	}
+}
+
 // A scanner that could not be asked says nothing of the image, and its
 // paindash waits. One that goes away during a scan may do so for the image.
 func TestRemoteUnavailable(t *testing.T) {
@@ -537,7 +610,7 @@ func TestRemoteUnavailable(t *testing.T) {
 			w.Header().Set(rulesHeader, "rules-1") // as a proxy that copies the headers of an answer before
 			http.Error(w, "why", status)
 		}))
-		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+		r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 		_, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
 		_, errDB := r.UpdateDB(ctx)
@@ -554,7 +627,7 @@ func TestRemoteUnavailable(t *testing.T) {
 			w.Header().Set(notReadyHeader, "1")
 			http.Error(w, "why", status)
 		}))
-		_, err := (&Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}).SBOM(ctx, testRef)
+		_, err := (&Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}).SBOM(ctx, testRef)
 		srv.Close()
 		if err == nil || errors.Is(err, ErrUnavailable) != want {
 			t.Errorf("%d of a scanner that is not ready: unavailable %v, want %v: %v", status, errors.Is(err, ErrUnavailable), want, err)
@@ -565,7 +638,7 @@ func TestRemoteUnavailable(t *testing.T) {
 		w.Header().Set(rulesHeader, "rules-2")
 		_, _ = w.Write([]byte(`{}`))
 	}))
-	r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+	r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if _, err := r.Match(ctx, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "other matching rules") {
 		t.Errorf("other rules: %v", err)
 	}
@@ -584,7 +657,7 @@ func TestRemoteUnavailable(t *testing.T) {
 		}
 	}))
 	defer gone.Close()
-	r = &Remote{URL: gone.URL, Token: testToken, Rules: "rules-1"}
+	r = &Remote{URL: gone.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if _, err := r.SBOM(ctx, testRef); err == nil || errors.Is(err, ErrUnavailable) || !strings.HasPrefix(err.Error(), "scanner: ") {
 		t.Errorf("gone during the scan: %v", err)
 	}
@@ -602,10 +675,10 @@ func TestServerDB(t *testing.T) {
 	defer func(d time.Duration) { loadEvery = d }(loadEvery)
 	loadEvery = time.Millisecond
 	fake := &fakeScanner{built: time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)}
-	server := &Server{Scanner: fake, Rules: "rules-1", Token: testToken}
+	server := &Server{Scanner: fake, Rules: "rules-1", Token: fixed(testToken)}
 	srv := httptest.NewServer(server.Handler())
 	defer srv.Close()
-	r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+	r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 	get := func(path string) int {
 		t.Helper()
 		resp, err := srv.Client().Get(srv.URL + path)
@@ -630,7 +703,7 @@ func TestServerDB(t *testing.T) {
 		t.Errorf("without a DB, the scanner ran %d times", n)
 	}
 	// Whoever has no token learns nothing of it.
-	other := &Remote{URL: srv.URL, Token: "another-token-0123456789abcdef-0123", Rules: "rules-1"}
+	other := &Remote{URL: srv.URL, Token: fixed("another-token-0123456789abcdef-0123"), Rules: "rules-1"}
 	if _, err := other.SBOM(ctx, testRef); err == nil || !strings.Contains(err.Error(), "PAINDASH_SCANNER_TOKEN_FILE") {
 		t.Errorf("without a DB nor the token: %v", err)
 	}
@@ -653,10 +726,10 @@ func TestServerDB(t *testing.T) {
 	}
 
 	// Its paindash asking for an update is a way to have one too.
-	asked := &Server{Scanner: &fakeScanner{built: fake.built}, Rules: "rules-1", Token: testToken}
+	asked := &Server{Scanner: &fakeScanner{built: fake.built}, Rules: "rules-1", Token: fixed(testToken)}
 	srv2 := httptest.NewServer(asked.Handler())
 	defer srv2.Close()
-	r2 := &Remote{URL: srv2.URL, Token: testToken, Rules: "rules-1"}
+	r2 := &Remote{URL: srv2.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if built, err := r2.UpdateDB(ctx); err != nil || !built.Equal(fake.built) {
 		t.Errorf("asked for an update: %s, %v", built, err)
 	}
@@ -666,10 +739,10 @@ func TestServerDB(t *testing.T) {
 	// An update that fails leaves it as it was: without a DB, or with the one it had.
 	never := &fakeScanner{}
 	never.noDB.Store(1 << 30)
-	without := &Server{Scanner: never, Rules: "rules-1", Token: testToken}
+	without := &Server{Scanner: never, Rules: "rules-1", Token: fixed(testToken)}
 	srv3 := httptest.NewServer(without.Handler())
 	defer srv3.Close()
-	r3 := &Remote{URL: srv3.URL, Token: testToken, Rules: "rules-1"}
+	r3 := &Remote{URL: srv3.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if _, err := r3.UpdateDB(ctx); err == nil || errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "the mirror is away") {
 		t.Errorf("an update that fails: %v", err)
 	}
@@ -710,7 +783,7 @@ func TestServerDB(t *testing.T) {
 
 func TestRemoteUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
-	r := &Remote{URL: srv.URL, Token: testToken}
+	r := &Remote{URL: srv.URL, Token: fixed(testToken)}
 	if _, err := r.UpdateDB(context.Background()); err == nil || !strings.Contains(err.Error(), "scanner: 404") {
 		t.Errorf("another server: %v", err)
 	}
