@@ -1,0 +1,32 @@
+# The scanners in a pod of their own, with what pulls the images and a closed network.
+database: {url: "postgres://u@db/x?sslmode=verify-full", auth: aws-iam}
+prometheus: {url: "http://prometheus:9090"}
+auth:
+  pomerium:
+    jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
+    audience: paindash.example.com
+serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-db"}}
+registry:
+  pullSecret: regcred
+  ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+  allow: [ghcr.io/acme, "*.dkr.ecr.us-east-1.amazonaws.com"]
+scanner:
+  grypeDbUrl: "https://mirror.example.com/listing.json"
+  upstreamPackages: [{name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}]
+  pod:
+    enabled: true
+    token: test-test-test-test-test-test-test
+    serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}}
+    extraEnv: [{name: HTTPS_PROXY, value: "http://proxy.example.com:3128"}]
+    extraVolumes: [{name: registry-ca, configMap: {name: registry-ca}}]
+    extraVolumeMounts: [{name: registry-ca, mountPath: /etc/paindash/ca, readOnly: true}]
+    podAnnotations: {example.com/a: b}
+    podLabels: {team: security}
+networkPolicy:
+  enabled: true
+  httpFrom:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+  scannerEgressPorts: [443, 5000]
+  scannerExtraEgress:
+  - to: [{ipBlock: {cidr: 169.254.170.23/32}}]
+    ports: [{port: 80, protocol: TCP}]

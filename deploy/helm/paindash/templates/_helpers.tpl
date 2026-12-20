@@ -46,6 +46,45 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
+{{/* Name of what the scanner has of its own (scanner.pod.enabled), within 63 characters too. */}}
+{{- define "paindash.scannerName" -}}
+{{- printf "%s-scanner" (include "paindash.fullname" . | trunc 55 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "paindash.scannerLabels" -}}
+helm.sh/chart: {{ include "paindash.chart" . }}
+{{ include "paindash.scannerSelectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/* Another name than the one of paindash, whose Deployment, Services and NetworkPolicy select by name and instance. */}}
+{{- define "paindash.scannerSelectorLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-scanner" (include "paindash.name" . | trunc 55 | trimSuffix "-") }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "paindash.scannerServiceAccountName" -}}
+{{- if .Values.scanner.pod.serviceAccount.create }}
+{{- default (include "paindash.scannerName" .) .Values.scanner.pod.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.scanner.pod.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/* Secret and key holding the token that paindash gives its scanner. */}}
+{{- define "paindash.scannerSecret" -}}
+{{- .Values.scanner.pod.existingSecret | default (printf "%s-token" (include "paindash.scannerName" .)) }}
+{{- end }}
+
+{{- define "paindash.scannerSecretKey" -}}
+{{- if .Values.scanner.pod.existingSecret }}
+{{- .Values.scanner.pod.existingSecretKey | default "token" }}
+{{- else }}
+{{- "token" }}
+{{- end }}
+{{- end }}
+
 {{- define "paindash.image" -}}
 {{- $tag := .Values.image.tag | default .Chart.AppVersion | toString }}
 {{- if .Values.image.digest }}
@@ -119,6 +158,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and .Values.serviceMonitor.enabled (not .Values.networkPolicy.metricsFrom) }}
 {{- fail "serviceMonitor.enabled with networkPolicy.enabled needs networkPolicy.metricsFrom: the namespace of Prometheus, or its scrapes are blocked" }}
 {{- end }}
+{{- end }}
+{{- if and .Values.scanner.pod.enabled (not .Values.scanner.pod.existingSecret) (lt (len .Values.scanner.pod.token) 32) }}
+{{- fail "scanner.pod.enabled needs the token that paindash gives its scanner: scanner.pod.existingSecret, or scanner.pod.token, 32 random characters at least (openssl rand -hex 32)" }}
 {{- end }}
 {{- range $class, $level := .Values.exposure.ingressClasses }}
 {{- if not (has $level (list "internet" "internal")) }}

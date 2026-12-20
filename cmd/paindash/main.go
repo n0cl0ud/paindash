@@ -422,6 +422,9 @@ func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
+		if os.Getenv("PAINDASH_DATABASE_AUTH") == databaseAWSIAM {
+			log.Warn("syft and grype run in the container that holds the IAM role of the database: a scanner of its own (PAINDASH_SCANNER_URL) keeps that role from the images they read")
+		}
 		return cli, scan.Rules(cli.Upstream), nil
 	}
 	if parsed, err := url.Parse(u); err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {

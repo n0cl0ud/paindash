@@ -185,7 +185,8 @@ Identity, or the role of the node): there is no database password to store, to r
   the other two.
 - **A narrow role:** `rds-db:connect` on that user and, with ECR, the pulls. Nothing else. The scanners
   run beside paindash: without `registry.ecrRegistries` they are not given the AWS variables of the pod,
-  but that is no sandbox, and one that an image takes over can still reach the role.
+  but that is no sandbox, and one that an image takes over can still reach the role. In [a pod of their
+  own](#scanners-in-a-pod-of-their-own) they cannot: paindash says so at startup until they have one.
 - **Taking the access back:** without `rds-db:connect`, no new connection opens. The ones that are open
   stay: paindash keeps a connection for about an hour.
 
@@ -208,6 +209,47 @@ For Amazon ECR, list the registries in `registry.ecrRegistries` and give the pod
 allowed to pull (`ecr:GetAuthorizationToken`, `ecr:BatchGetImage`,
 `ecr:GetDownloadUrlForLayer`), e.g. IRSA through
 `serviceAccount.annotations.eks\.amazonaws\.com/role-arn`.
+
+### Scanners in a pod of their own
+
+syft and grype read images that anyone can publish, and by default they run in the container of
+paindash, as the same user: one that an image takes over reads what paindash holds. With
+`scanner.pod.enabled`, they run in a second pod, which paindash asks over HTTP:
+
+```sh
+kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
+```
+
+```yaml
+scanner:
+  pod:
+    enabled: true
+    existingSecret: paindash-scanner   # key "token"; or scanner.pod.token, kept in a Secret of the chart
+    serviceAccount:
+      annotations:                     # with ECR: a role that only pulls, not the one of the database
+        eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/paindash-ecr
+```
+
+- **What moves to that pod:** the pull secret, the ECR registries and their role
+  (`scanner.pod.serviceAccount`), the mirror of the grype DB, and its volume (`persistence`): the
+  claim that paindash had is the one that the scanner mounts, so nothing is downloaded again.
+  `registry.allow` and `scanner.upstreamPackages` go to both.
+- **What stays with paindash:** the database and its IAM role (`serviceAccount`), the OIDC secret, the
+  session keys, and everything of `extraEnv`, `envFrom` and `extraVolumes`. The scanner has its own
+  `scanner.pod.extraEnv`, `scanner.pod.extraVolumes` and `scanner.pod.extraVolumeMounts`, e.g. for a
+  proxy to the registries, and its own `scanner.pod.resources`: the 4Gi are for the scans, and
+  `resources` can be lowered for paindash.
+- **The token** is what paindash gives the scanner with each request. Both read it at startup: after
+  a new one in `scanner.pod.existingSecret`, restart both Deployments (the chart does it for
+  `scanner.pod.token`).
+- **The network:** a NetworkPolicy lets only the pod of paindash reach port 8081 of the scanner, with
+  or without `networkPolicy.enabled`, for a network plugin that enforces them. The token crosses in
+  clear between the two pods.
+- **One scanner:** one replica, `Recreate`, like paindash. While it restarts, scans fail and are
+  tried again later.
+
+Optional for now, it is meant to become the default: the role that pulls and the pull secret then
+change pods, which an upgrade does not do by itself.
 
 ### Exposure data
 
@@ -342,6 +384,12 @@ networkPolicy:
 `egressPorts` are TCP ports on any address. Behind a Service, give the port of its pods rather than
 the Service's (`10902` for a Thanos Query, for example). `extraEgress` adds full rules, e.g. for a
 registry on another port, or port 80 of `169.254.169.254` when ECR pulls use the node's IAM role.
+
+With [scanners in a pod of their own](#scanners-in-a-pod-of-their-own), the registries and the grype
+DB are theirs to reach: `scannerEgressPorts` (`[443]`) are the TCP ports of that pod, in the cluster
+or outside, and never on the link-local addresses, where the cloud metadata are. `scannerExtraEgress`
+adds full rules, e.g. `169.254.170.23/32`, port 80, for ECR pulls with EKS Pod Identity. Port 443 of
+paindash is then for what is left, such as CISA, FIRST and the identity provider.
 
 ## Install with Helm
 
@@ -687,4 +735,6 @@ helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.5.0 \
 When something looks wrong afterwards: [Operating paindash](../docs/operations.md).
 
 One replica, `Recreate` strategy: the old pod stops before the new one starts, so the UI is
-unavailable for a few seconds. The grype DB on the PersistentVolumeClaim is kept.
+unavailable for a few seconds. The grype DB on the PersistentVolumeClaim is kept. A [scanner in a pod
+of its own](#scanners-in-a-pod-of-their-own) is upgraded with paindash, by the same chart: one of
+another version is refused until both are the same.

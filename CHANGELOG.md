@@ -2,10 +2,15 @@
 
 ## Unreleased
 
-- **A scanner in its own process:** `paindash scanner` runs syft and grype for a paindash that asks it
-  over HTTP (`PAINDASH_SCANNER_URL`, `PAINDASH_SCANNER_TOKEN_FILE`). What the images contain is then
-  parsed away from the database and the secrets of paindash, with its own memory
-  ([how](docs/configuration.md#a-scanner-in-its-own-process)). Not in the chart yet.
+- **Scanners in a pod of their own:** with `scanner.pod.enabled`, the chart runs syft and grype in a
+  second pod, `paindash scanner`, that paindash asks over HTTP. What the images contain is then parsed
+  away from the database, its IAM role and the secrets of paindash, with its own memory, its own
+  ServiceAccount for the registries, and a NetworkPolicy that lets only paindash in
+  ([how](deploy/README.md#scanners-in-a-pod-of-their-own)). Optional for now, meant to become the default.
+  Without the chart: `PAINDASH_SCANNER_URL` and `PAINDASH_SCANNER_TOKEN_FILE`
+  ([reference](docs/configuration.md#a-scanner-in-its-own-process)).
+- With `PAINDASH_DATABASE_AUTH=aws-iam`, paindash warns at startup while the scanners run in its
+  container, where the role of the database is.
 - `paindash scan` uses the registry credentials and the vulnerability database mirror of the settings,
   like the server.
 

@@ -1,0 +1,243 @@
+suite: the scanners in a pod of their own
+values: [../ci/pomerium.yaml]
+tests:
+- it: deploys no scanner by default
+  templates: [scanner-deployment.yaml, scanner-service.yaml, scanner-serviceaccount.yaml, scanner-secret.yaml, scanner-networkpolicy.yaml]
+  asserts:
+  - hasDocuments: {count: 0}
+- it: leaves paindash its scanners by default
+  template: deployment.yaml
+  asserts:
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_SCANNER_URL}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_SCANNER_TOKEN_FILE}}
+  - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: cache, mountPath: /var/cache/paindash}}
+  - contains: {path: spec.template.spec.volumes, content: {name: cache, persistentVolumeClaim: {claimName: RELEASE-NAME-paindash-cache}}}
+
+- it: needs a token
+  set: {scanner.pod.enabled: true}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "scanner.pod.enabled needs the token"}
+- it: needs a token that is not a word
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-t}}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "32 random characters at least"}
+
+- it: sends paindash to its scanner, with their token and nothing that pulls
+  set:
+    scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
+    scanner.grypeDbUrl: https://mirror.example.com/listing.json
+    registry: {pullSecret: regcred, ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com], allow: [ghcr.io/acme]}
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, value: "http://RELEASE-NAME-paindash-scanner.NAMESPACE.svc:8081"}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/paindash/scanner/token}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_PULL_SECRET}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ECR_REGISTRIES}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: AWS_ECR_DISABLE_CACHE}}
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_GRYPE_DB_URL}}
+  - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: scanner-token, mountPath: /etc/paindash/scanner, readOnly: true}}
+  - notContains: {path: "spec.template.spec.containers[0].volumeMounts", any: true, content: {name: cache}}
+  - notContains: {path: "spec.template.spec.containers[0].volumeMounts", any: true, content: {name: pull-secret}}
+  - contains:
+      path: spec.template.spec.volumes
+      content: {name: scanner-token, secret: {secretName: RELEASE-NAME-paindash-scanner-token, items: [{key: token, path: token}]}}
+  - notContains: {path: spec.template.spec.volumes, any: true, content: {name: cache}}
+  - notContains: {path: spec.template.spec.volumes, any: true, content: {name: pull-secret}}
+  # sha256 of the token: another one restarts the pod.
+  - equal:
+      path: 'spec.template.metadata.annotations["checksum/scanner-token"]'
+      value: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786
+
+- it: gives the scanner what pulls and matches, and nothing of paindash
+  set:
+    scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
+    scanner.grypeDbUrl: https://mirror.example.com/listing.json
+    scanner.upstreamPackages: [{name: grafana, cpes: ["grafana:grafana"]}]
+    registry: {pullSecret: regcred, ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com], allow: [ghcr.io/acme]}
+    database.auth: aws-iam
+    extraEnv: [{name: PGPASSWORD, value: secret}]
+    envFrom: [{secretRef: {name: paindash-pg}}]
+    extraVolumes: [{name: of-paindash, emptyDir: {}}]
+  template: scanner-deployment.yaml
+  asserts:
+  - equal: {path: metadata.name, value: RELEASE-NAME-paindash-scanner}
+  - equal: {path: spec.replicas, value: 1}
+  - equal: {path: spec.strategy.type, value: Recreate}
+  - equal: {path: "spec.template.spec.containers[0].args", value: [scanner]}
+  - equal: {path: spec.template.spec.serviceAccountName, value: RELEASE-NAME-paindash-scanner}
+  - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+  - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+  - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+  - equal:
+      path: "spec.template.spec.containers[0].env"
+      value:
+      - {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/paindash/scanner/token}
+      - {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}
+      - {name: PAINDASH_GRYPE_DB_URL, value: "https://mirror.example.com/listing.json"}
+      - {name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}
+      - {name: PAINDASH_UPSTREAM_PACKAGES, value: '[{"cpes":["grafana:grafana"],"name":"grafana"}]'}
+      - {name: PAINDASH_PULL_SECRET, value: /etc/paindash/pull/.dockerconfigjson}
+      - {name: AWS_ECR_DISABLE_CACHE, value: "true"}
+      - {name: TMPDIR, value: /scratch}
+      - {name: HOME, value: /scratch}
+  - notExists: {path: "spec.template.spec.containers[0].envFrom"}
+  - equal:
+      path: spec.template.spec.volumes
+      value:
+      - {name: scratch, emptyDir: {sizeLimit: 10Gi}}
+      - {name: cache, persistentVolumeClaim: {claimName: RELEASE-NAME-paindash-cache}}
+      - {name: scanner-token, secret: {secretName: RELEASE-NAME-paindash-scanner-token, items: [{key: token, path: token}]}}
+      - {name: pull-secret, secret: {secretName: regcred}}
+  - equal:
+      path: 'spec.template.metadata.annotations["checksum/scanner-token"]'
+      value: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786
+  - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /healthz, port: scanner}}
+
+- it: is not selected by what selects paindash
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
+  templates: [scanner-deployment.yaml, scanner-service.yaml, deployment.yaml, service.yaml]
+  asserts:
+  - template: scanner-deployment.yaml
+    equal:
+      path: spec.selector.matchLabels
+      value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}
+  - template: scanner-deployment.yaml
+    equal:
+      path: spec.template.metadata.labels
+      value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}
+  - template: scanner-service.yaml
+    equal:
+      path: spec.selector
+      value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}
+  - template: scanner-service.yaml
+    equal: {path: spec.ports, value: [{name: scanner, port: 8081, targetPort: scanner, protocol: TCP}]}
+  - template: scanner-service.yaml
+    equal: {path: spec.type, value: ClusterIP}
+  - template: deployment.yaml
+    equal:
+      path: spec.selector.matchLabels
+      value: {app.kubernetes.io/name: paindash, app.kubernetes.io/instance: RELEASE-NAME}
+  - template: service.yaml
+    equal:
+      path: spec.selector
+      value: {app.kubernetes.io/name: paindash, app.kubernetes.io/instance: RELEASE-NAME}
+
+- it: keeps the token in a Secret of the chart, or takes one that exists
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
+  template: scanner-secret.yaml
+  asserts:
+  - equal: {path: metadata.name, value: RELEASE-NAME-paindash-scanner-token}
+  - equal: {path: stringData.token, value: test-test-test-test-test-test-test}
+- it: reads the token of an existing Secret in both pods
+  set: {scanner.pod: {enabled: true, existingSecret: scanner-token, existingSecretKey: current, token: ignored}}
+  templates: [scanner-secret.yaml, scanner-deployment.yaml, deployment.yaml]
+  asserts:
+  - template: scanner-secret.yaml
+    hasDocuments: {count: 0}
+  - template: scanner-deployment.yaml
+    contains:
+      path: spec.template.spec.volumes
+      content: {name: scanner-token, secret: {secretName: scanner-token, items: [{key: current, path: token}]}}
+  - template: deployment.yaml
+    contains:
+      path: spec.template.spec.volumes
+      content: {name: scanner-token, secret: {secretName: scanner-token, items: [{key: current, path: token}]}}
+  - template: scanner-deployment.yaml
+    notExists: {path: spec.template.metadata.annotations}
+  - template: deployment.yaml
+    notExists: {path: 'spec.template.metadata.annotations["checksum/scanner-token"]'}
+
+- it: gives the scanner a ServiceAccount of its own, for a role that only pulls
+  set:
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-db"}
+    scanner.pod:
+      enabled: true
+      token: test-test-test-test-test-test-test
+      serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}}
+  templates: [scanner-serviceaccount.yaml, serviceaccount.yaml]
+  asserts:
+  - template: scanner-serviceaccount.yaml
+    equal: {path: metadata.name, value: RELEASE-NAME-paindash-scanner}
+  - template: scanner-serviceaccount.yaml
+    equal: {path: metadata.annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}}
+  - template: scanner-serviceaccount.yaml
+    equal: {path: automountServiceAccountToken, value: false}
+  - template: serviceaccount.yaml
+    equal: {path: metadata.annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-db"}}
+- it: runs the scanner as an existing ServiceAccount
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test, serviceAccount: {create: false, name: puller}}}
+  templates: [scanner-serviceaccount.yaml, scanner-deployment.yaml]
+  asserts:
+  - template: scanner-serviceaccount.yaml
+    hasDocuments: {count: 0}
+  - template: scanner-deployment.yaml
+    equal: {path: spec.template.spec.serviceAccountName, value: puller}
+
+- it: keeps the grype DB with the scanner when it is not persisted
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, persistence.enabled: false}
+  template: scanner-deployment.yaml
+  asserts:
+  - contains: {path: spec.template.spec.volumes, content: {name: cache, emptyDir: {}}}
+
+- it: lets only paindash reach the scanner, whatever the other NetworkPolicy
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
+  templates: [scanner-networkpolicy.yaml, networkpolicy.yaml]
+  asserts:
+  - template: networkpolicy.yaml
+    hasDocuments: {count: 0}
+  - template: scanner-networkpolicy.yaml
+    equal:
+      path: spec.podSelector.matchLabels
+      value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}
+  - template: scanner-networkpolicy.yaml
+    equal:
+      path: spec.ingress
+      value:
+      - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash, app.kubernetes.io/instance: RELEASE-NAME}}}]
+        ports: [{port: 8081, protocol: TCP}]
+  - template: scanner-networkpolicy.yaml
+    equal: {path: spec.policyTypes, value: [Ingress]}
+  - template: scanner-networkpolicy.yaml
+    notExists: {path: spec.egress}
+- it: closes the egress of the scanner with the one of paindash
+  set:
+    scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
+    networkPolicy:
+      enabled: true
+      httpFrom: [{podSelector: {}}]
+      scannerEgressPorts: [443, 5000]
+      scannerExtraEgress: [{to: [{ipBlock: {cidr: 169.254.170.23/32}}], ports: [{port: 80, protocol: TCP}]}]
+  templates: [scanner-networkpolicy.yaml, networkpolicy.yaml]
+  asserts:
+  - template: scanner-networkpolicy.yaml
+    equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+  - template: scanner-networkpolicy.yaml
+    equal:
+      path: spec.egress
+      value:
+      - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+      - to:
+        - namespaceSelector: {}
+        - ipBlock: {cidr: 0.0.0.0/0, except: [169.254.0.0/16]}
+        - ipBlock: {cidr: "::/0", except: ["fe80::/10"]}
+        ports: [{port: 443, protocol: TCP}, {port: 5000, protocol: TCP}]
+      - to: [{ipBlock: {cidr: 169.254.170.23/32}}]
+        ports: [{port: 80, protocol: TCP}]
+  - template: networkpolicy.yaml
+    equal:
+      path: spec.egress
+      value:
+      - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+      - ports: [{port: 443, protocol: TCP}, {port: 5432, protocol: TCP}, {port: 9090, protocol: TCP}]
+      - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}}}]
+        ports: [{port: 8081, protocol: TCP}]
+- it: cuts the names of the scanner to 63 characters
+  set:
+    fullnameOverride: paindash-with-a-name-long-enough-to-be-cut-in-its-scanner-name1
+    scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
+  template: scanner-service.yaml
+  asserts:
+  - equal: {path: metadata.name, value: paindash-with-a-name-long-enough-to-be-cut-in-its-scann-scanner}

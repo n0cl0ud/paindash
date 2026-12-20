@@ -23,6 +23,7 @@ serviceAccount:
   # ServiceAccount name; defaults to the full name.
   name: ""
   # Annotations, e.g. eks.amazonaws.com/role-arn for ECR pulls and IAM database authentication through IRSA.
+  # With scanner.pod, the role that pulls goes to scanner.pod.serviceAccount.
   annotations: {}
 
 database:
@@ -147,6 +148,45 @@ scanner:
   # that build; cpes: vendor:product in the NVD.
   #   - {name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}
   upstreamPackages: []
+  # syft and grype in a pod of their own, that paindash asks over HTTP. They read images that anyone can publish:
+  # there, they hold what pulls them (registry.pullSecret, ECR through the ServiceAccount below) and the grype DB
+  # (persistence), and nothing of paindash: no database nor IAM role of it, no session key, no OIDC secret.
+  pod:
+    # Deploys it: a Deployment, <name>-scanner, its Service on port 8081, and a NetworkPolicy that lets only paindash in.
+    enabled: false
+    # Token that paindash gives its scanner: 32 random characters at least (openssl rand -hex 32), stored in a Secret.
+    token: ""
+    # Existing Secret holding the token; takes precedence over token. Both pods read it at startup: restart them when it changes.
+    existingSecret: ""
+    # Key of the token in existingSecret.
+    existingSecretKey: token
+    serviceAccount:
+      # Creates the ServiceAccount of the scanner; its token is never mounted.
+      create: true
+      # ServiceAccount name; defaults to <name>-scanner.
+      name: ""
+      # Annotations, e.g. eks.amazonaws.com/role-arn of a role that only pulls from ECR.
+      annotations: {}
+    # Extra environment variables of the scanner (EnvVar list), e.g. HTTPS_PROXY for the registries. The ones of
+    # extraEnv and envFrom stay with paindash.
+    extraEnv: []
+    # Extra volumes of its pod (Volume list).
+    extraVolumes: []
+    # Extra volume mounts of its container (VolumeMount list).
+    extraVolumeMounts: []
+    # Its resources; ephemeral storage covers the scratch volume (and the cache when persistence is disabled).
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 2Gi
+      limits:
+        memory: 4Gi
+        ephemeral-storage: 12Gi
+    # Annotations of its pod.
+    podAnnotations: {}
+    # Labels of its pod.
+    podLabels: {}
 
 enrichment:
   # CISA KEV and FIRST EPSS enrichment; false removes that egress.
@@ -228,6 +268,11 @@ networkPolicy:
   egressPorts: [443, 5432, 9090]
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
+  # TCP ports the pod of the scanner (scanner.pod) may connect to, besides DNS: the registries and the grype DB, in
+  # the cluster or not, and never the link of the node (169.254.0.0/16, fe80::/10), where the cloud metadata are.
+  scannerEgressPorts: [443]
+  # Extra egress rules of the pod of the scanner (NetworkPolicyEgressRule list).
+  scannerExtraEgress: []
 
 serviceMonitor:
   # Creates a Prometheus Operator ServiceMonitor for the metrics port.

@@ -53,11 +53,27 @@ func TestScanner(t *testing.T) {
 		}
 	}
 	t.Setenv("PAINDASH_SCANNER_URL", "")
+	logged.Reset()
 	if s, rules, err := scannerFor(log); err != nil || rules != scan.RulesVersion {
 		t.Errorf("without a scanner: %s, %v", rules, err)
 	} else if _, here := s.(*scan.CLI); !here {
 		t.Errorf("without a scanner: %T", s)
 	}
+	if logged.Len() != 0 {
+		t.Errorf("without a scanner: logged %s", logged.String())
+	}
+	// The IAM role of the database is one more thing that the images could read.
+	const iamWarning = "the IAM role of the database"
+	t.Setenv("PAINDASH_DATABASE_AUTH", "aws-iam")
+	if _, _, err := scannerFor(log); err != nil || !strings.Contains(logged.String(), iamWarning) {
+		t.Errorf("IAM without a scanner: %v, logged %s", err, logged.String())
+	}
+	t.Setenv("PAINDASH_SCANNER_URL", "http://scanner:8081")
+	logged.Reset()
+	if _, _, err := scannerFor(log); err != nil || strings.Contains(logged.String(), iamWarning) {
+		t.Errorf("IAM with a scanner: %v, logged %s", err, logged.String())
+	}
+	t.Setenv("PAINDASH_DATABASE_AUTH", "")
 
 	// The scanner of these settings, and the paindash that asks it.
 	t.Setenv("PAINDASH_REGISTRY_ALLOW", "https://ghcr.io")

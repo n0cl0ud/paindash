@@ -1,0 +1,19 @@
+{{- if .Values.scanner.pod.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "paindash.scannerName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "paindash.scannerLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "paindash.scannerSelectorLabels" . | nindent 4 }}
+  ports:
+  # For paindash, and nobody else: see the NetworkPolicy of the same name.
+  - name: scanner
+    port: 8081
+    targetPort: scanner
+    protocol: TCP
+{{- end }}

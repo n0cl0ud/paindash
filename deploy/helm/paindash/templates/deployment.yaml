@@ -11,6 +11,8 @@
 {{- range $name, $value := .Values.prometheus.headers }}
 {{- $headers = append $headers (printf "%s=%s" $name $value) }}
 {{- end }}
+{{- /* With a pod of its own, the scanner has what pulls and matches the images: see scanner-deployment.yaml. */}}
+{{- $scannerPod := .Values.scanner.pod.enabled }}
 {{- /* Set only when non-empty, so the binary's defaults apply. */}}
 {{- $config := dict
   "PAINDASH_PROMETHEUS_URL" .Values.prometheus.url
@@ -40,10 +42,11 @@
   "PAINDASH_POMERIUM_AUDIENCE" .Values.auth.pomerium.audience
   "PAINDASH_POMERIUM_ISSUER" .Values.auth.pomerium.issuer
   "PAINDASH_ALLOWED_GROUPS" (join "," .Values.auth.allowedGroups)
-  "PAINDASH_ECR_REGISTRIES" (join "," .Values.registry.ecrRegistries)
+  "PAINDASH_ECR_REGISTRIES" (ternary "" (join "," .Values.registry.ecrRegistries) $scannerPod)
   "PAINDASH_REGISTRY_ALLOW" (join "," .Values.registry.allow)
   "PAINDASH_SCAN_CONCURRENCY" .Values.scanner.concurrency
-  "PAINDASH_GRYPE_DB_URL" .Values.scanner.grypeDbUrl
+  "PAINDASH_GRYPE_DB_URL" (ternary "" .Values.scanner.grypeDbUrl $scannerPod)
+  "PAINDASH_SCANNER_URL" (ternary (printf "http://%s.%s.svc:8081" (include "paindash.scannerName" .) .Release.Namespace) "" $scannerPod)
   "PAINDASH_UPSTREAM_PACKAGES" (empty .Values.scanner.upstreamPackages | ternary "" (toJson .Values.scanner.upstreamPackages))
   "PAINDASH_ENRICH" (ternary "" "off" .Values.enrichment.enabled)
   "PAINDASH_GITHUB_OWNERS" (join "," .Values.fixPrompt.githubOwners)
@@ -56,6 +59,8 @@
   "PAINDASH_DEMO" (ternary "1" "" .Values.demo.enabled)
 }}
 {{- $dbSecret := include "paindash.databaseSecret" . }}
+{{- /* Read at startup only: a new token restarts the pod. */}}
+{{- $tokenChecksum := and $scannerPod (not .Values.scanner.pod.existingSecret) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -64,7 +69,7 @@ metadata:
   labels:
     {{- include "paindash.labels" . | nindent 4 }}
 spec:
-  # One pod: it runs the single scan pipeline and holds a ReadWriteOnce cache.
+  # One pod: it runs the single scan pipeline and, with its scanners, holds a ReadWriteOnce cache.
   replicas: 1
   strategy:
     type: Recreate
@@ -78,10 +83,13 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations (and .Values.database.url (not .Values.database.existingSecret)) }}
+      {{- if or .Values.podAnnotations (and .Values.database.url (not .Values.database.existingSecret)) $tokenChecksum }}
       annotations:
         {{- if and .Values.database.url (not .Values.database.existingSecret) }}
         checksum/database: {{ .Values.database.url | sha256sum }}
+        {{- end }}
+        {{- if $tokenChecksum }}
+        checksum/scanner-token: {{ .Values.scanner.pod.token | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -123,7 +131,10 @@ spec:
           value: {{ $value | toString | quote }}
         {{- end }}
         {{- end }}
-        {{- if .Values.registry.pullSecret }}
+        {{- if $scannerPod }}
+        - name: PAINDASH_SCANNER_TOKEN_FILE
+          value: /etc/paindash/scanner/token
+        {{- else if .Values.registry.pullSecret }}
         - name: PAINDASH_PULL_SECRET
           value: /etc/paindash/pull/.dockerconfigjson
         {{- end }}
@@ -142,7 +153,7 @@ spec:
         - name: PAINDASH_SESSION_KEY_FILE
           value: /etc/paindash/session/keys
         {{- end }}
-        {{- if .Values.registry.ecrRegistries }}
+        {{- if and .Values.registry.ecrRegistries (not $scannerPod) }}
         # The ECR credential helper must not cache tokens on the read-only root filesystem.
         - name: AWS_ECR_DISABLE_CACHE
           value: "true"
@@ -186,6 +197,11 @@ spec:
         volumeMounts:
         - name: scratch
           mountPath: /scratch
+        {{- if $scannerPod }}
+        - name: scanner-token
+          mountPath: /etc/paindash/scanner
+          readOnly: true
+        {{- else }}
         # The image sets GRYPE_DB_CACHE_DIR=/var/cache/paindash/grype.
         - name: cache
           mountPath: /var/cache/paindash
@@ -193,6 +209,7 @@ spec:
         - name: pull-secret
           mountPath: /etc/paindash/pull
           readOnly: true
+        {{- end }}
         {{- end }}
         {{- if eq .Values.auth.mode "local" }}
         # A directory, not a subPath: an updated Secret reaches the pod, and
@@ -214,6 +231,14 @@ spec:
       - name: scratch
         emptyDir:
           sizeLimit: {{ .Values.scratch.sizeLimit }}
+      {{- if $scannerPod }}
+      - name: scanner-token
+        secret:
+          secretName: {{ include "paindash.scannerSecret" . }}
+          items:
+          - key: {{ include "paindash.scannerSecretKey" . }}
+            path: token
+      {{- else }}
       - name: cache
         {{- if .Values.persistence.enabled }}
         persistentVolumeClaim:
@@ -225,6 +250,7 @@ spec:
       - name: pull-secret
         secret:
           secretName: {{ .Values.registry.pullSecret }}
+      {{- end }}
       {{- end }}
       {{- if eq .Values.auth.mode "local" }}
       - name: users

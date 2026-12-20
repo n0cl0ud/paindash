@@ -62,7 +62,7 @@ How each workload gets its exposure:
 |---|---|---|
 | `PAINDASH_PULL_SECRET`<br><sub>`registry.pullSecret`</sub> | | a `.dockerconfigjson` file with the registry credentials (the chart mounts the Secret) |
 | `PAINDASH_ECR_REGISTRIES`<br><sub>`registry.ecrRegistries`</sub> | | Amazon ECR registries pulled with the pod's IAM role, through the ECR credential helper |
-| `PAINDASH_REGISTRY_ALLOW`<br><sub>`registry.allow`</sub> | | the only registries to scan images from: hosts, with wildcards, and maybe the start of a path (`ghcr.io/acme,docker.io/library,*.dkr.ecr.us-east-1.amazonaws.com`). The containers of the others are left out of the inventory, logged once, and counted in `paindash_inventory_skipped_containers`. Empty: every registry but the ones local to the pod (`localhost`, loopback and link-local addresses) |
+| `PAINDASH_REGISTRY_ALLOW`<br><sub>`registry.allow`</sub> | | the only registries to scan images from: hosts, with wildcards, and maybe the start of a path (`ghcr.io/acme,docker.io/library,*.dkr.ecr.us-east-1.amazonaws.com`). The containers of the others are left out of the inventory, logged once, and counted in `paindash_inventory_skipped_containers`. Empty: every registry but the ones local to the pod (`localhost`, loopback and link-local addresses). A [scanner in its own process](#a-scanner-in-its-own-process) is given the same list, and pulls from nowhere else |
 | `PAINDASH_GRYPE_DB_URL`<br><sub>`scanner.grypeDbUrl`</sub> | grype's | vulnerability database listing, e.g. a mirror for air-gapped clusters |
 | `PAINDASH_UPSTREAM_PACKAGES`<br><sub>`scanner.upstreamPackages`</sub> | | more [packages built by their project](guide.md#packages-built-by-their-project), as JSON: `[{"name": "grafana", "marker": "grafana.com", "cpes": ["grafana:grafana"]}]`. `name` is a regular expression; `marker`, a part of the maintainer, vendor or version of these builds, can be left out when the name is enough; `cpes` are `vendor:product` in the NVD |
 | `PAINDASH_REMATCH_INTERVAL`<br><sub>`extraEnv`</sub> | `1h` | vulnerability database check; a new database rematches every running image |
@@ -70,9 +70,9 @@ How each workload gets its exposure:
 | `PAINDASH_RETENTION`<br><sub>`retention`</sub> | `720h` | how long images that stopped running, and old events, are kept |
 | `PAINDASH_PROGRESS_INTERVAL`<br><sub>`extraEnv`</sub> | `1m` | progress events while the first scan of a fresh install runs |
 | `PAINDASH_SYFT`, `PAINDASH_GRYPE`<br><sub>`extraEnv`</sub> | `syft`, `grype` | scanner binaries, from `PATH` |
-| `PAINDASH_SCANNER_URL`<br><sub>`extraEnv`</sub> | | the URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
-| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`extraEnv`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least |
-| `PAINDASH_SCANNER_LISTEN`<br><sub>`extraEnv`</sub> | `:8081` | where `paindash scanner` listens |
+| `PAINDASH_SCANNER_URL`<br><sub>`scanner.pod.enabled`</sub> | | the URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
+| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`scanner.pod.token`, `scanner.pod.existingSecret`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least |
+| `PAINDASH_SCANNER_LISTEN`<br><sub>not set by the chart (port 8081)</sub> | `:8081` | where `paindash scanner` listens |
 
 Failed scans are retried every 6 hours. An image published for a single platform is scanned for
 that platform, so amd64 and arm64 nodes can be mixed.
@@ -97,18 +97,21 @@ read, with its own memory: a scan that takes too much of it stops the scanner, n
 still holds each SBOM, 256 MB at most, while it stores it.
 
 - **The scanner** takes the settings of the scans: `PAINDASH_PULL_SECRET`, `PAINDASH_ECR_REGISTRIES`,
-  `PAINDASH_GRYPE_DB_URL`, `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*` and
-  `GRYPE_*`, with the volume of the vulnerability database. It needs neither PostgreSQL nor Prometheus.
-- **paindash** keeps `PAINDASH_UPSTREAM_PACKAGES`: the same as the scanner, of the same version. A
-  scanner with other matching rules is refused, and the images are tried again later. Of what it
-  answers, paindash keeps what a scan can say: no redirection is followed, and a severity, a score or a
-  link that are not ones are dropped.
+  `PAINDASH_REGISTRY_ALLOW`, `PAINDASH_GRYPE_DB_URL`, `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`,
+  `PAINDASH_GRYPE`, `SYFT_*` and `GRYPE_*`, with the volume of the vulnerability database. It needs
+  neither PostgreSQL nor Prometheus. It pulls an image by its digest only, from the registries of
+  `PAINDASH_REGISTRY_ALLOW`, whoever asks: its credentials go nowhere else.
+- **paindash** keeps `PAINDASH_REGISTRY_ALLOW` and `PAINDASH_UPSTREAM_PACKAGES`: the same as the
+  scanner, of the same version. A scanner with other matching rules is refused, and the images are
+  tried again later. Of what it answers, paindash keeps what a scan can say: no redirection is
+  followed, and a severity, a score or a link that are not ones are dropped.
 - **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`. Whoever has it makes the scanner
   pull an image with its registry credentials: give the file to these two only, and let nothing else
   reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts it or
   `PAINDASH_SCANNER_URL` starts with `https://`.
 
-The chart does not deploy one yet.
+With the chart, `scanner.pod.enabled=true` deploys that scanner and sends paindash to it: [Scanners
+in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own).
 
 ## Enrichment
 

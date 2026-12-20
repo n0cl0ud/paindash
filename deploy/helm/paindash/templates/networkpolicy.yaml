@@ -44,6 +44,16 @@ spec:
       protocol: TCP
     {{- end }}
   {{- end }}
+  {{- if .Values.scanner.pod.enabled }}
+  # Its scanner.
+  - to:
+    - podSelector:
+        matchLabels:
+          {{- include "paindash.scannerSelectorLabels" . | nindent 10 }}
+    ports:
+    - port: 8081
+      protocol: TCP
+  {{- end }}
   {{- with .Values.networkPolicy.extraEgress }}
   {{- toYaml . | nindent 2 }}
   {{- end }}

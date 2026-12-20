@@ -138,6 +138,31 @@
               }
             }
           }
+        },
+        "pod": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "token": {"type": "string"},
+            "existingSecret": {"type": "string"},
+            "existingSecretKey": {"type": "string"},
+            "serviceAccount": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "create": {"type": "boolean"},
+                "name": {"type": "string"},
+                "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+              }
+            },
+            "extraEnv": {"type": "array", "items": {"type": "object"}},
+            "extraVolumes": {"type": "array", "items": {"type": "object"}},
+            "extraVolumeMounts": {"type": "array", "items": {"type": "object"}},
+            "resources": {"type": "object"},
+            "podAnnotations": {"type": "object", "additionalProperties": {"type": "string"}},
+            "podLabels": {"type": "object", "additionalProperties": {"type": "string"}}
+          }
         }
       }
     },
@@ -229,7 +254,9 @@
         "httpFrom": {"type": "array", "items": {"type": "object"}},
         "metricsFrom": {"type": "array", "items": {"type": "object"}},
         "egressPorts": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
-        "extraEgress": {"type": "array", "items": {"type": "object"}}
+        "extraEgress": {"type": "array", "items": {"type": "object"}},
+        "scannerEgressPorts": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
+        "scannerExtraEgress": {"type": "array", "items": {"type": "object"}}
       }
     },
     "serviceMonitor": {
