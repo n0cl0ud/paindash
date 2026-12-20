@@ -40,7 +40,7 @@ func TestMetrics(t *testing.T) {
 		}
 	}
 	h := (&Server{Store: st, Hub: live.NewHub(), Envs: []string{"prod"}, Log: testServer(nil).Log,
-		Skipped: func() map[string]int { return map[string]int{"registry": 2} }}).MetricsHandler(ctx)
+		Skipped: func() map[string]int { return map[string]int{"registry": 2} }, ScansOnHold: func() bool { return true }}).MetricsHandler(ctx)
 	var code int
 	var body string
 	for range 100 { // computed in the background
@@ -56,6 +56,7 @@ func TestMetrics(t *testing.T) {
 	for _, want := range []string{
 		`paindash_images{environment="prod",status="scanned"} 3`,
 		`paindash_inventory_skipped_containers{reason="registry"} 2`,
+		`paindash_scans_on_hold 1`,
 		`paindash_vulnerabilities{environment="prod",severity="High"} 1`,
 		`paindash_workload_vulnerabilities{` + workload + `,severity="High",workload="api"} 1`,
 		`paindash_workload_eol{cluster="prod-1",distro="debian 10.13",environment="prod",kind="Deployment",namespace="shop",workload="api"} 1`,

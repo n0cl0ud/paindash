@@ -81,6 +81,35 @@ func TestScanQueue(t *testing.T) {
 		t.Errorf("order: %q", got)
 	}
 
+	// A scan that could not be tried is no attempt, and the image waits for the next one.
+	if err := st.Requeue(ctx, "sha256:api", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var attempts int
+	var wait time.Duration
+	if err := db.QueryRow(ctx, `SELECT status, attempts, retry_at - now() FROM images WHERE digest = 'sha256:api'`).Scan(&status, &attempts, &wait); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" || attempts != 0 || wait < 59*time.Minute || wait > time.Hour {
+		t.Errorf("put back: %s, %d attempts, in %s", status, attempts, wait)
+	}
+	if claim() != "" {
+		t.Error("put back, and claimed at once")
+	}
+	if err := st.Requeue(ctx, "sha256:api", 0); err != nil { // not being scanned: left as it is
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `SELECT retry_at - now() FROM images WHERE digest = 'sha256:api'`).Scan(&wait); err != nil || wait < 59*time.Minute {
+		t.Errorf("put back twice: in %s, %v", wait, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE images SET retry_at = now() WHERE digest = 'sha256:api'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim(); got != "sha256:api" {
+		t.Fatalf("claimed %q after the wait", got)
+	}
+
 	for attempt := 1; attempt <= 3; attempt++ {
 		final, err := st.FailScan(ctx, "sha256:api", "denied", 3)
 		if err != nil || final != (attempt == 3) {

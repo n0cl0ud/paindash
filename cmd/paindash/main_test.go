@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func TestScanner(t *testing.T) {
 		if _, _, err := scannerFor(log); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("paindash, %s: %v", name, err)
 		}
-		if _, err := scannerServer(log); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, _, err := scannerServer(log); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("scanner, %s: %v", name, err)
 		}
 	}
@@ -77,7 +78,7 @@ func TestScanner(t *testing.T) {
 
 	// The scanner of these settings, and the paindash that asks it.
 	t.Setenv("PAINDASH_REGISTRY_ALLOW", "https://ghcr.io")
-	if _, err := scannerServer(log); err == nil || !strings.Contains(err.Error(), "PAINDASH_REGISTRY_ALLOW") {
+	if _, _, err := scannerServer(log); err == nil || !strings.Contains(err.Error(), "PAINDASH_REGISTRY_ALLOW") {
 		t.Errorf("a URL for a registry: %v", err)
 	}
 	t.Setenv("PAINDASH_REGISTRY_ALLOW", "ghcr.io/acme")
@@ -86,12 +87,16 @@ func TestScanner(t *testing.T) {
 	t.Setenv("PAINDASH_UPSTREAM_PACKAGES", `[{"name":"grafana","marker":"grafana.com","cpes":["grafana:grafana"]}]`)
 	t.Setenv("PAINDASH_DATABASE_URL", "postgres://paindash@db/paindash")
 	logged.Reset()
-	srv, err := scannerServer(log)
+	srv, scanner, err := scannerServer(log)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if srv.Addr != ":8081" || !strings.Contains(logged.String(), "PAINDASH_DATABASE_URL is set in the scanner") {
 		t.Errorf("listens on %s, logged %s", srv.Addr, logged.String())
+	}
+	// It pulls from its own registries only.
+	if !slices.Equal(scanner.Registries, []string{"ghcr.io/acme"}) {
+		t.Errorf("the registries of the scanner: %q", scanner.Registries)
 	}
 	ts := httptest.NewServer(srv.Handler)
 	defer ts.Close()
@@ -111,15 +116,15 @@ func TestScanner(t *testing.T) {
 	if _, err := s.UpdateDB(t.Context()); err == nil || !strings.Contains(err.Error(), "no-grype") {
 		t.Errorf("the grype of the scanner: %v", err)
 	}
-	// It pulls from its own registries only.
+	// Without a grype, it has no vulnerability DB: it scans nothing, and paindash waits.
 	const digest = "@sha256:3333333333333333333333333333333333333333333333333333333333333333"
-	if _, err := s.SBOM(t.Context(), "ghcr.io/acme/api"+digest); err == nil || !strings.Contains(err.Error(), "no-syft") {
-		t.Errorf("a registry of the scanner: %v", err)
-	}
-	if _, err := s.SBOM(t.Context(), "ghcr.io/other/api"+digest); err == nil || !strings.Contains(err.Error(), "PAINDASH_REGISTRY_ALLOW") {
-		t.Errorf("another registry: %v", err)
+	if _, err := s.SBOM(t.Context(), "ghcr.io/acme/api"+digest); !errors.Is(err, scan.ErrUnavailable) || !strings.Contains(err.Error(), "not ready") {
+		t.Errorf("a scanner without a vulnerability DB: %v", err)
 	}
 	// Its rules are the ones of its own settings.
+	if scanner.Rules != rules {
+		t.Errorf("the rules of the scanner: %q, of paindash: %q", scanner.Rules, rules)
+	}
 	req := httptest.NewRequest(http.MethodPost, "/db", nil)
 	req.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 32))
 	rec := httptest.NewRecorder()

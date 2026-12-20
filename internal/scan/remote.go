@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -20,7 +23,10 @@ import (
 
 // Between paindash and its scanner.
 const (
-	rulesHeader     = "Paindash-Rules"
+	rulesHeader = "Paindash-Rules"
+	// notReadyHeader is on the 503 of a scanner without a vulnerability DB yet:
+	// what stands in front of it has its own 503, which may be about the image.
+	notReadyHeader  = "Paindash-Not-Ready"
 	maxRef          = 4 << 10
 	maxScannerError = 1 << 10 // syft and grype: the end of what they print, where the cause is
 	maxDescription  = 32 << 10
@@ -30,9 +36,19 @@ const (
 // the tests.
 var maxAnswer int64 = maxOutput
 
+// ErrUnavailable is the error of a scanner that could not be asked: away,
+// starting, or not set as its paindash is. It says nothing of the image.
+var ErrUnavailable = errors.New("the scanner is not available")
+
+// unavailable is an error that is ErrUnavailable too, with its own text.
+type unavailable struct{ error }
+
+func (u unavailable) Unwrap() error        { return u.error }
+func (u unavailable) Is(target error) bool { return target == ErrUnavailable }
+
 // Remote is a Scanner in another process, `paindash scanner`: the images are
 // pulled and parsed there, away from the database and the secrets of paindash.
-// Handler is its other end.
+// Server is its other end.
 type Remote struct {
 	URL   string // of the scanner: http://paindash-scanner:8081
 	Token string // what it expects from its callers
@@ -44,11 +60,14 @@ type Remote struct {
 
 // scannerClient asks the scanner, and nothing else. It follows no redirection:
 // a scanner that an image took over would send paindash to what paindash can
-// reach, and bring the answer back as an SBOM. And it has no proxy: the one of
-// the environment is for the registries.
+// reach, and bring the answer back as an SBOM. It has no proxy: the one of the
+// environment is for the registries. And it makes a connection for each call:
+// one kept from the call before fails the same way whether the scanner
+// restarted meanwhile or went away during the scan, which is not the same.
 var scannerClient = func() *http.Client {
 	direct := http.DefaultTransport.(*http.Transport).Clone()
 	direct.Proxy = nil
+	direct.DisableKeepAlives = true
 	return &http.Client{Transport: direct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }()
 
@@ -118,10 +137,15 @@ func (r *Remote) UpdateDB(ctx context.Context) (time.Time, error) {
 var remoteTimeout = 20 * time.Minute
 
 // post returns what the scanner answers, or its error as it would be without
-// the network in between.
+// the network in between. A scanner that was not reached, or that says itself
+// that it does not work for this paindash yet, is ErrUnavailable. One that goes
+// away during a scan is not, as the image may be why: a mesh or a proxy in
+// front of it then answers 502, 503 or 504 in its place.
 func (r *Remote) post(ctx context.Context, path, contentType string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
+	var reached atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { reached.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(r.URL, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("scanner: %w", err)
@@ -133,24 +157,29 @@ func (r *Remote) post(ctx context.Context, path, contentType string, body []byte
 	}
 	resp, err := scannerClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("scanner: %w", err)
+		if err = fmt.Errorf("scanner: %w", err); !reached.Load() {
+			return nil, unavailable{err}
+		}
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		switch text := strings.TrimSpace(string(msg)); {
 		case resp.StatusCode == http.StatusUnauthorized:
-			return nil, errors.New("the scanner refuses the token of paindash: both need the same PAINDASH_SCANNER_TOKEN_FILE")
+			return nil, unavailable{errors.New("the scanner refuses the token of paindash: both need the same PAINDASH_SCANNER_TOKEN_FILE")}
 		case resp.StatusCode == http.StatusConflict:
-			return nil, r.otherRules(resp)
+			return nil, unavailable{r.otherRules(resp)}
 		case resp.StatusCode == http.StatusInternalServerError && text != "":
 			return nil, errors.New(tail(text, maxScannerError)) // of syft or grype, as when they run here
+		case resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(notReadyHeader) != "":
+			return nil, unavailable{fmt.Errorf("scanner: %s: %s", resp.Status, truncate(text, 200))} // starting
 		default:
 			return nil, fmt.Errorf("scanner: %s: %s", resp.Status, truncate(text, 200))
 		}
 	}
 	if resp.Header.Get(rulesHeader) != r.Rules {
-		return nil, r.otherRules(resp)
+		return nil, unavailable{r.otherRules(resp)}
 	}
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
@@ -167,32 +196,95 @@ func (r *Remote) otherRules(resp *http.Response) error {
 		truncate(resp.Header.Get(rulesHeader), 40), r.Rules)
 }
 
-// Handler serves a Scanner to whoever holds token, the paindash it works for:
-// a reference to pull is a way to use the credentials of the registries, which
-// only go to registries (see Allowed), whoever asks.
-// rules are its matching rules: the ones of its caller too, or it does nothing,
-// before an SBOM that takes minutes to make and whose matches would be refused.
-func Handler(s Scanner, rules, token string, registries []string) http.Handler {
-	want := sha256.Sum256([]byte(token))
+// Server is `paindash scanner`: a Scanner for whoever holds Token, the paindash
+// it works for.
+type Server struct {
+	Scanner Scanner
+	// Rules are its matching rules: the ones of its caller too, or it does
+	// nothing, before an SBOM that takes minutes to make and whose matches would
+	// be refused.
+	Rules string
+	Token string
+	// Registries are the only ones it pulls from, when there are some (see
+	// Allowed): a reference to pull is a way to use the credentials of the
+	// registries, which go nowhere else, whoever asks.
+	Registries []string
+
+	updating sync.Mutex  // one update of the vulnerability DB at a time
+	loaded   atomic.Bool // there is one: without it, every match fails
+}
+
+// Load gets the vulnerability DB that a scanner needs before it scans, as long
+// as it takes: one that starts alone has maybe none, and its paindash only asks
+// for an update from time to time.
+func (s *Server) Load(ctx context.Context, warn func(msg string, args ...any)) {
+	for {
+		_, err := s.updateDB(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		warn("vulnerability DB not ready, scans refused", "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(loadEvery):
+		}
+	}
+}
+
+// loadEvery is how long Load waits before it tries again. A variable for the
+// tests.
+var loadEvery = 30 * time.Second
+
+func (s *Server) updateDB(ctx context.Context) (time.Time, error) {
+	s.updating.Lock()
+	defer s.updating.Unlock()
+	built, err := s.Scanner.UpdateDB(ctx)
+	if err == nil {
+		s.loaded.Store(true)
+	}
+	return built, err
+}
+
+func (s *Server) Handler() http.Handler {
+	want := sha256.Sum256([]byte(s.Token))
 	authorized := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			got, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			sum := sha256.Sum256([]byte(got))
-			if token == "" || !bearer || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+			if s.Token == "" || !bearer || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			w.Header().Set(rulesHeader, rules)
-			if r.Header.Get(rulesHeader) != rules {
+			w.Header().Set(rulesHeader, s.Rules)
+			if r.Header.Get(rulesHeader) != s.Rules {
 				http.Error(w, "other matching rules", http.StatusConflict)
 				return
 			}
 			next(w, r)
 		}
 	}
+	// Before an SBOM too: it takes minutes to make, for a match that would fail.
+	withDB := func(next http.HandlerFunc) http.HandlerFunc {
+		return authorized(func(w http.ResponseWriter, r *http.Request) {
+			if !s.loaded.Load() {
+				w.Header().Set(notReadyHeader, "1")
+				http.Error(w, dbNotReady, http.StatusServiceUnavailable)
+				return
+			}
+			next(w, r)
+		})
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
-	mux.HandleFunc("POST /sbom", authorized(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !s.loaded.Load() {
+			http.Error(w, dbNotReady, http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	})
+	mux.HandleFunc("POST /sbom", withDB(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := body(w, r, maxRef)
 		if !ok {
 			return
@@ -202,11 +294,11 @@ func Handler(s Scanner, rules, token string, registries []string) http.Handler {
 			http.Error(w, "not an image reference with its digest", http.StatusBadRequest)
 			return
 		}
-		if !Allowed(registries, ref) {
+		if !Allowed(s.Registries, ref) {
 			http.Error(w, "not a registry that the scanner pulls from: its PAINDASH_REGISTRY_ALLOW", http.StatusForbidden)
 			return
 		}
-		sbom, err := s.SBOM(r.Context(), ref)
+		sbom, err := s.Scanner.SBOM(r.Context(), ref)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -214,12 +306,12 @@ func Handler(s Scanner, rules, token string, registries []string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(sbom)
 	}))
-	mux.HandleFunc("POST /match", authorized(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /match", withDB(func(w http.ResponseWriter, r *http.Request) {
 		sbom, ok := body(w, r, maxOutput)
 		if !ok {
 			return
 		}
-		res, err := s.Match(r.Context(), sbom)
+		res, err := s.Scanner.Match(r.Context(), sbom)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -227,7 +319,7 @@ func Handler(s Scanner, rules, token string, registries []string) http.Handler {
 		answer(w, res)
 	}))
 	mux.HandleFunc("POST /db", authorized(func(w http.ResponseWriter, r *http.Request) {
-		built, err := s.UpdateDB(r.Context())
+		built, err := s.updateDB(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -236,6 +328,8 @@ func Handler(s Scanner, rules, token string, registries []string) http.Handler {
 	}))
 	return mux
 }
+
+const dbNotReady = "the vulnerability DB of the scanner is not ready"
 
 // body reads a request of max bytes at most, or answers why not.
 func body(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {

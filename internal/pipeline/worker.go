@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/inventory"
@@ -45,7 +46,19 @@ type Worker struct {
 	// The images scanned again because their SBOM lacked something.
 	refreshing int // how many now
 	refreshed  map[string]store.ScanChange
+
+	// Why the scans wait, if they do.
+	noDB      atomic.Bool // no vulnerability DB yet
+	noScanner atomic.Bool // no scanner to ask
 }
+
+// OnHold tells whether the scans wait for the vulnerability DB or for a
+// scanner that is away: nothing fails meanwhile, and nothing is scanned.
+func (w *Worker) OnHold() bool { return w.noDB.Load() || w.noScanner.Load() }
+
+// holdEvery is how long the scans wait before they ask again. A variable for
+// the tests.
+var holdEvery = 30 * time.Second
 
 func (w *Worker) wakeCh() chan struct{} {
 	w.once.Do(func() { w.wake = make(chan struct{}, 1) })
@@ -77,12 +90,14 @@ func (w *Worker) Run(ctx context.Context) {
 			break
 		}
 		w.Log.Warn("vulnerability DB not ready, scans on hold", "err", err)
+		w.noDB.Store(true)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(30 * time.Second):
+		case <-time.After(holdEvery):
 		}
 	}
+	w.noDB.Store(false)
 	w.retryFailed(ctx)
 	var wg sync.WaitGroup
 	for range max(w.Concurrency, 1) {
@@ -194,7 +209,12 @@ func (w *Worker) scanLoop(ctx context.Context) {
 }
 
 func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) {
-	if _, err := w.scan(ctx, digest, ref); err != nil {
+	_, err := w.scan(ctx, digest, ref)
+	if w.away(err) {
+		w.wait(ctx, digest, ref, err)
+		return
+	}
+	if err != nil {
 		w.Log.Warn("scan failed", "ref", ref, "err", err)
 		w.failScan(ctx, digest, ref, err.Error(), quiet)
 		return
@@ -204,6 +224,31 @@ func (w *Worker) scanImage(ctx context.Context, digest, ref string, quiet bool) 
 		return
 	}
 	w.announceScan(ctx, digest)
+}
+
+// away tells whether err is the one of a scanner that could not be asked, and
+// remembers it: the scans are on hold until it answers again.
+func (w *Worker) away(err error) bool {
+	away := errors.Is(err, scan.ErrUnavailable)
+	w.noScanner.Store(away)
+	return away
+}
+
+// wait puts back in the queue an image that nothing scanned, for want of a
+// scanner to ask: that is no failure of the image, and the scans wait.
+func (w *Worker) wait(ctx context.Context, digest, ref string, cause error) {
+	if ctx.Err() != nil {
+		return // shutting down: requeueLost picks it up on restart
+	}
+	w.Log.Warn("scanner not available, scans on hold", "ref", ref, "err", cause)
+	if err := w.Store.Requeue(ctx, digest, holdEvery); err != nil {
+		w.Log.Error("requeue", "ref", ref, "err", err)
+	}
+	w.Hub.Invalidate(model.AllEnvs)
+	select {
+	case <-ctx.Done():
+	case <-time.After(holdEvery):
+	}
 }
 
 // errNotSaved is what readers see: the cause stays in the log.
@@ -277,6 +322,12 @@ func (w *Worker) refreshSBOM(ctx context.Context) bool {
 	if err != nil && ctx.Err() == nil {
 		w.Log.Warn("scan again: kept the previous results", "ref", ref, "err", err)
 	}
+	away := again && w.away(err)
+	if away { // not in six hours: once the scanner is back
+		if err := w.Store.DelaySBOM(ctx, digest, holdEvery); err != nil {
+			w.Log.Warn("delay sbom", "err", err)
+		}
+	}
 
 	w.claims.Lock()
 	defer w.claims.Unlock()
@@ -288,7 +339,7 @@ func (w *Worker) refreshSBOM(ctx context.Context) bool {
 		}
 		w.refreshed[digest] = ch
 	}
-	return true
+	return !away // no scanner to ask: the others wait too
 }
 
 // refresh scans an image again if its SBOM is one that lacks something.
@@ -408,7 +459,7 @@ func (w *Worker) rematchLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(w.RematchEvery):
+		case <-time.After(w.checkEvery()):
 		}
 		if err := w.refreshDB(ctx, false); err != nil && ctx.Err() == nil {
 			w.Log.Warn("vulnerability DB refresh failed", "err", err)
@@ -418,6 +469,15 @@ func (w *Worker) rematchLoop(ctx context.Context) {
 			retried = time.Now()
 		}
 	}
+}
+
+// checkEvery is how long the rematch loop waits before its next check: less
+// when the last one found no scanner to ask, as it is still to do.
+func (w *Worker) checkEvery() time.Duration {
+	if w.noScanner.Load() {
+		return min(w.RematchEvery, holdEvery)
+	}
+	return w.RematchEvery
 }
 
 // retryFailed gives failed images another chance (at startup and every
@@ -440,8 +500,14 @@ func (w *Worker) retryFailed(ctx context.Context) {
 func (w *Worker) refreshDB(ctx context.Context, rules bool) error {
 	built, err := w.Scanner.UpdateDB(ctx)
 	if err != nil {
+		// An update that fails for another reason does not tell that scans work:
+		// a scanner without a DB refuses them, and tries to update it all the same.
+		if errors.Is(err, scan.ErrUnavailable) {
+			w.noScanner.Store(true)
+		}
 		return err
 	}
+	w.noScanner.Store(false)
 	if err := w.Store.SetStateTime(ctx, store.StateVulnDBChecked, time.Now()); err != nil {
 		return err
 	}
@@ -470,11 +536,15 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 	changes := map[string]store.ScanChange{}
 	sem := make(chan struct{}, max(w.Concurrency, 1))
 	var wg sync.WaitGroup
+	var away atomic.Bool // no scanner to ask: the images left are for the next check
 	for _, d := range digests {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
+			if away.Load() {
+				return
+			}
 			w.claims.Lock()
 			ok := w.hold(d)
 			w.claims.Unlock()
@@ -490,6 +560,9 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 			res, err := w.Scanner.Match(ctx, sbom)
 			if err != nil {
 				w.Log.Warn("rematch", "digest", d, "err", err)
+				if w.away(err) {
+					away.Store(true)
+				}
 				return
 			}
 			res.DBBuilt = built

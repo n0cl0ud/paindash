@@ -141,6 +141,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if p, ok := source.(*inventory.Prometheus); ok {
 		srv.Skipped = p.Skipped
 	}
+	srv.ScansOnHold = worker.OnHold
 	if err := srv.FirstParty.Validate(); err != nil {
 		return fmt.Errorf("PAINDASH_FIRST_PARTY_REGISTRIES, PAINDASH_PULL_THROUGH_PREFIXES: %w", err)
 	}
@@ -468,36 +469,44 @@ func scannerToken() (string, error) {
 // scannerServer is `paindash scanner`: syft and grype for a paindash that has
 // neither. What the images contain is parsed here, where there is no database
 // to reach and no secret of paindash to read.
-func scannerServer(log *slog.Logger) (*http.Server, error) {
+func scannerServer(log *slog.Logger) (*http.Server, *scan.Server, error) {
 	token, err := scannerToken()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cli, err := localScanner()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	registries := list(os.Getenv("PAINDASH_REGISTRY_ALLOW"))
 	if err := scan.ValidateRegistries(registries); err != nil {
-		return nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
+		return nil, nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
 	}
 	for _, name := range []string{"PAINDASH_DATABASE_URL", "PGPASSWORD", "PAINDASH_OIDC_CLIENT_SECRET"} {
 		if os.Getenv(name) != "" {
 			log.Warn(name + " is set in the scanner, which has no use for it: an image that takes a scanner over reads it")
 		}
 	}
+	scanner := &scan.Server{Scanner: cli, Rules: scan.Rules(cli.Upstream), Token: token, Registries: registries}
 	return &http.Server{
-		Addr: env("PAINDASH_SCANNER_LISTEN", ":8081"), Handler: scan.Handler(cli, scan.Rules(cli.Upstream), token, registries),
+		Addr: env("PAINDASH_SCANNER_LISTEN", ":8081"), Handler: scanner.Handler(),
 		// No other timeout: an SBOM takes minutes to make, and seconds to cross.
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
-	}, nil
+	}, scanner, nil
 }
 
 func serveScanner(ctx context.Context, log *slog.Logger) error {
-	srv, err := scannerServer(log)
+	srv, scanner, err := scannerServer(log)
 	if err != nil {
 		return err
 	}
+	// Scans are refused until then: /readyz tells the kubelet.
+	go func() {
+		scanner.Load(ctx, log.Warn)
+		if ctx.Err() == nil {
+			log.Info("vulnerability DB ready")
+		}
+	}()
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("scanner listening", "addr", srv.Addr)

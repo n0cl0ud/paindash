@@ -391,6 +391,17 @@ func (s *Store) FailScan(ctx context.Context, digest, msg string, maxAttempts in
 	return status == "failed", err
 }
 
+// Requeue puts back in the queue, in wait, an image whose scan could not be
+// tried: the attempt does not count.
+func (s *Store) Requeue(ctx context.Context, digest string, wait time.Duration) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE images SET status = 'pending', attempts = greatest(attempts - 1, 0), retry_at = now() + $2
+		WHERE digest = $1 AND status = 'scanning'`, digest, wait)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.changed()
+	}
+	return err
+}
+
 // RetryFailed puts the images given up on back in the queue, with a fresh
 // attempts budget: the cause may be gone (registry access, network policy). Not
 // the ones that wait for longer (ResetScanning).

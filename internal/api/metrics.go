@@ -45,6 +45,8 @@ var (
 		"Last successful inventory sync.", nil, nil)
 	descSkipped = prometheus.NewDesc("paindash_inventory_skipped_containers",
 		"Running containers left out of the inventory at the last sync: without a manifest digest, not an OCI reference, or of a registry that is not allowed.", []string{"reason"}, nil)
+	descOnHold = prometheus.NewDesc("paindash_scans_on_hold",
+		"1 while the scans wait for the vulnerability database or for a scanner that is away.", nil, nil)
 	descClients = prometheus.NewDesc("paindash_stream_clients",
 		"Browsers connected to the live stream.", nil, nil)
 	descComputed = prometheus.NewDesc("paindash_metrics_computed_timestamp_seconds",
@@ -65,7 +67,7 @@ type collector struct {
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descClients, descComputed} {
+	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descOnHold, descClients, descComputed} {
 		ch <- d
 	}
 }
@@ -110,6 +112,13 @@ func (c *collector) refresh(ctx context.Context) error {
 		for reason, n := range c.s.Skipped() {
 			add(descSkipped, float64(n), reason)
 		}
+	}
+	if c.s.ScansOnHold != nil {
+		onHold := 0.0
+		if c.s.ScansOnHold() {
+			onHold = 1
+		}
+		add(descOnHold, onHold)
 	}
 	now := time.Now()
 	pending := map[string]bool{}

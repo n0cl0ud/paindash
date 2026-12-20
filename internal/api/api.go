@@ -57,6 +57,9 @@ type Server struct {
 	// Skipped counts the containers left out of the inventory, by reason (nil:
 	// not known).
 	Skipped func() map[string]int
+	// ScansOnHold tells whether the scans wait for the vulnerability DB or for
+	// their scanner (nil: no scans, as in the tests).
+	ScansOnHold func() bool
 
 	// HistoryEvery coalesces history points (default 5 min).
 	HistoryEvery time.Duration

@@ -3,11 +3,13 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,8 @@ type stubScanner struct {
 	built time.Time
 	sbom  func(ref string) ([]byte, error) // the ref by default
 	match func(sbom string) ([]model.Match, error)
+	db    error       // of the update of the vulnerability DB
+	noDB  atomic.Bool // the same, for a test that changes it while the worker runs
 }
 
 func (s *stubScanner) SBOM(_ context.Context, ref string) ([]byte, error) {
@@ -40,7 +44,12 @@ func (s *stubScanner) Match(_ context.Context, sbom []byte) (scan.Result, error)
 	return scan.Result{Matches: m, DBBuilt: s.built}, err
 }
 
-func (s *stubScanner) UpdateDB(context.Context) (time.Time, error) { return s.built, nil }
+func (s *stubScanner) UpdateDB(context.Context) (time.Time, error) {
+	if s.noDB.Load() {
+		return time.Time{}, errors.New("grype db update: the mirror is away")
+	}
+	return s.built, s.db
+}
 
 type bench struct {
 	*Worker
@@ -144,6 +153,175 @@ func (b *bench) events(s string) (n int) {
 func match(id string) model.Match {
 	return model.Match{Vuln: model.Vuln{ID: id, Severity: model.High}, Pkg: model.Package{Name: "openssl", Version: "1", Type: "deb", PURL: "pkg:deb/debian/openssl@1"}}
 }
+
+// A scanner that is away is no failure of the images: they wait for it, as
+// many times as it takes, and the scans are said to be on hold.
+func TestScannerAway(t *testing.T) {
+	defer func(d time.Duration) { holdEvery = d }(holdEvery)
+	holdEvery = time.Millisecond
+	b := newBench(t)
+	b.run("api", "web")
+	away := fmt.Errorf("scanner: Post: connection refused%w", unavailable{})
+	asked := 0
+	b.scanner.sbom = func(string) ([]byte, error) { asked++; return nil, away }
+	for range 2 * b.MaxAttempts {
+		b.exec(`UPDATE images SET retry_at = now()`)
+		if !b.scanNext() {
+			t.Fatal("nothing to scan")
+		}
+		if !b.OnHold() {
+			t.Fatal("not on hold")
+		}
+	}
+	for _, name := range []string{"api", "web"} {
+		var attempts int
+		var failure *string
+		if err := b.db.QueryRow(b.ctx, `SELECT attempts, error FROM images WHERE digest = $1`, "sha256:"+name).Scan(&attempts, &failure); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := b.image(name); st != "pending" || attempts != 0 || failure != nil {
+			t.Errorf("%s: %s after %d attempts, error %v", name, st, attempts, failure)
+		}
+	}
+	if asked != 2*b.MaxAttempts || b.events("failed") != 0 {
+		t.Errorf("asked %d times, %d failures announced", asked, b.events("failed"))
+	}
+
+	// An error of the scanner about the image is one: the scans go on.
+	b.exec(`UPDATE images SET retry_at = now()`)
+	b.scanner.sbom = func(string) ([]byte, error) { return nil, errors.New("syft: manifest unknown") }
+	b.scanNext()
+	if b.OnHold() {
+		t.Error("on hold after an answer of the scanner")
+	}
+	b.scanner.sbom = nil
+	b.exec(`UPDATE images SET retry_at = now()`)
+	for b.scanNext() {
+	}
+	for _, name := range []string{"api", "web"} {
+		if st, _ := b.image(name); st != "scanned" {
+			t.Errorf("%s once the scanner is back: %s", name, st)
+		}
+	}
+
+	// The same for the vulnerability DB and the rematch: what is left waits for the next check.
+	b.scanner.db = away
+	if err := b.refreshDB(b.ctx, false); !errors.Is(err, scan.ErrUnavailable) || !b.OnHold() {
+		t.Errorf("an update without a scanner: %v, on hold: %v", err, b.OnHold())
+	}
+	// An update that fails otherwise tells nothing: a scanner without a DB refuses the scans, and still tries.
+	b.scanner.db = errors.New("grype db update: the mirror is away")
+	if err := b.refreshDB(b.ctx, false); err == nil || !b.OnHold() {
+		t.Errorf("an update that fails, with scans still refused: %v, on hold: %v", err, b.OnHold())
+	}
+	b.scanner.db = nil
+	b.refresh(false)
+	if b.OnHold() {
+		t.Error("on hold after an update")
+	}
+	b.scanner.db = errors.New("grype db update: the mirror is away")
+	if err := b.refreshDB(b.ctx, false); err == nil || b.OnHold() {
+		t.Errorf("an update that fails, with scans that work: %v, on hold: %v", err, b.OnHold())
+	}
+	b.scanner.db = nil
+	b.scanner.built = b.scanner.built.Add(24 * time.Hour)
+	matched := 0
+	b.scanner.match = func(string) ([]model.Match, error) { matched++; return nil, away }
+	b.refresh(false)
+	if matched != 1 || !b.OnHold() {
+		t.Errorf("a rematch without a scanner: asked %d times, on hold: %v", matched, b.OnHold())
+	}
+	b.scanner.match = func(string) ([]model.Match, error) { matched++; return []model.Match{match("CVE-2099-0003")}, nil }
+	b.refresh(false)
+	if matched != 3 || b.OnHold() {
+		t.Errorf("the next check: asked %d times, on hold: %v", matched, b.OnHold())
+	}
+	for _, name := range []string{"api", "web"} {
+		if _, built := b.image(name); !built.Equal(b.scanner.built) {
+			t.Errorf("%s: matched against the DB of %s", name, built)
+		}
+	}
+}
+
+// Without a scanner to ask, the SBOMs to make again wait with the rest.
+func TestOutdatedSBOMsAway(t *testing.T) {
+	b := newBench(t)
+	b.refresh(false)
+	b.scanner.sbom = func(string) ([]byte, error) {
+		return []byte(`{"artifacts":[{"id":"1","foundBy":"go-module-binary-cataloger"}]}`), nil
+	}
+	b.run("api", "web")
+	for b.scanNext() {
+	}
+	b.exec(`UPDATE images SET sbom_version = 1`)
+	asked := 0
+	b.scanner.sbom = func(string) ([]byte, error) { asked++; return nil, fmt.Errorf("scanner: Post%w", unavailable{}) }
+	if b.refreshSBOM(b.ctx) || !b.OnHold() || asked != 1 {
+		t.Errorf("went on without a scanner: asked %d times, on hold: %v", asked, b.OnHold())
+	}
+	for _, name := range []string{"api", "web"} {
+		if st, _ := b.image(name); st != "scanned" {
+			t.Errorf("%s meanwhile: %s", name, st)
+		}
+	}
+	// The one that was asked for is not put off for hours, as after a scan that failed.
+	var late int
+	if err := b.db.QueryRow(b.ctx, `SELECT count(*) FROM images WHERE retry_at > now() + interval '1 minute'`).Scan(&late); err != nil || late != 0 {
+		t.Errorf("%d images put off for more than a minute, %v", late, err)
+	}
+}
+
+// The scans wait for a first vulnerability DB, and say so; then the checks
+// come sooner while there is no scanner to ask.
+func TestOnHold(t *testing.T) {
+	defer func(d time.Duration) { holdEvery = d }(holdEvery)
+	holdEvery = time.Millisecond
+	b := newBench(t)
+	b.RematchEvery = time.Hour
+	b.scanner.noDB.Store(true)
+	ctx, cancel := context.WithCancel(b.ctx)
+	done := make(chan struct{})
+	go func() { b.Run(ctx); close(done) }()
+	until := func(onHold bool) {
+		t.Helper()
+		for range 2000 {
+			if b.OnHold() == onHold {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("on hold: %v, want %v", b.OnHold(), onHold)
+	}
+	until(true)
+	for range 20 { // it stays so, try after try
+		if !b.OnHold() {
+			t.Fatal("no longer on hold, and still without a DB")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	b.scanner.noDB.Store(false)
+	until(false)
+	cancel()
+	<-done
+
+	if got := b.checkEvery(); got != time.Hour {
+		t.Errorf("the next check, with a scanner: in %s", got)
+	}
+	b.away(fmt.Errorf("scanner: Post%w", unavailable{}))
+	if got := b.checkEvery(); got != holdEvery {
+		t.Errorf("the next check, without a scanner: in %s", got)
+	}
+	b.RematchEvery = time.Microsecond // the demo checks more often than that
+	if got := b.checkEvery(); got != time.Microsecond {
+		t.Errorf("the next check of a demo: in %s", got)
+	}
+}
+
+// unavailable is what scan.Remote answers when its scanner could not be asked.
+type unavailable struct{}
+
+func (unavailable) Error() string        { return "" }
+func (unavailable) Is(target error) bool { return target == scan.ErrUnavailable }
 
 // An image whose results cannot be saved goes back in the queue.
 func TestScanNotSaved(t *testing.T) {

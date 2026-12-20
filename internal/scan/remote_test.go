@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
-// fakeScanner is the Scanner behind a Handler.
+// fakeScanner is the Scanner behind a Server.
 type fakeScanner struct {
 	calls   atomic.Int32
 	err     error
@@ -25,6 +26,11 @@ type fakeScanner struct {
 	built   time.Time
 	started chan struct{} // closed when an SBOM is asked for, which then lasts until its caller gives up
 	gaveUp  chan struct{}
+
+	noDB     atomic.Int32 // the updates of the DB that fail before one works
+	slowDB   time.Duration
+	updating atomic.Int32
+	together atomic.Bool // two updates of the DB ran at once
 }
 
 func (f *fakeScanner) SBOM(ctx context.Context, ref string) ([]byte, error) {
@@ -47,7 +53,23 @@ func (f *fakeScanner) Match(_ context.Context, sbom []byte) (Result, error) {
 
 func (f *fakeScanner) UpdateDB(context.Context) (time.Time, error) {
 	f.calls.Add(1)
+	if f.updating.Add(1) > 1 {
+		f.together.Store(true)
+	}
+	defer f.updating.Add(-1)
+	time.Sleep(f.slowDB)
+	if f.noDB.Load() > 0 {
+		f.noDB.Add(-1)
+		return time.Time{}, errors.New("grype db update: the mirror is away")
+	}
 	return f.built, f.err
+}
+
+// served is what a scanner that has its vulnerability DB answers.
+func served(s Scanner, rules, token string, registries []string) http.Handler {
+	srv := &Server{Scanner: s, Rules: rules, Token: token, Registries: registries}
+	srv.loaded.Store(true)
+	return srv.Handler()
 }
 
 const (
@@ -57,7 +79,7 @@ const (
 
 func remote(t *testing.T, s Scanner, rules, token string) *Remote {
 	t.Helper()
-	srv := httptest.NewServer(Handler(s, rules, token, nil))
+	srv := httptest.NewServer(served(s, rules, token, nil))
 	t.Cleanup(srv.Close)
 	return &Remote{URL: srv.URL + "/", Token: testToken, Rules: "rules-1"} // a last slash is not one more
 }
@@ -179,7 +201,7 @@ func TestRemoteToken(t *testing.T) {
 	}
 	// Not through the header of another scheme, nor without one.
 	fake := &fakeScanner{}
-	srv := httptest.NewServer(Handler(fake, "rules-1", testToken, nil))
+	srv := httptest.NewServer(served(fake, "rules-1", testToken, nil))
 	defer srv.Close()
 	for _, authorization := range []string{"Basic " + testToken, testToken, "bearer " + testToken} {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/db", nil)
@@ -197,7 +219,7 @@ func TestRemoteToken(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/db", nil)
 	req.Header.Set("Authorization", "Bearer ")
-	Handler(fake, "rules-1", "", nil).ServeHTTP(rec, req)
+	served(fake, "rules-1", "", nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized || fake.calls.Load() != 0 {
 		t.Errorf("no token on either side: %d, %d calls", rec.Code, fake.calls.Load())
 	}
@@ -236,7 +258,7 @@ func TestScannerReferences(t *testing.T) {
 		{[]string{"ghcr.io/acme", "localhost:5000"}, "localhost:5000/api" + d, ""},
 	} {
 		fake := &fakeScanner{}
-		srv := httptest.NewServer(Handler(fake, "rules-1", testToken, tc.registries))
+		srv := httptest.NewServer(served(fake, "rules-1", testToken, tc.registries))
 		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
 		sbom, err := r.SBOM(ctx, tc.ref)
 		srv.Close()
@@ -310,7 +332,7 @@ func TestRemoteFollowsNothing(t *testing.T) {
 		srv.Close()
 	}
 	// Nor through the proxy of the environment, which is for the registries.
-	if transport, ok := scannerClient.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+	if transport, ok := scannerClient.Transport.(*http.Transport); !ok || transport.Proxy != nil || !transport.DisableKeepAlives {
 		t.Errorf("%T with a proxy", scannerClient.Transport)
 	}
 }
@@ -496,6 +518,193 @@ func TestRemoteNoAnswer(t *testing.T) {
 	case <-fake.gaveUp:
 	case <-time.After(10 * time.Second):
 		t.Error("the scanner went on")
+	}
+}
+
+// A scanner that could not be asked says nothing of the image, and its
+// paindash waits. One that goes away during a scan may do so for the image.
+func TestRemoteUnavailable(t *testing.T) {
+	ctx := context.Background()
+	// What a mesh or a proxy answers in place of a scanner that an image stopped
+	// (502, 503, 504) is a failed scan: that image would be tried forever.
+	for status, want := range map[int]bool{
+		http.StatusUnauthorized: true, http.StatusConflict: true,
+		http.StatusBadGateway: false, http.StatusServiceUnavailable: false, http.StatusGatewayTimeout: false,
+		http.StatusInternalServerError: false, http.StatusBadRequest: false, http.StatusForbidden: false,
+		http.StatusNotFound: false, http.StatusRequestEntityTooLarge: false, http.StatusTooManyRequests: false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(rulesHeader, "rules-1") // as a proxy that copies the headers of an answer before
+			http.Error(w, "why", status)
+		}))
+		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+		_, errSBOM := r.SBOM(ctx, testRef)
+		_, errMatch := r.Match(ctx, []byte(`{}`))
+		_, errDB := r.UpdateDB(ctx)
+		srv.Close()
+		for _, err := range []error{errSBOM, errMatch, errDB} {
+			if err == nil || errors.Is(err, ErrUnavailable) != want {
+				t.Errorf("%d: unavailable %v, want %v: %v", status, errors.Is(err, ErrUnavailable), want, err)
+			}
+		}
+	}
+	// Only the scanner says that it is not ready.
+	for status, want := range map[int]bool{http.StatusServiceUnavailable: true, http.StatusBadGateway: false, http.StatusGatewayTimeout: false, http.StatusInternalServerError: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(notReadyHeader, "1")
+			http.Error(w, "why", status)
+		}))
+		_, err := (&Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}).SBOM(ctx, testRef)
+		srv.Close()
+		if err == nil || errors.Is(err, ErrUnavailable) != want {
+			t.Errorf("%d of a scanner that is not ready: unavailable %v, want %v: %v", status, errors.Is(err, ErrUnavailable), want, err)
+		}
+	}
+	// An answer made with other rules, by what is not this scanner.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(rulesHeader, "rules-2")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+	if _, err := r.Match(ctx, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "other matching rules") {
+		t.Errorf("other rules: %v", err)
+	}
+	// Nobody there any more, as after a restart of the scanner between two
+	// calls: the text is the one of the network.
+	srv.Close()
+	for range 3 {
+		if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.HasPrefix(err.Error(), "scanner: Post ") || strings.Contains(err.Error(), ErrUnavailable.Error()) {
+			t.Errorf("no scanner: %v", err)
+		}
+	}
+	// Gone once asked: the scanner was there, and the image may be what stopped it.
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			conn.Close()
+		}
+	}))
+	defer gone.Close()
+	r = &Remote{URL: gone.URL, Token: testToken, Rules: "rules-1"}
+	if _, err := r.SBOM(ctx, testRef); err == nil || errors.Is(err, ErrUnavailable) || !strings.HasPrefix(err.Error(), "scanner: ") {
+		t.Errorf("gone during the scan: %v", err)
+	}
+	// What syft and grype say is about the image.
+	fake := &fakeScanner{err: errors.New("syft scan: exit status 1")}
+	if _, err := remote(t, fake, "rules-1", testToken).SBOM(ctx, testRef); err == nil || errors.Is(err, ErrUnavailable) {
+		t.Errorf("an error of syft: %v", err)
+	}
+}
+
+// A scanner scans nothing before it has a vulnerability DB, and gets one by
+// itself: every match would fail meanwhile.
+func TestServerDB(t *testing.T) {
+	ctx := context.Background()
+	defer func(d time.Duration) { loadEvery = d }(loadEvery)
+	loadEvery = time.Millisecond
+	fake := &fakeScanner{built: time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)}
+	server := &Server{Scanner: fake, Rules: "rules-1", Token: testToken}
+	srv := httptest.NewServer(server.Handler())
+	defer srv.Close()
+	r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+	get := func(path string) int {
+		t.Helper()
+		resp, err := srv.Client().Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if ready, alive := get("/readyz"), get("/healthz"); ready != http.StatusServiceUnavailable || alive != http.StatusOK {
+		t.Errorf("without a DB: ready %d, alive %d", ready, alive)
+	}
+	_, errSBOM := r.SBOM(ctx, testRef)
+	_, errMatch := r.Match(ctx, []byte(`{}`))
+	for _, err := range []error{errSBOM, errMatch} {
+		if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), dbNotReady) {
+			t.Errorf("without a DB: %v", err)
+		}
+	}
+	if n := fake.calls.Load(); n != 0 {
+		t.Errorf("without a DB, the scanner ran %d times", n)
+	}
+	// Whoever has no token learns nothing of it.
+	other := &Remote{URL: srv.URL, Token: "another-token-0123456789abcdef-0123", Rules: "rules-1"}
+	if _, err := other.SBOM(ctx, testRef); err == nil || !strings.Contains(err.Error(), "PAINDASH_SCANNER_TOKEN_FILE") {
+		t.Errorf("without a DB nor the token: %v", err)
+	}
+
+	// It asks for its DB until it has one.
+	fake.noDB.Store(2)
+	var warned []string
+	server.Load(ctx, func(msg string, args ...any) { warned = append(warned, fmt.Sprint(msg, args)) })
+	if len(warned) != 2 || !strings.Contains(warned[0], "the mirror is away") || fake.calls.Load() != 3 {
+		t.Errorf("loaded after %d calls, warned %q", fake.calls.Load(), warned)
+	}
+	if ready := get("/readyz"); ready != http.StatusOK {
+		t.Errorf("with a DB: ready %d", ready)
+	}
+	if _, err := r.SBOM(ctx, testRef); err != nil {
+		t.Errorf("with a DB: %v", err)
+	}
+	if _, err := r.Match(ctx, []byte(`{}`)); err != nil {
+		t.Errorf("with a DB: %v", err)
+	}
+
+	// Its paindash asking for an update is a way to have one too.
+	asked := &Server{Scanner: &fakeScanner{built: fake.built}, Rules: "rules-1", Token: testToken}
+	srv2 := httptest.NewServer(asked.Handler())
+	defer srv2.Close()
+	r2 := &Remote{URL: srv2.URL, Token: testToken, Rules: "rules-1"}
+	if built, err := r2.UpdateDB(ctx); err != nil || !built.Equal(fake.built) {
+		t.Errorf("asked for an update: %s, %v", built, err)
+	}
+	if _, err := r2.SBOM(ctx, testRef); err != nil {
+		t.Errorf("after the update that its paindash asked for: %v", err)
+	}
+	// An update that fails leaves it as it was: without a DB, or with the one it had.
+	never := &fakeScanner{}
+	never.noDB.Store(1 << 30)
+	without := &Server{Scanner: never, Rules: "rules-1", Token: testToken}
+	srv3 := httptest.NewServer(without.Handler())
+	defer srv3.Close()
+	r3 := &Remote{URL: srv3.URL, Token: testToken, Rules: "rules-1"}
+	if _, err := r3.UpdateDB(ctx); err == nil || errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "the mirror is away") {
+		t.Errorf("an update that fails: %v", err)
+	}
+	if _, err := r3.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("after an update that failed: %v", err)
+	}
+	fake.noDB.Store(1)
+	if _, err := r.UpdateDB(ctx); err == nil {
+		t.Error("the update worked")
+	}
+	if _, err := r.SBOM(ctx, testRef); err != nil {
+		t.Errorf("with the DB it had: %v", err)
+	}
+	// Load gives up with the scanner.
+	stopped, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { without.Load(stopped, func(string, ...any) {}); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Error("Load went on after its context")
+	}
+
+	// One update at a time: grype has one cache.
+	fake.slowDB = 20 * time.Millisecond
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = r.UpdateDB(ctx) }()
+	}
+	server.Load(ctx, func(string, ...any) {})
+	wg.Wait()
+	if fake.together.Load() {
+		t.Error("two updates of the DB at once")
 	}
 }
 
