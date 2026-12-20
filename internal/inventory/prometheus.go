@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/scan"
 )
 
 type Source interface {
@@ -128,7 +129,7 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 	res := resolve(append(series[0], series[1]...), series[2], series[3], series[4], t.envLabel(), t.clusterLabel())
 	cs := res.containers[:0]
 	for _, c := range res.containers {
-		if allowed(t.Registries, c.Ref) {
+		if scan.Allowed(t.Registries, c.Ref) {
 			cs = append(cs, c)
 			continue
 		}

@@ -168,10 +168,11 @@ func (r *Remote) otherRules(resp *http.Response) error {
 }
 
 // Handler serves a Scanner to whoever holds token, the paindash it works for:
-// a reference to pull is a way to use the credentials of the registries.
+// a reference to pull is a way to use the credentials of the registries, which
+// only go to registries (see Allowed), whoever asks.
 // rules are its matching rules: the ones of its caller too, or it does nothing,
 // before an SBOM that takes minutes to make and whose matches would be refused.
-func Handler(s Scanner, rules, token string) http.Handler {
+func Handler(s Scanner, rules, token string, registries []string) http.Handler {
 	want := sha256.Sum256([]byte(token))
 	authorized := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -192,11 +193,20 @@ func Handler(s Scanner, rules, token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("POST /sbom", authorized(func(w http.ResponseWriter, r *http.Request) {
-		ref, ok := body(w, r, maxRef)
+		b, ok := body(w, r, maxRef)
 		if !ok {
 			return
 		}
-		sbom, err := s.SBOM(r.Context(), string(ref))
+		ref := string(b)
+		if _, ok := Digest(ref); !ok {
+			http.Error(w, "not an image reference with its digest", http.StatusBadRequest)
+			return
+		}
+		if !Allowed(registries, ref) {
+			http.Error(w, "not a registry that the scanner pulls from: its PAINDASH_REGISTRY_ALLOW", http.StatusForbidden)
+			return
+		}
+		sbom, err := s.SBOM(r.Context(), ref)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

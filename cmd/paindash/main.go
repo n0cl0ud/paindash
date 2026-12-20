@@ -277,7 +277,7 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 		return nil, fmt.Errorf("PAINDASH_LOAD_BALANCERS: %w", err)
 	}
 	registries := list(os.Getenv("PAINDASH_REGISTRY_ALLOW"))
-	if err := inventory.ValidateRegistries(registries); err != nil {
+	if err := scan.ValidateRegistries(registries); err != nil {
 		return nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
 	}
 	headers := map[string]string{}
@@ -474,13 +474,17 @@ func scannerServer(log *slog.Logger) (*http.Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	registries := list(os.Getenv("PAINDASH_REGISTRY_ALLOW"))
+	if err := scan.ValidateRegistries(registries); err != nil {
+		return nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
+	}
 	for _, name := range []string{"PAINDASH_DATABASE_URL", "PGPASSWORD", "PAINDASH_OIDC_CLIENT_SECRET"} {
 		if os.Getenv(name) != "" {
 			log.Warn(name + " is set in the scanner, which has no use for it: an image that takes a scanner over reads it")
 		}
 	}
 	return &http.Server{
-		Addr: env("PAINDASH_SCANNER_LISTEN", ":8081"), Handler: scan.Handler(cli, scan.Rules(cli.Upstream), token),
+		Addr: env("PAINDASH_SCANNER_LISTEN", ":8081"), Handler: scan.Handler(cli, scan.Rules(cli.Upstream), token, registries),
 		// No other timeout: an SBOM takes minutes to make, and seconds to cross.
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 	}, nil

@@ -27,7 +27,7 @@ func TestScanner(t *testing.T) {
 		}
 		return path
 	}
-	for _, name := range []string{"PAINDASH_UPSTREAM_PACKAGES", "PAINDASH_GRYPE_DB_URL", "PAINDASH_PULL_SECRET", "PAINDASH_ECR_REGISTRIES", "PAINDASH_DATABASE_URL", "PAINDASH_DATABASE_AUTH"} {
+	for _, name := range []string{"PAINDASH_UPSTREAM_PACKAGES", "PAINDASH_GRYPE_DB_URL", "PAINDASH_PULL_SECRET", "PAINDASH_ECR_REGISTRIES", "PAINDASH_DATABASE_URL", "PAINDASH_DATABASE_AUTH", "PAINDASH_REGISTRY_ALLOW"} {
 		t.Setenv(name, "")
 	}
 
@@ -60,6 +60,12 @@ func TestScanner(t *testing.T) {
 	}
 
 	// The scanner of these settings, and the paindash that asks it.
+	t.Setenv("PAINDASH_REGISTRY_ALLOW", "https://ghcr.io")
+	if _, err := scannerServer(log); err == nil || !strings.Contains(err.Error(), "PAINDASH_REGISTRY_ALLOW") {
+		t.Errorf("a URL for a registry: %v", err)
+	}
+	t.Setenv("PAINDASH_REGISTRY_ALLOW", "ghcr.io/acme")
+	t.Setenv("PAINDASH_SYFT", filepath.Join(dir, "no-syft"))
 	t.Setenv("PAINDASH_GRYPE", filepath.Join(dir, "no-grype"))
 	t.Setenv("PAINDASH_UPSTREAM_PACKAGES", `[{"name":"grafana","marker":"grafana.com","cpes":["grafana:grafana"]}]`)
 	t.Setenv("PAINDASH_DATABASE_URL", "postgres://paindash@db/paindash")
@@ -88,6 +94,14 @@ func TestScanner(t *testing.T) {
 	}
 	if _, err := s.UpdateDB(t.Context()); err == nil || !strings.Contains(err.Error(), "no-grype") {
 		t.Errorf("the grype of the scanner: %v", err)
+	}
+	// It pulls from its own registries only.
+	const digest = "@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	if _, err := s.SBOM(t.Context(), "ghcr.io/acme/api"+digest); err == nil || !strings.Contains(err.Error(), "no-syft") {
+		t.Errorf("a registry of the scanner: %v", err)
+	}
+	if _, err := s.SBOM(t.Context(), "ghcr.io/other/api"+digest); err == nil || !strings.Contains(err.Error(), "PAINDASH_REGISTRY_ALLOW") {
+		t.Errorf("another registry: %v", err)
 	}
 	// Its rules are the ones of its own settings.
 	req := httptest.NewRequest(http.MethodPost, "/db", nil)

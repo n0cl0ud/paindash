@@ -50,11 +50,14 @@ func (f *fakeScanner) UpdateDB(context.Context) (time.Time, error) {
 	return f.built, f.err
 }
 
-const testToken = "a-token-of-the-chart-0123456789abcdef"
+const (
+	testToken = "a-token-of-the-chart-0123456789abcdef"
+	testRef   = "ghcr.io/acme/api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+)
 
 func remote(t *testing.T, s Scanner, rules, token string) *Remote {
 	t.Helper()
-	srv := httptest.NewServer(Handler(s, rules, token))
+	srv := httptest.NewServer(Handler(s, rules, token, nil))
 	t.Cleanup(srv.Close)
 	return &Remote{URL: srv.URL + "/", Token: testToken, Rules: "rules-1"} // a last slash is not one more
 }
@@ -110,8 +113,8 @@ func TestRemote(t *testing.T) {
 	}
 	r := remote(t, fake, "rules-1", testToken)
 
-	sbom, err := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
-	if err != nil || string(sbom) != `{"source":"ghcr.io/acme/api@sha256:1111"}` {
+	sbom, err := r.SBOM(ctx, testRef)
+	if err != nil || string(sbom) != `{"source":"`+testRef+`"}` {
 		t.Errorf("sbom: %s, %v", sbom, err)
 	}
 	res, err := r.Match(ctx, []byte(`{"artifacts":[]}`))
@@ -134,7 +137,7 @@ func TestRemote(t *testing.T) {
 
 	// The errors of syft and grype read as when they run here.
 	fake.err = errors.New("syft scan: exit status 1: …unauthorized: authentication required")
-	if _, err := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111"); err == nil || err.Error() != fake.err.Error() {
+	if _, err := r.SBOM(ctx, testRef); err == nil || err.Error() != fake.err.Error() {
 		t.Errorf("sbom: %v", err)
 	}
 	if _, err := r.Match(ctx, []byte(`{}`)); err == nil || err.Error() != fake.err.Error() {
@@ -162,7 +165,7 @@ func TestRemoteToken(t *testing.T) {
 		fake := &fakeScanner{}
 		r := remote(t, fake, "rules-1", tc.server)
 		r.Token = tc.client
-		_, errSBOM := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
+		_, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
 		_, errDB := r.UpdateDB(ctx)
 		for _, err := range []error{errSBOM, errMatch, errDB} {
@@ -176,7 +179,7 @@ func TestRemoteToken(t *testing.T) {
 	}
 	// Not through the header of another scheme, nor without one.
 	fake := &fakeScanner{}
-	srv := httptest.NewServer(Handler(fake, "rules-1", testToken))
+	srv := httptest.NewServer(Handler(fake, "rules-1", testToken, nil))
 	defer srv.Close()
 	for _, authorization := range []string{"Basic " + testToken, testToken, "bearer " + testToken} {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/db", nil)
@@ -194,7 +197,7 @@ func TestRemoteToken(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/db", nil)
 	req.Header.Set("Authorization", "Bearer ")
-	Handler(fake, "rules-1", "").ServeHTTP(rec, req)
+	Handler(fake, "rules-1", "", nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized || fake.calls.Load() != 0 {
 		t.Errorf("no token on either side: %d, %d calls", rec.Code, fake.calls.Load())
 	}
@@ -209,11 +212,50 @@ func TestRemoteToken(t *testing.T) {
 	}
 }
 
+// The credentials of the registries are the scanner's: it is the one that
+// tells what they pull, whoever holds its token.
+func TestScannerReferences(t *testing.T) {
+	ctx := context.Background()
+	const d = "@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	for _, tc := range []struct {
+		registries []string
+		ref, want  string
+	}{
+		{nil, "ghcr.io/acme/api" + d, ""},
+		{nil, "10.0.0.5:5000/acme/api" + d, ""},
+		{nil, "Registry.Example.com/acme/api" + d, ""}, // asked for as it is written
+		{nil, "ghcr.io/acme/api:v1", "400 Bad Request: not an image reference"},
+		{nil, "ghcr.io/acme/api" + d + "\n", "400 Bad Request: not an image reference"},
+		{nil, "http://ghcr.io/acme/api" + d, "400 Bad Request: not an image reference"},
+		{nil, "--platform=x/y" + d, "400 Bad Request: not an image reference"},
+		{nil, "169.254.169.254/latest/meta-data" + d, "403 Forbidden: not a registry"},
+		{nil, "localhost:9090/metrics" + d, "403 Forbidden: not a registry"},
+		{[]string{"ghcr.io/acme"}, "ghcr.io/acme/api" + d, ""},
+		{[]string{"ghcr.io/acme"}, "ghcr.io/other/api" + d, "403 Forbidden: not a registry"},
+		{[]string{"ghcr.io/acme"}, "nginx" + d, "403 Forbidden: not a registry"},
+		{[]string{"ghcr.io/acme", "localhost:5000"}, "localhost:5000/api" + d, ""},
+	} {
+		fake := &fakeScanner{}
+		srv := httptest.NewServer(Handler(fake, "rules-1", testToken, tc.registries))
+		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+		sbom, err := r.SBOM(ctx, tc.ref)
+		srv.Close()
+		switch {
+		case tc.want == "":
+			if err != nil || string(sbom) != `{"source":"`+tc.ref+`"}` || fake.calls.Load() != 1 {
+				t.Errorf("%v, %q: %s, %v, %d calls", tc.registries, tc.ref, sbom, err, fake.calls.Load())
+			}
+		case err == nil || !strings.Contains(err.Error(), tc.want) || fake.calls.Load() != 0:
+			t.Errorf("%v, %q: %v, %d calls, want %s", tc.registries, tc.ref, err, fake.calls.Load(), tc.want)
+		}
+	}
+}
+
 func TestRemoteOtherRules(t *testing.T) {
 	ctx := context.Background()
 	fake := &fakeScanner{res: Result{Matches: []model.Match{{FixState: "fixed"}}}}
 	r := remote(t, fake, "rules-2", testToken)
-	_, errSBOM := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
+	_, errSBOM := r.SBOM(ctx, testRef)
 	res, errMatch := r.Match(ctx, []byte(`{}`))
 	_, errDB := r.UpdateDB(ctx)
 	for _, err := range []error{errSBOM, errMatch, errDB} {
@@ -254,7 +296,7 @@ func TestRemoteFollowsNothing(t *testing.T) {
 			http.Redirect(w, r, inside.URL+"/latest/meta-data/", status)
 		}))
 		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
-		sbom, errSBOM := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
+		sbom, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
 		_, errDB := r.UpdateDB(ctx)
 		for _, err := range []error{errSBOM, errMatch, errDB} {
@@ -396,12 +438,12 @@ func TestRemoteLimits(t *testing.T) {
 	}
 	// An answer larger than what the scanners may print is not read to its end.
 	defer func(n int64) { maxAnswer = n }(maxAnswer)
-	maxAnswer = int64(len(`{"source":"ghcr.io/acme/api@sha256:1111"}`))
-	if _, err := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111"); err != nil {
+	maxAnswer = int64(len(`{"source":"` + testRef + `"}`))
+	if _, err := r.SBOM(ctx, testRef); err != nil {
 		t.Errorf("an answer of the largest size: %v", err)
 	}
 	maxAnswer--
-	if _, err := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111"); !errors.Is(err, errTooLarge) {
+	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, errTooLarge) {
 		t.Errorf("a larger answer: %v", err)
 	}
 
@@ -422,7 +464,7 @@ func TestRemoteGivesUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
+		_, err := r.SBOM(ctx, testRef)
 		done <- err
 	}()
 	select {
@@ -447,7 +489,7 @@ func TestRemoteNoAnswer(t *testing.T) {
 	remoteTimeout = 100 * time.Millisecond
 	fake := &fakeScanner{started: make(chan struct{}), gaveUp: make(chan struct{})}
 	r := remote(t, fake, "rules-1", testToken)
-	if _, err := r.SBOM(context.Background(), "ghcr.io/acme/api@sha256:1111"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.SBOM(context.Background(), testRef); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("paindash: %v", err)
 	}
 	select {
