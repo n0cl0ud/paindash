@@ -226,6 +226,15 @@ tests:
   templates: [scanner-deployment.yaml, scanner-service.yaml, scanner-serviceaccount.yaml, scanner-secret.yaml, scanner-networkpolicy.yaml]
   asserts:
   - hasDocuments: {count: 0}
+- it: refuses nothing of a demo, which has no scanner to move anything to
+  set:
+    demo.enabled: true
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
+    extraEnv: [{name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}]
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}}
 - it: leaves the pod of a demo as it was
   set: {demo.enabled: true}
   template: deployment.yaml
@@ -245,17 +254,23 @@ tests:
     registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
     serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
     scanner.pod.serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}
-  template: scanner-serviceaccount.yaml
+  templates: [scanner-serviceaccount.yaml, deployment.yaml]
   asserts:
-  - equal: {path: metadata.annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}}
+  - template: scanner-serviceaccount.yaml
+    equal: {path: metadata.annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}}
+  - template: deployment.yaml
+    notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ECR_REGISTRIES}}
 - it: takes a ServiceAccount for the scanner that the chart does not make
   set:
     registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
     serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash"}
     scanner.pod.serviceAccount: {create: false, name: puller}
-  template: scanner-deployment.yaml
+  templates: [scanner-deployment.yaml, deployment.yaml]
   asserts:
-  - equal: {path: spec.template.spec.serviceAccountName, value: puller}
+  - template: scanner-deployment.yaml
+    equal: {path: spec.template.spec.serviceAccountName, value: puller}
+  - template: deployment.yaml
+    isKind: {of: Deployment}
 - it: takes the scanners beside paindash, with its role
   set:
     registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
@@ -266,9 +281,12 @@ tests:
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}}
 - it: takes ECR without a role in the annotations, as with EKS Pod Identity
   set: {registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]}
-  template: scanner-deployment.yaml
+  templates: [scanner-deployment.yaml, deployment.yaml]
   asserts:
-  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}}
+  - template: scanner-deployment.yaml
+    contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ECR_REGISTRIES, value: 123456789012.dkr.ecr.us-east-1.amazonaws.com}}
+  - template: deployment.yaml
+    isKind: {of: Deployment}
 
 - it: refuses the settings of syft that an upgrade would leave with paindash
   set: {extraEnv: [{name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}]}
@@ -305,7 +323,21 @@ tests:
   template: deployment.yaml
   asserts:
   - failedTemplate: {errorPattern: "set registry.allow instead"}
-- it: leaves them where they are with the scanners beside paindash, and takes them for the scanner
+- it: takes them for the scanner
+  set:
+    scanner.pod.extraEnv:
+      - {name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}
+      - {name: DOCKER_CONFIG, value: /etc/docker}
+      - {name: HTTPS_PROXY, value: "http://proxy:3128"}
+  templates: [scanner-deployment.yaml, deployment.yaml]
+  asserts:
+  - template: scanner-deployment.yaml
+    contains: {path: "spec.template.spec.containers[0].env", content: {name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}}
+  - template: scanner-deployment.yaml
+    contains: {path: "spec.template.spec.containers[0].env", content: {name: DOCKER_CONFIG, value: /etc/docker}}
+  - template: deployment.yaml
+    notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: SYFT_GOLANG_CAPTURE_SYMBOLS}}
+- it: leaves them where they are with the scanners beside paindash
   set:
     extraEnv:
       - {name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}
@@ -317,6 +349,8 @@ tests:
   asserts:
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: SYFT_GOLANG_CAPTURE_SYMBOLS, value: extended-stdlib}}
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_UPSTREAM_PACKAGES, value: "[]"}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: DOCKER_CONFIG, value: /etc/docker}}
 - it: leaves paindash the proxy and the other variables that are its own
   set: {extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}, {name: PAINDASH_LOG_LEVEL, value: debug}]}
   template: deployment.yaml
@@ -462,3 +496,32 @@ tests:
   template: scanner-service.yaml
   asserts:
   - equal: {path: metadata.name, value: paindash-with-a-name-long-enough-to-be-cut-in-its-scann-scanner}
+
+- it: tells in the notes what the chart cannot move by itself
+  set:
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    extraEnv: [{name: https_proxy, value: "http://proxy:3128"}, {name: SSL_CERT_FILE, value: /etc/ca/ca.pem}, {name: NO_PROXY, value: .svc}]
+    scanner.pod.extraEnv: [{name: NO_PROXY, value: .svc}]
+  template: NOTES.txt
+  asserts:
+  - matchRegexRaw: {pattern: "ECR: the images are pulled as the ServiceAccount RELEASE-NAME-paindash-scanner"}
+  - matchRegexRaw: {pattern: "extraEnv sets https_proxy, SSL_CERT_FILE: the pod of the scanner does not get them"}
+- it: has nothing to tell when the scanner has its role and its proxy, or stays beside paindash
+  set:
+    registry.ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
+    scanner.pod.serviceAccount.annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/paindash-ecr"}
+    extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}]
+    scanner.pod.extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}]
+  template: NOTES.txt
+  asserts:
+  - notMatchRegexRaw: {pattern: "ECR: the images are pulled"}
+  - notMatchRegexRaw: {pattern: "extraEnv sets"}
+  - matchRegexRaw: {pattern: "syft and grype run in a pod of their own"}
+- it: says nothing of a scanner in the notes of one pod
+  set:
+    scanner.pod.enabled: false
+    extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}]
+  template: NOTES.txt
+  asserts:
+  - notMatchRegexRaw: {pattern: "pod of their own"}
+  - notMatchRegexRaw: {pattern: "extraEnv sets"}
