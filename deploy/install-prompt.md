@@ -18,7 +18,7 @@ hand, the same steps are in [Deploying paindash](README.md).
 
 ## Instructions for the agent
 
-You install paindash 0.6.0, a dashboard of the vulnerabilities of what runs on Kubernetes, with its Helm chart,
+You install paindash 0.7.0, a dashboard of the vulnerabilities of what runs on Kubernetes, with its Helm chart,
 for the user you are talking to.
 
 ### Rules
@@ -31,8 +31,8 @@ for the user you are talking to.
   command, do not read the Secrets of the cluster. Give the user the command to run in their own terminal, and
   check afterwards that the Secret exists (`kubectl get secret <name>`, without `-o`).
 - **Do not guess a value.** They are all in
-  [values.yaml](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.6.0/deploy/helm/paindash/values.yaml), and
-  explained in [Deploying paindash](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.6.0/deploy/README.md):
+  [values.yaml](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.7.0/deploy/helm/paindash/values.yaml), and
+  explained in [Deploying paindash](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.7.0/deploy/README.md):
   read both first. The chart refuses the ones that it does not know.
 - **Never expose it without authentication:** no Ingress nor LoadBalancer with `auth.mode=disabled`, and no
   route to port 9090.
@@ -70,7 +70,7 @@ for the user you are talking to.
    (`PAINDASH_DEFAULT_ENV=prod`, `PAINDASH_ENVS=prod,staging`):
 
    ```sh
-   kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.6.0@sha256:e89eb86c0d1df3dc72fe1c7fa6756face41c0c0f939de4ad9fc0d81fd764e786 \
+   kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.7.0 \
      --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
    kubectl wait pod/paindash-snapshot --timeout=2m --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
    kubectl logs paindash-snapshot; kubectl delete pod paindash-snapshot
@@ -80,7 +80,7 @@ for the user you are talking to.
    what to put in `exposure`: ask whether each one is reachable from the internet.
 
    The exposure comes from Ingresses of any class, LoadBalancer Services and, with
-   [more configuration](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.6.0/deploy/README.md), Traefik
+   [more configuration](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.7.0/deploy/README.md), Traefik
    IngressRoutes. Gateway API, OpenShift Routes, Istio and NodePorts are not read: if the cluster uses them, tell the
    user that what is only behind them shows as "not exposed".
 
@@ -147,7 +147,7 @@ Write `paindash-values.yaml`, with only what differs from the defaults, and no s
 Render it, and fix what the chart refuses:
 
 ```sh
-helm template paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.6.0 -n paindash -f paindash-values.yaml
+helm template paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.7.0 -n paindash -f paindash-values.yaml
 ```
 
 Show the file to the user, and explain each line in a few words.
@@ -172,15 +172,15 @@ With [cosign](https://docs.sigstore.dev), check the signature of the chart first
 and let the user decide:
 
 ```sh
-cosign verify ghcr.io/n0cl0ud/charts/paindash:0.6.0 \
-  --certificate-identity=https://github.com/n0cl0ud/paindash/.github/workflows/docker.yml@refs/tags/v0.6.0 \
+cosign verify ghcr.io/n0cl0ud/charts/paindash:0.7.0 \
+  --certificate-identity=https://github.com/n0cl0ud/paindash/.github/workflows/docker.yml@refs/tags/v0.7.0 \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com
 ```
 
 Then, once the user agrees:
 
 ```sh
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.6.0 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.7.0 \
   -n paindash -f paindash-values.yaml --wait --timeout 10m
 ```
 
@@ -192,7 +192,7 @@ helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.6.0 \
 3. Follow the first scans in the log (`image scanned`), and look into the ones that fail: usually registry
    credentials.
 4. If something is wrong, look it up in
-   [Operating paindash](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.6.0/docs/operations.md).
+   [Operating paindash](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.7.0/docs/operations.md).
 
 Finish with a short report: what was installed and where, the address to open, what is left for the user (DNS,
 the redirect URI `<publicUrl>/auth/callback` at the identity provider, images that failed), and where the values
