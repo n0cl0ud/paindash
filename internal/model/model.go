@@ -3,6 +3,7 @@
 package model
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +41,12 @@ func (s Severity) Rank() int {
 	}
 	return 0
 }
+
+var vulnID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{2,99}$`)
+
+// ValidVulnID tells the name of a vulnerability from anything else:
+// CVE-2099-0001, GHSA-xxxx-xxxx-xxxx, RHSA-2099:0001, ALAS2-2099-001...
+func ValidVulnID(id string) bool { return vulnID.MatchString(id) }
 
 func ParseSeverity(s string) Severity {
 	for _, sev := range Severities {

@@ -10,8 +10,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/n0cl0ud/paindash/internal/model"
 )
 
 // Between paindash and its scanner.
@@ -19,6 +23,7 @@ const (
 	rulesHeader     = "Paindash-Rules"
 	maxRef          = 4 << 10
 	maxScannerError = 1 << 10 // syft and grype: the end of what they print, where the cause is
+	maxDescription  = 32 << 10
 )
 
 // maxAnswer is as much as the scanners may print, and no more. A variable for
@@ -34,32 +39,70 @@ type Remote struct {
 	// Rules are the matching rules of paindash. A scanner with other ones is
 	// another version of it, or has other settings: its matches would be
 	// recorded as made with these.
-	Rules  string
-	Client *http.Client // nil: http.DefaultClient
+	Rules string
 }
 
+// scannerClient asks the scanner, and nothing else. It follows no redirection:
+// a scanner that an image took over would send paindash to what paindash can
+// reach, and bring the answer back as an SBOM. And it has no proxy: the one of
+// the environment is for the registries.
+var scannerClient = func() *http.Client {
+	direct := http.DefaultTransport.(*http.Transport).Clone()
+	direct.Proxy = nil
+	return &http.Client{Transport: direct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}()
+
 func (r *Remote) SBOM(ctx context.Context, ref string) ([]byte, error) {
-	return r.post(ctx, "/sbom", "text/plain", []byte(ref), nil)
+	return r.post(ctx, "/sbom", "text/plain", []byte(ref))
 }
 
 func (r *Remote) Match(ctx context.Context, sbom []byte) (Result, error) {
-	var rules string
-	out, err := r.post(ctx, "/match", "application/json", sbom, &rules)
+	out, err := r.post(ctx, "/match", "application/json", sbom)
 	if err != nil {
 		return Result{}, err
-	}
-	if rules != r.Rules {
-		return Result{}, fmt.Errorf("the scanner has other matching rules (%s, not %s): another version of paindash, or other PAINDASH_UPSTREAM_PACKAGES", truncate(rules, 40), r.Rules)
 	}
 	var res Result
 	if err := json.Unmarshal(out, &res); err != nil {
 		return Result{}, fmt.Errorf("scanner: %w", err)
 	}
+	return fromScanner(res)
+}
+
+// fromScanner keeps of an answer what grype can say. An image that takes the
+// scanner over makes it answer anything: the severity goes in prompts as it
+// is, and what is known of a vulnerability is shared by every image that has
+// it, KEV and EPSS included, which never come from a scan.
+func fromScanner(res Result) (Result, error) {
+	for i := range res.Matches {
+		m := &res.Matches[i]
+		v := &m.Vuln
+		if !model.ValidVulnID(v.ID) {
+			return Result{}, fmt.Errorf("the scanner found %q, which is not the name of a vulnerability", truncate(v.ID, 40))
+		}
+		v.Aliases = slices.DeleteFunc(v.Aliases, func(id string) bool { return !model.ValidVulnID(id) })
+		v.Severity = model.ParseSeverity(string(v.Severity))
+		v.KEV, v.KEVAddedAt, v.EPSS, v.EPSSPercentile = nil, nil, nil, nil
+		if v.CVSS == nil || !(*v.CVSS >= 0 && *v.CVSS <= 10) || !slices.Contains(model.Scorers, v.CVSSSource) || len(v.CVSSScorer) > 64 {
+			v.CVSS, v.CVSSSource, v.CVSSScorer = nil, "", ""
+		}
+		if u, err := url.Parse(v.URL); err != nil || u.Scheme != "http" && u.Scheme != "https" {
+			v.URL = ""
+		}
+		if len(v.Description) > maxDescription {
+			v.Description = strings.ToValidUTF8(v.Description[:maxDescription], "") + "…"
+		}
+		if !slices.Contains([]string{model.Fixed, model.NotFixed, model.WontFix}, m.FixState) {
+			m.FixState = model.FixUnknown
+		}
+		if !slices.Contains([]string{model.SourceOS, model.SourceBuildInfo, model.SourceManifest, model.SourceHeuristic}, m.Source) {
+			m.Source = model.SourceUnknown
+		}
+	}
 	return res, nil
 }
 
 func (r *Remote) UpdateDB(ctx context.Context) (time.Time, error) {
-	out, err := r.post(ctx, "/db", "", nil, nil)
+	out, err := r.post(ctx, "/db", "", nil)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -75,8 +118,8 @@ func (r *Remote) UpdateDB(ctx context.Context) (time.Time, error) {
 var remoteTimeout = 20 * time.Minute
 
 // post returns what the scanner answers, or its error as it would be without
-// the network in between. rules receives its matching rules.
-func (r *Remote) post(ctx context.Context, path, contentType string, body []byte, rules *string) ([]byte, error) {
+// the network in between.
+func (r *Remote) post(ctx context.Context, path, contentType string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(r.URL, "/")+path, bytes.NewReader(body))
@@ -84,14 +127,11 @@ func (r *Remote) post(ctx context.Context, path, contentType string, body []byte
 		return nil, fmt.Errorf("scanner: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+r.Token)
+	req.Header.Set(rulesHeader, r.Rules)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	client := r.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := scannerClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("scanner: %w", err)
 	}
@@ -101,11 +141,16 @@ func (r *Remote) post(ctx context.Context, path, contentType string, body []byte
 		switch text := strings.TrimSpace(string(msg)); {
 		case resp.StatusCode == http.StatusUnauthorized:
 			return nil, errors.New("the scanner refuses the token of paindash: both need the same PAINDASH_SCANNER_TOKEN_FILE")
+		case resp.StatusCode == http.StatusConflict:
+			return nil, r.otherRules(resp)
 		case resp.StatusCode == http.StatusInternalServerError && text != "":
 			return nil, errors.New(tail(text, maxScannerError)) // of syft or grype, as when they run here
 		default:
 			return nil, fmt.Errorf("scanner: %s: %s", resp.Status, truncate(text, 200))
 		}
+	}
+	if resp.Header.Get(rulesHeader) != r.Rules {
+		return nil, r.otherRules(resp)
 	}
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
@@ -114,15 +159,18 @@ func (r *Remote) post(ctx context.Context, path, contentType string, body []byte
 	if int64(len(out)) > maxAnswer {
 		return nil, errTooLarge
 	}
-	if rules != nil {
-		*rules = resp.Header.Get(rulesHeader)
-	}
 	return out, nil
+}
+
+func (r *Remote) otherRules(resp *http.Response) error {
+	return fmt.Errorf("the scanner has other matching rules (%s, not %s): another version of paindash, or other PAINDASH_UPSTREAM_PACKAGES",
+		truncate(resp.Header.Get(rulesHeader), 40), r.Rules)
 }
 
 // Handler serves a Scanner to whoever holds token, the paindash it works for:
 // a reference to pull is a way to use the credentials of the registries.
-// rules are its matching rules, given with each answer.
+// rules are its matching rules: the ones of its caller too, or it does nothing,
+// before an SBOM that takes minutes to make and whose matches would be refused.
 func Handler(s Scanner, rules, token string) http.Handler {
 	want := sha256.Sum256([]byte(token))
 	authorized := func(next http.HandlerFunc) http.HandlerFunc {
@@ -134,6 +182,10 @@ func Handler(s Scanner, rules, token string) http.Handler {
 				return
 			}
 			w.Header().Set(rulesHeader, rules)
+			if r.Header.Get(rulesHeader) != rules {
+				http.Error(w, "other matching rules", http.StatusConflict)
+				return
+			}
 			next(w, r)
 		}
 	}

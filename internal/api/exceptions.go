@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,9 +42,6 @@ type exceptionInput struct {
 	ExpiresAt     time.Time `json:"expiresAt"`
 }
 
-// vulnIDRe: CVE-2099-0001, GHSA-xxxx-xxxx-xxxx, RHSA-2099:0001, ALAS2-2099-001...
-var vulnIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{2,99}$`)
-
 // trim removes the spaces around every field: a pasted one would make an
 // exception that matches nothing.
 func (in *exceptionInput) trim() {
@@ -71,7 +67,7 @@ func (in exceptionInput) validate(now time.Time) error {
 	switch {
 	case in.VulnID == "" || in.Package == "":
 		return fmt.Errorf("vulnId and package are required")
-	case !vulnIDRe.MatchString(in.VulnID):
+	case !model.ValidVulnID(in.VulnID):
 		return fmt.Errorf("vulnId is not a vulnerability ID")
 	case in.Workload != "" && in.Namespace == "":
 		return fmt.Errorf("a workload exception needs its namespace")

@@ -1464,7 +1464,10 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 		if err := rows.Scan(&v.ID, &v.Aliases, &sev, &v.CVSS, &v.CVSSSource, &v.CVSSScorer, &v.EPSS, &v.EPSSPercentile, &kev, &v.KEVAddedAt, &v.Description, &v.URL); err != nil {
 			return nil, err
 		}
-		v.Severity, v.KEV = model.Severity(sev), &kev
+		// One of the known ones: it goes in prompts as it is.
+		if v.KEV = &kev; sev != "" {
+			v.Severity = model.ParseSeverity(sev)
+		}
 		ds.Vulns[v.ID] = v
 	}
 	if err := rows.Err(); err != nil {

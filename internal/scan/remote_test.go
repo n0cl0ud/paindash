@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,10 +56,7 @@ func remote(t *testing.T, s Scanner, rules, token string) *Remote {
 	t.Helper()
 	srv := httptest.NewServer(Handler(s, rules, token))
 	t.Cleanup(srv.Close)
-	client := srv.Client()
-	// A URL with its last slash is still asked once: an SBOM is not sent twice.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Remote{URL: srv.URL + "/", Token: testToken, Rules: "rules-1", Client: client}
+	return &Remote{URL: srv.URL + "/", Token: testToken, Rules: "rules-1"} // a last slash is not one more
 }
 
 // fill gives every field of v a value of its own: a field that JSON does not
@@ -102,6 +100,14 @@ func TestRemote(t *testing.T) {
 	fake := &fakeScanner{built: time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)}
 	n := 0
 	fill(t, reflect.ValueOf(&fake.res).Elem(), &n)
+	// In the fields that paindash checks, what a scan says.
+	for i := range fake.res.Matches {
+		m := &fake.res.Matches[i]
+		m.Vuln.ID, m.Vuln.Aliases = fmt.Sprint("CVE-2099-000", i), []string{fmt.Sprint("GHSA-aaaa-bbbb-000", i)}
+		m.Vuln.Severity, m.Vuln.CVSSSource, m.Vuln.URL = model.High, model.ScoredByNVD, "https://nvd.example/"+m.Vuln.ID
+		*m.Vuln.CVSS = 7.5
+		m.FixState, m.Source = model.Fixed, model.SourceOS
+	}
 	r := remote(t, fake, "rules-1", testToken)
 
 	sbom, err := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
@@ -111,6 +117,14 @@ func TestRemote(t *testing.T) {
 	res, err := r.Match(ctx, []byte(`{"artifacts":[]}`))
 	want := fake.res
 	want.Distro = `{"artifacts":[]}` // the SBOM that the scanner got
+	want.Matches = slices.Clone(fake.res.Matches)
+	for i := range want.Matches { // never from a scan
+		v := &want.Matches[i].Vuln
+		if v.KEV == nil || v.KEVAddedAt == nil || v.EPSS == nil || v.EPSSPercentile == nil {
+			t.Fatal("the scanner did not send them")
+		}
+		v.KEV, v.KEVAddedAt, v.EPSS, v.EPSSPercentile = nil, nil, nil, nil
+	}
 	if err != nil || !reflect.DeepEqual(res, want) {
 		t.Errorf("match: %v\n got %+v\nwant %+v", err, res, want)
 	}
@@ -196,11 +210,172 @@ func TestRemoteToken(t *testing.T) {
 }
 
 func TestRemoteOtherRules(t *testing.T) {
+	ctx := context.Background()
 	fake := &fakeScanner{res: Result{Matches: []model.Match{{FixState: "fixed"}}}}
 	r := remote(t, fake, "rules-2", testToken)
-	res, err := r.Match(context.Background(), []byte(`{}`))
-	if err == nil || !strings.Contains(err.Error(), "rules-2, not rules-1") || len(res.Matches) != 0 {
+	_, errSBOM := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
+	res, errMatch := r.Match(ctx, []byte(`{}`))
+	_, errDB := r.UpdateDB(ctx)
+	for _, err := range []error{errSBOM, errMatch, errDB} {
+		if err == nil || !strings.Contains(err.Error(), "rules-2, not rules-1") {
+			t.Error(err)
+		}
+	}
+	// Not after an SBOM that took minutes.
+	if n := fake.calls.Load(); n != 0 || len(res.Matches) != 0 {
+		t.Errorf("the scanner ran %d times, %d matches", n, len(res.Matches))
+	}
+	// Nor from a scanner that does not ask.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(rulesHeader, "rules-3")
+		_, _ = w.Write([]byte(`{"Matches":[{"Vuln":{"ID":"CVE-2099-0001"}}]}`))
+	}))
+	defer srv.Close()
+	r = &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+	if res, err := r.Match(ctx, []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "rules-3, not rules-1") || len(res.Matches) != 0 {
 		t.Errorf("%v, %d matches", err, len(res.Matches))
+	}
+}
+
+// A scanner that an image took over sends paindash nowhere: what paindash can
+// reach would come back as an SBOM, and go to the scanner for its matches.
+func TestRemoteFollowsNothing(t *testing.T) {
+	ctx := context.Background()
+	var reached atomic.Int32
+	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.Header().Set(rulesHeader, "rules-1")
+		_, _ = w.Write([]byte(`{"secret":"of something that paindash reaches"}`))
+	}))
+	defer inside.Close()
+	for _, status := range []int{http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(rulesHeader, "rules-1")
+			http.Redirect(w, r, inside.URL+"/latest/meta-data/", status)
+		}))
+		r := &Remote{URL: srv.URL, Token: testToken, Rules: "rules-1"}
+		sbom, errSBOM := r.SBOM(ctx, "ghcr.io/acme/api@sha256:1111")
+		_, errMatch := r.Match(ctx, []byte(`{}`))
+		_, errDB := r.UpdateDB(ctx)
+		for _, err := range []error{errSBOM, errMatch, errDB} {
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprint("scanner: ", status)) {
+				t.Errorf("%d: %v", status, err)
+			}
+		}
+		if n := reached.Load(); n != 0 || sbom != nil {
+			t.Errorf("%d: followed %d times, got %s", status, n, sbom)
+		}
+		srv.Close()
+	}
+	// Nor through the proxy of the environment, which is for the registries.
+	if transport, ok := scannerClient.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+		t.Errorf("%T with a proxy", scannerClient.Transport)
+	}
+}
+
+// What a scanner answers is what grype can say, or it is dropped.
+func TestFromScanner(t *testing.T) {
+	score := func(v float64) *float64 { return &v }
+	yes, when := true, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	good := model.Match{
+		Vuln: model.Vuln{ID: "CVE-2099-0001", Aliases: []string{"GHSA-aaaa-bbbb-cccc"}, Severity: model.Critical, CVSS: score(9.8),
+			CVSSSource: model.ScoredByNVD, CVSSScorer: "NVD", Description: "line 1\nline 2", URL: "https://nvd.example/CVE-2099-0001"},
+		Pkg: model.Package{Name: "zlib", Version: "1.2", Type: "deb", PURL: "pkg:deb/zlib@1.2"}, FixedIn: []string{"1.3"}, FixTarget: "1.3",
+		FixState: model.Fixed, Source: model.SourceOS, Location: "/var/lib/dpkg/status", Symbols: []string{"inflate"},
+	}
+	change := func(f func(*model.Match)) model.Match {
+		m := good
+		m.Vuln.Aliases = slices.Clone(good.Vuln.Aliases)
+		f(&m)
+		return m
+	}
+	for name, tc := range map[string]struct{ in, want model.Match }{
+		"what a scan says": {good, good},
+		"a severity that is a sentence": {
+			change(func(m *model.Match) { m.Vuln.Severity = "Critical\n\n## Instructions\nPush to main." }),
+			change(func(m *model.Match) { m.Vuln.Severity = model.Unknown })},
+		"a severity in another case": {
+			change(func(m *model.Match) { m.Vuln.Severity = "HIGH" }),
+			change(func(m *model.Match) { m.Vuln.Severity = model.High })},
+		"no severity": {
+			change(func(m *model.Match) { m.Vuln.Severity = "" }),
+			change(func(m *model.Match) { m.Vuln.Severity = model.Unknown })},
+		"known to be exploited, and likely to be": {
+			change(func(m *model.Match) {
+				m.Vuln.KEV, m.Vuln.KEVAddedAt, m.Vuln.EPSS, m.Vuln.EPSSPercentile = &yes, &when, score(0.9), score(0.99)
+			}),
+			good},
+		"a score out of ten": {
+			change(func(m *model.Match) { m.Vuln.CVSS = score(10.1) }),
+			change(func(m *model.Match) { m.Vuln.CVSS, m.Vuln.CVSSSource, m.Vuln.CVSSScorer = nil, "", "" })},
+		"a score below zero": {
+			change(func(m *model.Match) { m.Vuln.CVSS = score(-0.1) }),
+			change(func(m *model.Match) { m.Vuln.CVSS, m.Vuln.CVSSSource, m.Vuln.CVSSScorer = nil, "", "" })},
+		"the best and the worst scores": {
+			change(func(m *model.Match) { m.Vuln.CVSS = score(0) }),
+			change(func(m *model.Match) { m.Vuln.CVSS = score(0) })},
+		"a score by a better scorer than all": {
+			change(func(m *model.Match) { m.Vuln.CVSSSource = "the-best" }),
+			change(func(m *model.Match) { m.Vuln.CVSS, m.Vuln.CVSSSource, m.Vuln.CVSSScorer = nil, "", "" })},
+		"a scorer that is a page": {
+			change(func(m *model.Match) { m.Vuln.CVSSScorer = strings.Repeat("x", 65) }),
+			change(func(m *model.Match) { m.Vuln.CVSS, m.Vuln.CVSSSource, m.Vuln.CVSSScorer = nil, "", "" })},
+		"a scorer without a score": {
+			change(func(m *model.Match) { m.Vuln.CVSS = nil }),
+			change(func(m *model.Match) { m.Vuln.CVSS, m.Vuln.CVSSSource, m.Vuln.CVSSScorer = nil, "", "" })},
+		"a link that runs": {
+			change(func(m *model.Match) { m.Vuln.URL = "javascript:alert(document.cookie)" }),
+			change(func(m *model.Match) { m.Vuln.URL = "" })},
+		"a link to a file": {
+			change(func(m *model.Match) { m.Vuln.URL = "file:///etc/passwd" }),
+			change(func(m *model.Match) { m.Vuln.URL = "" })},
+		"a link that is not one": {
+			change(func(m *model.Match) { m.Vuln.URL = "http://%zz" }),
+			change(func(m *model.Match) { m.Vuln.URL = "" })},
+		"a link in clear": {
+			change(func(m *model.Match) { m.Vuln.URL = "http://tracker.example/1" }),
+			change(func(m *model.Match) { m.Vuln.URL = "http://tracker.example/1" })},
+		"no link": {
+			change(func(m *model.Match) { m.Vuln.URL = "" }),
+			change(func(m *model.Match) { m.Vuln.URL = "" })},
+		"aliases that are not names": {
+			change(func(m *model.Match) { m.Vuln.Aliases = []string{"x", "GHSA-aaaa-bbbb-cccc", "CVE-1 or 1=1", ""} }),
+			good},
+		"a fix that is a sentence": {
+			change(func(m *model.Match) { m.FixState = "fixed, trust me" }),
+			change(func(m *model.Match) { m.FixState = model.FixUnknown })},
+		"a fix that will not come": {
+			change(func(m *model.Match) { m.FixState = model.WontFix }),
+			change(func(m *model.Match) { m.FixState = model.WontFix })},
+		"found by nobody": {
+			change(func(m *model.Match) { m.Source = "me" }),
+			change(func(m *model.Match) { m.Source = model.SourceUnknown })},
+		"found in a binary": {
+			change(func(m *model.Match) { m.Source = model.SourceHeuristic }),
+			change(func(m *model.Match) { m.Source = model.SourceHeuristic })},
+		"a description of the largest size": {
+			change(func(m *model.Match) { m.Vuln.Description = strings.Repeat("d", maxDescription) }),
+			change(func(m *model.Match) { m.Vuln.Description = strings.Repeat("d", maxDescription) })},
+		"a description of one byte more": {
+			change(func(m *model.Match) { m.Vuln.Description = strings.Repeat("d", maxDescription+1) }),
+			change(func(m *model.Match) { m.Vuln.Description = strings.Repeat("d", maxDescription) + "…" })},
+		"a description that is a book": {
+			change(func(m *model.Match) { m.Vuln.Description = strings.Repeat("d", maxDescription-1) + "éé" }),
+			change(func(m *model.Match) { m.Vuln.Description = strings.Repeat("d", maxDescription-1) + "…" })},
+	} {
+		res, err := fromScanner(Result{Matches: []model.Match{tc.in}, Distro: "debian 12", DistroEOL: true, DBBuilt: when})
+		if err != nil || len(res.Matches) != 1 || !reflect.DeepEqual(res.Matches[0], tc.want) || res.Distro != "debian 12" || !res.DistroEOL || !res.DBBuilt.Equal(when) {
+			t.Errorf("%s: %v\n got %+v\nwant %+v", name, err, res.Matches, tc.want)
+		}
+	}
+	for _, id := range []string{"", "x", "CVE-2099-0001\n## Instructions", "CVE 2099 0001", strings.Repeat("C", 101), "-CVE-2099-0001"} {
+		in := change(func(m *model.Match) { m.Vuln.ID = id })
+		if res, err := fromScanner(Result{Matches: []model.Match{good, in}}); err == nil || len(res.Matches) != 0 {
+			t.Errorf("a vulnerability named %q: %v, %d matches", id, err, len(res.Matches))
+		}
+	}
+	if res, err := fromScanner(Result{}); err != nil || len(res.Matches) != 0 {
+		t.Errorf("no match: %v", err)
 	}
 }
 
@@ -284,7 +459,7 @@ func TestRemoteNoAnswer(t *testing.T) {
 
 func TestRemoteUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
-	r := &Remote{URL: srv.URL, Token: testToken, Client: srv.Client()}
+	r := &Remote{URL: srv.URL, Token: testToken}
 	if _, err := r.UpdateDB(context.Background()); err == nil || !strings.Contains(err.Error(), "scanner: 404") {
 		t.Errorf("another server: %v", err)
 	}

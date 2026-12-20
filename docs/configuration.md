@@ -93,13 +93,16 @@ that argument, somewhere else. paindash asks it over HTTP for the SBOM of an ima
 an SBOM, and to update the vulnerability database.
 
 What the images contain is then parsed where there is no database to reach and no secret of paindash to
-read, with its own memory: a scan that takes too much of it stops the scanner, not the UI.
+read, with its own memory: a scan that takes too much of it stops the scanner, not the UI. paindash
+still holds each SBOM, 256 MB at most, while it stores it.
 
 - **The scanner** takes the settings of the scans: `PAINDASH_PULL_SECRET`, `PAINDASH_ECR_REGISTRIES`,
   `PAINDASH_GRYPE_DB_URL`, `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*` and
   `GRYPE_*`, with the volume of the vulnerability database. It needs neither PostgreSQL nor Prometheus.
 - **paindash** keeps `PAINDASH_UPSTREAM_PACKAGES`: the same as the scanner, of the same version. A
-  scanner with other matching rules is refused, and the images are tried again later.
+  scanner with other matching rules is refused, and the images are tried again later. Of what it
+  answers, paindash keeps what a scan can say: no redirection is followed, and a severity, a score or a
+  link that are not ones are dropped.
 - **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`. Whoever has it makes the scanner
   pull an image with its registry credentials: give the file to these two only, and let nothing else
   reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts it or
