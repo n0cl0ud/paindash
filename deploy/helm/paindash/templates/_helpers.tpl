@@ -116,7 +116,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $pgEnv := false }}
 {{- $promEnv := false }}
 {{- $pomeriumEnv := false }}
+{{- $scannerEnv := false }}
 {{- range .Values.extraEnv }}
+{{- if has .name (list "PAINDASH_SCANNER_URL" "PAINDASH_SCANNER_TOKEN_FILE") }}
+{{- $scannerEnv = true }}
+{{- end }}
 {{- if has .name (list "PAINDASH_DATABASE_URL" "PGHOST") }}
 {{- $pgEnv = true }}
 {{- end }}
@@ -159,8 +163,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "serviceMonitor.enabled with networkPolicy.enabled needs networkPolicy.metricsFrom: the namespace of Prometheus, or its scrapes are blocked" }}
 {{- end }}
 {{- end }}
-{{- if and .Values.scanner.pod.enabled (not .Values.scanner.pod.existingSecret) (lt (len .Values.scanner.pod.token) 32) }}
+{{- if .Values.scanner.pod.enabled }}
+{{- if and (not .Values.scanner.pod.existingSecret) (lt (len .Values.scanner.pod.token) 32) }}
 {{- fail "scanner.pod.enabled needs the token that paindash gives its scanner: scanner.pod.existingSecret, or scanner.pod.token, 32 random characters at least (openssl rand -hex 32)" }}
+{{- end }}
+{{- if $scannerEnv }}
+{{- fail "scanner.pod.enabled sets PAINDASH_SCANNER_URL and PAINDASH_SCANNER_TOKEN_FILE: remove them from extraEnv, or the scanner of the chart is deployed for nothing" }}
+{{- end }}
+{{- if .Values.demo.enabled }}
+{{- fail "scanner.pod.enabled with demo.enabled: the demo scans nothing, and a scanner would hold the registry credentials for nothing" }}
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+{{- fail "scanner.pod.enabled needs persistence.enabled for now: a scanner that restarts alone with an empty volume has no vulnerability DB until paindash asks for one, up to an hour later" }}
+{{- end }}
 {{- end }}
 {{- range $class, $level := .Values.exposure.ingressClasses }}
 {{- if not (has $level (list "internet" "internal")) }}

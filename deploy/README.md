@@ -186,7 +186,9 @@ Identity, or the role of the node): there is no database password to store, to r
 - **A narrow role:** `rds-db:connect` on that user and, with ECR, the pulls. Nothing else. The scanners
   run beside paindash: without `registry.ecrRegistries` they are not given the AWS variables of the pod,
   but that is no sandbox, and one that an image takes over can still reach the role. In [a pod of their
-  own](#scanners-in-a-pod-of-their-own) they cannot: paindash says so at startup until they have one.
+  own](#scanners-in-a-pod-of-their-own) they cannot, with IRSA or EKS Pod Identity: paindash says so at
+  startup until they have one. The role of the node is the one of that pod too, unless the
+  NetworkPolicy of the chart (`networkPolicy.enabled`) keeps it from the instance metadata.
 - **Taking the access back:** without `rds-db:connect`, no new connection opens. The ones that are open
   stay: paindash keeps a connection for about an hour.
 
@@ -233,11 +235,13 @@ scanner:
 - **What moves to that pod:** the pull secret, the ECR registries and their role
   (`scanner.pod.serviceAccount`), the mirror of the grype DB, and its volume (`persistence`): the
   claim that paindash had is the one that the scanner mounts, so nothing is downloaded again.
-  `registry.allow` and `scanner.upstreamPackages` go to both.
+  `registry.allow` and `scanner.upstreamPackages` go to both. For now that pod needs
+  `persistence.enabled`, the default, and it is not for `demo.enabled`, which scans nothing.
 - **What stays with paindash:** the database and its IAM role (`serviceAccount`), the OIDC secret, the
   session keys, and everything of `extraEnv`, `envFrom` and `extraVolumes`. The scanner has its own
-  `scanner.pod.extraEnv`, `scanner.pod.extraVolumes` and `scanner.pod.extraVolumeMounts`, e.g. for a
-  proxy to the registries, and its own `scanner.pod.resources`: the 4Gi are for the scans, and
+  `scanner.pod.extraEnv`, `scanner.pod.extraVolumes` and `scanner.pod.extraVolumeMounts`: move there
+  what was for syft and grype (`SYFT_*`, `GRYPE_*`, a proxy or a CA for the registries), which
+  `extraEnv` no longer gives them. And its own `scanner.pod.resources`: the 4Gi are for the scans, and
   `resources` can be lowered for paindash.
 - **The token** is what paindash gives the scanner with each request. Both read it at startup: after
   a new one in `scanner.pod.existingSecret`, restart both Deployments (the chart does it for
@@ -387,9 +391,10 @@ registry on another port, or port 80 of `169.254.169.254` when ECR pulls use the
 
 With [scanners in a pod of their own](#scanners-in-a-pod-of-their-own), the registries and the grype
 DB are theirs to reach: `scannerEgressPorts` (`[443]`) are the TCP ports of that pod, in the cluster
-or outside, and never on the link-local addresses, where the cloud metadata are. `scannerExtraEgress`
-adds full rules, e.g. `169.254.170.23/32`, port 80, for ECR pulls with EKS Pod Identity. Port 443 of
-paindash is then for what is left, such as CISA, FIRST and the identity provider.
+or outside, and never on the link-local addresses (`169.254.0.0/16`, `fe80::/10`), where the instance
+metadata are over IPv4. `scannerExtraEgress` adds full rules, e.g. `169.254.170.23/32`, port 80, for
+ECR pulls with EKS Pod Identity. Port 443 of paindash is then for what is left, such as CISA, FIRST
+and the identity provider.
 
 ## Install with Helm
 
@@ -736,5 +741,5 @@ When something looks wrong afterwards: [Operating paindash](../docs/operations.m
 
 One replica, `Recreate` strategy: the old pod stops before the new one starts, so the UI is
 unavailable for a few seconds. The grype DB on the PersistentVolumeClaim is kept. A [scanner in a pod
-of its own](#scanners-in-a-pod-of-their-own) is upgraded with paindash, by the same chart: one of
-another version is refused until both are the same.
+of its own](#scanners-in-a-pod-of-their-own) is upgraded with paindash, by the same chart: one with
+other matching rules is refused until both have the same.

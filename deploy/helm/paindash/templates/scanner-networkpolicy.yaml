@@ -34,7 +34,8 @@ spec:
     - port: 53
       protocol: TCP
   {{- with .Values.networkPolicy.scannerEgressPorts }}
-  # Registries and the grype DB, in the cluster or not, and never the link of the node, where the cloud metadata are.
+  # Registries and the grype DB, in the cluster or not, and never the link of the node, where the instance
+  # metadata are over IPv4.
   - to:
     - namespaceSelector: {}
     - ipBlock:

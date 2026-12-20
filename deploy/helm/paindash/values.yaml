@@ -153,6 +153,7 @@ scanner:
   # (persistence), and nothing of paindash: no database nor IAM role of it, no session key, no OIDC secret.
   pod:
     # Deploys it: a Deployment, <name>-scanner, its Service on port 8081, and a NetworkPolicy that lets only paindash in.
+    # Not with demo.enabled, which scans nothing, and for now only with persistence.enabled.
     enabled: false
     # Token that paindash gives its scanner: 32 random characters at least (openssl rand -hex 32), stored in a Secret.
     token: ""
@@ -269,7 +270,7 @@ networkPolicy:
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
   # TCP ports the pod of the scanner (scanner.pod) may connect to, besides DNS: the registries and the grype DB, in
-  # the cluster or not, and never the link of the node (169.254.0.0/16, fe80::/10), where the cloud metadata are.
+  # the cluster or not, and never the link of the node (169.254.0.0/16, fe80::/10), where the instance metadata are over IPv4.
   scannerEgressPorts: [443]
   # Extra egress rules of the pod of the scanner (NetworkPolicyEgressRule list).
   scannerExtraEgress: []

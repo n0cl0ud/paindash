@@ -69,7 +69,7 @@ metadata:
   labels:
     {{- include "paindash.labels" . | nindent 4 }}
 spec:
-  # One pod: it runs the single scan pipeline and, with its scanners, holds a ReadWriteOnce cache.
+  # One pod: it runs the single scan pipeline and holds a ReadWriteOnce cache.
   replicas: 1
   strategy:
     type: Recreate

@@ -111,7 +111,9 @@ still holds each SBOM, 256 MB at most, while it stores it.
   `PAINDASH_SCANNER_URL` starts with `https://`.
 
 With the chart, `scanner.pod.enabled=true` deploys that scanner and sends paindash to it: [Scanners
-in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own).
+in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own). The settings of syft and
+grype that `extraEnv` gave them (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the proxy
+variables, `SSL_CERT_*`) are then given by `scanner.pod.extraEnv`.
 
 ## Enrichment
 

@@ -175,12 +175,122 @@ tests:
     hasDocuments: {count: 0}
   - template: scanner-deployment.yaml
     equal: {path: spec.template.spec.serviceAccountName, value: puller}
-
-- it: keeps the grype DB with the scanner when it is not persisted
-  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, persistence.enabled: false}
+- it: runs the scanner as the default ServiceAccount when none is made nor named, never as the one of paindash
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test, serviceAccount: {create: false}}}
   template: scanner-deployment.yaml
   asserts:
-  - contains: {path: spec.template.spec.volumes, content: {name: cache, emptyDir: {}}}
+  - equal: {path: spec.template.spec.serviceAccountName, value: default}
+- it: names the scanner after the chart, as paindash
+  set: {nameOverride: cve, scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
+  templates: [scanner-deployment.yaml, scanner-networkpolicy.yaml]
+  asserts:
+  - template: scanner-deployment.yaml
+    equal: {path: metadata.name, value: RELEASE-NAME-cve-scanner}
+  - template: scanner-deployment.yaml
+    equal:
+      path: spec.selector.matchLabels
+      value: {app.kubernetes.io/name: cve-scanner, app.kubernetes.io/instance: RELEASE-NAME}
+  - template: scanner-networkpolicy.yaml
+    equal:
+      path: "spec.ingress[0].from"
+      value: [{podSelector: {matchLabels: {app.kubernetes.io/name: cve, app.kubernetes.io/instance: RELEASE-NAME}}}]
+
+- it: mounts in the scanner the claim of the grype DB that exists
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, persistence.existingClaim: grype-db}
+  templates: [scanner-deployment.yaml, pvc.yaml]
+  asserts:
+  - template: pvc.yaml
+    hasDocuments: {count: 0}
+  - template: scanner-deployment.yaml
+    contains: {path: spec.template.spec.volumes, content: {name: cache, persistentVolumeClaim: {claimName: grype-db}}}
+- it: refuses a scanner that would restart without a vulnerability DB
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, persistence.enabled: false}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "scanner.pod.enabled needs persistence.enabled"}
+- it: refuses a scanner for a demo, which scans nothing
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}, demo.enabled: true}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "scanner.pod.enabled with demo.enabled"}
+- it: refuses two scanners, the one of the chart and the one of extraEnv
+  set:
+    scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
+    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}]
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "remove them from extraEnv"}
+- it: refuses the token of another scanner too
+  set:
+    scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
+    extraEnv: [{name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/t/token}]
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "remove them from extraEnv"}
+- it: leaves a scanner of extraEnv alone when the chart deploys none
+  set:
+    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}, {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/t/token}]
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}}
+
+- it: gives the scanner no secret of the sessions nor of OpenID Connect
+  values: [../ci/oidc.yaml]
+  set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
+  templates: [scanner-deployment.yaml, deployment.yaml]
+  asserts:
+  - template: deployment.yaml
+    contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SESSION_KEY_FILE, value: /etc/paindash/session/keys}}
+  - template: scanner-deployment.yaml
+    equal:
+      path: "spec.template.spec.containers[0].env"
+      value:
+      - {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/paindash/scanner/token}
+      - {name: TMPDIR, value: /scratch}
+      - {name: HOME, value: /scratch}
+  - template: scanner-deployment.yaml
+    equal:
+      path: "spec.template.spec.containers[0].volumeMounts"
+      value:
+      - {name: scratch, mountPath: /scratch}
+      - {name: cache, mountPath: /var/cache/paindash}
+      - {name: scanner-token, mountPath: /etc/paindash/scanner, readOnly: true}
+  - template: scanner-deployment.yaml
+    equal:
+      path: spec.template.spec.volumes
+      value:
+      - {name: scratch, emptyDir: {sizeLimit: 10Gi}}
+      - {name: cache, persistentVolumeClaim: {claimName: RELEASE-NAME-paindash-cache}}
+      - {name: scanner-token, secret: {secretName: RELEASE-NAME-paindash-scanner-token, items: [{key: token, path: token}]}}
+- it: mounts in the scanner the pull secret and what its own values add
+  set:
+    registry.pullSecret: regcred
+    scanner.pod:
+      enabled: true
+      token: test-test-test-test-test-test-test
+      extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}]
+      extraVolumes: [{name: registry-ca, configMap: {name: registry-ca}}]
+      extraVolumeMounts: [{name: registry-ca, mountPath: /etc/paindash/ca, readOnly: true}]
+      podAnnotations: {example.com/a: b}
+      podLabels: {team: security}
+  template: scanner-deployment.yaml
+  asserts:
+  - equal:
+      path: "spec.template.spec.containers[0].volumeMounts"
+      value:
+      - {name: scratch, mountPath: /scratch}
+      - {name: cache, mountPath: /var/cache/paindash}
+      - {name: scanner-token, mountPath: /etc/paindash/scanner, readOnly: true}
+      - {name: pull-secret, mountPath: /etc/paindash/pull, readOnly: true}
+      - {name: registry-ca, mountPath: /etc/paindash/ca, readOnly: true}
+  - contains: {path: spec.template.spec.volumes, content: {name: registry-ca, configMap: {name: registry-ca}}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: HTTPS_PROXY, value: "http://proxy:3128"}}
+  - equal:
+      path: spec.template.metadata.annotations
+      value: {checksum/scanner-token: cf6e14db71c8e34e89ce31649ba65d09f73e1a5d65801dd6ea9f463d7f102786, example.com/a: b}
+  - equal:
+      path: spec.template.metadata.labels
+      value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME, team: security}
 
 - it: lets only paindash reach the scanner, whatever the other NetworkPolicy
   set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
