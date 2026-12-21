@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -69,6 +70,8 @@ func (p *Pomerium) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), p.policy.user(who, subjectOf("pomerium", cmp.Or(tok.Subject, claims.User, claims.Email)), claims.Groups))))
+		u := p.policy.user(who, subjectOf("pomerium", cmp.Or(tok.Subject, claims.User, claims.Email)), claims.Groups)
+		p.policy.Principals.Seen(r.Context(), u.Subject, p.policy.relevant(claims.Groups), time.Now())
+		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
 	})
 }

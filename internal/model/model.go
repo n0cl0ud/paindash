@@ -283,10 +283,23 @@ type User struct {
 	// CanEdit: may record and revoke exceptions (PAINDASH_EDITOR_GROUPS).
 	CanEdit bool `json:"canEdit"`
 	// Token: a script or an agent, with the API token of that user named
-	// TokenName. Claims: it may claim fix tasks.
-	Token     bool   `json:"-"`
-	TokenName string `json:"-"`
-	Claims    bool   `json:"-"`
+	// TokenName. TokenRole is the most that it does, TokenScope what it is
+	// limited to, and Claims that it may claim fix tasks (the role fixer).
+	Token      bool        `json:"-"`
+	TokenName  string      `json:"-"`
+	TokenRole  string      `json:"-"`
+	TokenScope *TokenScope `json:"-"`
+	Claims     bool        `json:"-"`
+}
+
+// TokenScope names what an API token is limited to, among what its owner
+// reads: with the patterns of the access policy, a literal or one that ends
+// with *. A dimension that is left out limits nothing.
+type TokenScope struct {
+	Envs       []string `json:"envs,omitempty"`
+	Clusters   []string `json:"clusters,omitempty"`
+	Namespaces []string `json:"namespaces,omitempty"`
+	Workloads  []string `json:"workloads,omitempty"` // namespace/name
 }
 
 // FixClaim tells who works on a fix task, the pull request to make in Repo. It
@@ -315,11 +328,18 @@ type APIToken struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  time.Time  `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
-	Claims     bool       `json:"claims"` // may claim fix tasks, besides reading
-	Mode       string     `json:"-"`      // PAINDASH_AUTH it was made with: worthless in another
-	Groups     []string   `json:"-"`      // of the owner when it was made
-	Account    string     `json:"-"`      // local: fingerprint of the account
-	Subject    string     `json:"-"`      // User.Subject of the owner
+	// Role is the most that it does, whatever its owner may: summary, reader
+	// or fixer. Scope is what it is limited to, nil for all that its owner reads.
+	Role   string      `json:"role"`
+	Scope  *TokenScope `json:"scope,omitempty"`
+	Claims bool        `json:"claims"` // Role is fixer: it may claim fix tasks
+	Mode   string      `json:"-"`      // PAINDASH_AUTH it was made with: worthless in another
+	// Groups of the owner as they were last read, at SeenAt: nil for the local
+	// accounts, whose file tells them at each use.
+	Groups  []string   `json:"-"`
+	SeenAt  *time.Time `json:"-"`
+	Account string     `json:"-"` // local: fingerprint of the account
+	Subject string     `json:"-"` // User.Subject of the owner
 }
 
 type Meta struct {

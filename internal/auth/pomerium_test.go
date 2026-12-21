@@ -25,7 +25,8 @@ func TestPomerium(t *testing.T) {
 		}
 		return c
 	}
-	p := NewPomerium(context.Background(), f.srv.URL+"/jwks", audience, issuer, Policy{Allowed: []string{"sec", "dev"}, Editors: []string{"sec"}}, testLog)
+	table := newTable(time.Now)
+	p := NewPomerium(context.Background(), f.srv.URL+"/jwks", audience, issuer, Policy{Allowed: []string{"sec", "dev"}, Editors: []string{"sec"}, Principals: NewPrincipals(table, testLog)}, testLog)
 	for name, tc := range map[string]struct {
 		assertion string
 		status    int
@@ -61,6 +62,21 @@ func TestPomerium(t *testing.T) {
 		if (u == nil) != (tc.user == nil) || u != nil && (u.Email != tc.user.Email || u.CanEdit != tc.user.CanEdit) {
 			t.Errorf("%s: user %+v, want %+v", name, u, tc.user)
 		}
+	}
+	// The groups of who got in are noted for their API tokens: the ones that the
+	// policy looks at, as the last assertion gave them, and of nobody else.
+	req := httptest.NewRequest(http.MethodGet, "/api/meta", nil)
+	req.Header.Set(header, f.sign(claims(map[string]any{"groups": []string{"dev", "hr", "staff"}})))
+	p.Middleware(echo).ServeHTTP(httptest.NewRecorder(), req)
+	if got := table.seen["pomerium|u-1"]; len(table.seen) != 1 || strings.Join(got.Groups, ",") != "dev" || time.Since(*got.SeenAt) > time.Minute {
+		t.Errorf("noted: %+v", table.seen)
+	}
+	writes := table.writes
+	for range 3 {
+		p.Middleware(echo).ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if table.writes != writes {
+		t.Errorf("%d writes for the same groups within a minute", table.writes-writes)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
@@ -40,6 +41,7 @@ const (
 type TokenStore interface {
 	AddToken(ctx context.Context, hash []byte, t model.APIToken) (model.APIToken, error)
 	// TokenByHash returns nil for an unknown or expired token, and notes its use.
+	// The token comes with the groups of its owner as they were last read.
 	TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, error)
 	CountTokens(ctx context.Context, subject string) (int, error)
 	// ReplaceTokens revokes the other tokens of the same user and name.
@@ -49,8 +51,14 @@ type TokenStore interface {
 // Tokens lets scripts and agents read /api/v1 in the name of a user, whatever
 // the way users sign in. A token reads nothing else: not even the rest of the
 // API, where exceptions and tokens are made. All it can write, when its owner
-// allowed it, is who works on a fix task.
+// allowed it, is who works on a fix task. It does what its owner may now, less
+// what its role and its scope leave out, never more.
 type Tokens struct {
+	// GroupsMaxAge is how old the groups of an owner can be: past it their
+	// tokens sleep, until the owner signs in again. Not for the local accounts,
+	// whose file tells the groups at each use.
+	GroupsMaxAge time.Duration
+
 	store    TokenStore
 	mode     string
 	policy   Policy
@@ -75,9 +83,14 @@ type pendingToken struct {
 
 // TokenRequest is what a user asks for.
 type TokenRequest struct {
-	Name   string
-	Days   int
-	Claims bool // may claim fix tasks
+	Name string
+	Days int
+	// Role is the most that the token does: summary, reader (the default) or
+	// fixer. Claims is how the clients of before ask for fixer.
+	Role   string
+	Claims bool
+	// Scope limits it to what it names, nil to what its owner reads.
+	Scope *model.TokenScope
 }
 
 // ErrToken is a refusal to show to the user.
@@ -88,7 +101,8 @@ func (e ErrToken) Error() string { return string(e) }
 // NewTokens returns the tokens of an authentication mode. sessions are the ones
 // of the oidc and local modes, nil with Pomerium.
 func NewTokens(store TokenStore, mode string, policy Policy, sessions *Sessions, log *slog.Logger) *Tokens {
-	return &Tokens{store: store, mode: mode, policy: policy, sessions: sessions, log: log, now: time.Now, lookups: make(chan struct{}, maxLookups), codes: map[[32]byte]pendingToken{}}
+	return &Tokens{GroupsMaxAge: DefaultGroupsMaxAge, store: store, mode: mode, policy: policy, sessions: sessions, log: log, now: time.Now,
+		lookups: make(chan struct{}, maxLookups), codes: map[[32]byte]pendingToken{}}
 }
 
 // Middleware serves the requests with a token, and leaves the others to the
@@ -104,11 +118,14 @@ func (t *Tokens) Middleware(next, users http.Handler) http.Handler {
 			users.ServeHTTP(w, r)
 			return
 		}
-		u, err := t.user(r.Context(), token)
+		u, asleep, err := t.user(r.Context(), token)
 		switch {
 		case err != nil:
 			t.log.Error("api token", "err", err)
 			refuse(w, http.StatusInternalServerError, "internal error")
+		case asleep:
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+			refuse(w, http.StatusUnauthorized, "this API token sleeps: its owner has not signed in to paindash for "+days(t.GroupsMaxAge)+", and wakes it up by signing in")
 		case u == nil:
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 			refuse(w, http.StatusUnauthorized, "unknown, expired or revoked API token")
@@ -140,37 +157,49 @@ func hashToken(token string) []byte {
 	return h[:]
 }
 
-// user returns the owner of a token, nil when it is not valid (anymore).
-func (t *Tokens) user(ctx context.Context, token string) (*model.User, error) {
+// days tells a duration as the users count it.
+func days(d time.Duration) string {
+	if d%(24*time.Hour) == 0 && d > 24*time.Hour {
+		return fmt.Sprintf("%d days", d/(24*time.Hour))
+	}
+	return d.String()
+}
+
+// user returns the owner of a token, nil when it is not valid (anymore), with
+// the groups that they have now. asleep: it is valid, and nobody read the
+// groups of its owner for too long.
+func (t *Tokens) user(ctx context.Context, token string) (u *model.User, asleep bool, err error) {
 	if len(token) != tokenLen {
-		return nil, nil
+		return nil, false, nil
 	}
 	// Anyone can send tokens: the pipeline and the users come first.
 	select {
 	case t.lookups <- struct{}{}:
 		defer func() { <-t.lookups }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	tok, err := t.store.TokenByHash(ctx, hashToken(token))
 	if err != nil || tok == nil || tok.Mode != t.mode {
-		return nil, err
+		return nil, false, err
 	}
 	groups := tok.Groups
 	if t.local() != nil {
 		// Removed, locked, or with a new password: its tokens die like its sessions.
 		acc, ok := t.local().account(tok.Owner)
 		if !ok || fingerprint(acc.hash) != tok.Account {
-			return nil, nil
+			return nil, false, nil
 		}
 		groups = acc.groups
+	} else if tok.SeenAt == nil || t.now().Sub(*tok.SeenAt) > t.GroupsMaxAge {
+		return nil, true, nil
 	}
 	if !t.policy.allows(groups) {
-		return nil, nil
+		return nil, false, nil
 	}
-	u := t.policy.user(tok.Owner, tok.Subject, groups)
-	u.Token, u.TokenName, u.Claims, u.CanEdit = true, tok.Name, tok.Claims, false
-	return u, nil
+	u = t.policy.user(tok.Owner, tok.Subject, groups)
+	u.Token, u.TokenName, u.TokenRole, u.TokenScope, u.Claims, u.CanEdit = true, tok.Name, tok.Role, tok.Scope, tok.Role == access.Fixer.String(), false
+	return u, false, nil
 }
 
 func (t *Tokens) local() *localLogin {
@@ -190,6 +219,19 @@ func (q *TokenRequest) check() error {
 	case q.Days < 1 || q.Days > MaxTokenDays:
 		return ErrToken(fmt.Sprintf("days: 1 to %d", MaxTokenDays))
 	}
+	if q.Role == "" {
+		q.Role = access.Reader.String()
+		if q.Claims {
+			q.Role = access.Fixer.String()
+		}
+	}
+	if q.Scope != nil && len(q.Scope.Envs)+len(q.Scope.Clusters)+len(q.Scope.Namespaces)+len(q.Scope.Workloads) == 0 {
+		q.Scope = nil
+	}
+	if _, err := access.Restrict(q.Role, access.SelectorOf(q.Scope)); err != nil {
+		return ErrToken(err.Error())
+	}
+	q.Claims = q.Role == access.Fixer.String()
 	return nil
 }
 
@@ -199,7 +241,11 @@ func (t *Tokens) Create(ctx context.Context, u model.User, q TokenRequest) (toke
 	if err = q.check(); err != nil {
 		return "", tok, err
 	}
-	tok = model.APIToken{Name: q.Name, Owner: u.Email, Subject: u.Subject, Claims: q.Claims, Mode: t.mode, Groups: t.policy.relevant(u.Groups), ExpiresAt: t.now().Add(time.Duration(q.Days) * 24 * time.Hour)}
+	// A token that would do more than its owner does would do it nowhere.
+	if level, _ := access.ParseLevel(q.Role); level > t.policy.Policy().For(u.Groups, nil).Max() {
+		return "", tok, ErrToken(fmt.Sprintf("role %s: yours is %s", q.Role, t.policy.Policy().For(u.Groups, nil).Max()))
+	}
+	tok = model.APIToken{Name: q.Name, Owner: u.Email, Subject: u.Subject, Role: q.Role, Scope: q.Scope, Claims: q.Claims, Mode: t.mode, ExpiresAt: t.now().Add(time.Duration(q.Days) * 24 * time.Hour)}
 	if t.local() != nil {
 		acc, ok := t.local().account(u.Email)
 		if !ok {
@@ -219,7 +265,7 @@ func (t *Tokens) Create(ctx context.Context, u model.User, q TokenRequest) (toke
 	if err != nil {
 		return "", tok, err
 	}
-	t.log.Info("api token created", "user", u.Email, "token", tok.ID, "name", q.Name, "claims", q.Claims, "expires", tok.ExpiresAt)
+	t.log.Info("api token created", "user", u.Email, "token", tok.ID, "name", q.Name, "role", q.Role, "scope", access.SelectorOf(q.Scope).String(), "expires", tok.ExpiresAt)
 	return token, tok, nil
 }
 

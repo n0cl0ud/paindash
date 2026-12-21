@@ -308,6 +308,11 @@ func (s *Store) Prune(ctx context.Context, retention time.Duration) (images int6
 		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days'`); err != nil {
 			return err
 		}
+		// Who has no token anymore: nothing reads their groups from here.
+		if _, err := tx.Exec(ctx, `DELETE FROM principals p WHERE NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.subject = p.subject)
+			AND p.seen_at < now() - interval '1 day'`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE expires_at < now()`); err != nil {
 			return err
 		}
@@ -1258,27 +1263,57 @@ func (s *Store) Secret(ctx context.Context, name string, size int) ([]byte, erro
 
 // ---- API tokens -------------------------------------------------------------
 
-const tokenCols = `id, name, owner, created_at, expires_at, last_used_at, claims, mode, groups, account, subject`
+// A token comes with what was last read of the groups of its owner.
+const (
+	tokenCols = `t.id, t.name, t.owner, t.created_at, t.expires_at, t.last_used_at, t.role, t.scope, t.mode, t.account, t.subject, p.groups, p.seen_at`
+	tokenFrom = ` FROM api_tokens t LEFT JOIN principals p ON p.subject = t.subject`
+)
 
 func scanToken(row pgx.CollectableRow) (model.APIToken, error) {
 	var t model.APIToken
-	err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Claims, &t.Mode, &t.Groups, &t.Account, &t.Subject)
-	return t, err
+	var scope []byte
+	if err := row.Scan(&t.ID, &t.Name, &t.Owner, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Role, &scope, &t.Mode, &t.Account, &t.Subject, &t.Groups, &t.SeenAt); err != nil {
+		return t, err
+	}
+	t.Claims = t.Role == "fixer"
+	if scope != nil {
+		t.Scope = &model.TokenScope{}
+		return t, json.Unmarshal(scope, t.Scope)
+	}
+	return t, nil
 }
 
 func (s *Store) AddToken(ctx context.Context, hash []byte, t model.APIToken) (model.APIToken, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO api_tokens (hash, name, owner, claims, mode, groups, account, subject, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+tokenCols, hash, t.Name, t.Owner, t.Claims, t.Mode, nonNil(t.Groups), t.Account, t.Subject, t.ExpiresAt)
+	var scope []byte
+	if t.Scope != nil {
+		var err error
+		if scope, err = json.Marshal(t.Scope); err != nil {
+			return t, err
+		}
+	}
+	rows, err := s.pool.Query(ctx, `WITH t AS (INSERT INTO api_tokens (hash, name, owner, role, scope, mode, account, subject, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *)
+		SELECT `+tokenCols+` FROM t LEFT JOIN principals p ON p.subject = t.subject`, hash, t.Name, t.Owner, t.Role, scope, t.Mode, t.Account, t.Subject, t.ExpiresAt)
 	if err != nil {
 		return t, err
 	}
 	return pgx.CollectExactlyOneRow(rows, scanToken)
 }
 
+// SeePrincipal notes the groups of a user as they were read at a time: the
+// ones that their API tokens have from then on. An older reading than the one
+// that is kept changes nothing.
+func (s *Store) SeePrincipal(ctx context.Context, subject string, groups []string, at time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO principals (subject, groups, seen_at) VALUES ($1, $2, $3)
+		ON CONFLICT (subject) DO UPDATE SET groups = excluded.groups, seen_at = excluded.seen_at
+		WHERE principals.seen_at <= excluded.seen_at`, subject, nonNil(groups), at)
+	return err
+}
+
 // TokenByHash returns a token that has not expired, nil when there is none, and
 // notes its use, to the minute.
 func (s *Store) TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens WHERE hash = $1 AND expires_at > now()`, hash)
+	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+tokenFrom+` WHERE t.hash = $1 AND t.expires_at > now()`, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -1310,7 +1345,7 @@ func (s *Store) ReplaceTokens(ctx context.Context, by model.APIToken) error {
 // Tokens lists the tokens of a user, or of everyone (""), the recently expired
 // ones included.
 func (s *Store) Tokens(ctx context.Context, subject string) ([]model.APIToken, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens WHERE $1::text IN ('', subject) ORDER BY owner, expires_at DESC, id DESC`, subject)
+	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+tokenFrom+` WHERE $1::text IN ('', t.subject) ORDER BY t.owner, t.expires_at DESC, t.id DESC`, subject)
 	if err != nil {
 		return nil, err
 	}

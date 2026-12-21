@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/n0cl0ud/paindash/internal/model"
 )
 
 // Provider gives the policy in force: a Source, or a File that is read again.
@@ -140,6 +142,18 @@ func (p *Policy) Describe() []string {
 		lines = append(lines, fmt.Sprintf("%s: %s: %s", b.name, who, strings.Join(what, "; ")))
 	}
 	return lines
+}
+
+// String tells a selector as the policy is told: "everything" when it leaves
+// nothing out.
+func (s Selector) String() string { return s.describe() }
+
+// SelectorOf is the selector of what an API token is limited to.
+func SelectorOf(scope *model.TokenScope) Selector {
+	if scope == nil {
+		return Selector{}
+	}
+	return Selector{Envs: scope.Envs, Clusters: scope.Clusters, Namespaces: scope.Namespaces, Workloads: scope.Workloads}
 }
 
 func (s Selector) describe() string {

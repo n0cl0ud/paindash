@@ -163,6 +163,10 @@ func (a *Sessions) current(r *http.Request) *model.User {
 	if !a.policy.allows(groups) {
 		return nil
 	}
+	if a.oidc != nil {
+		// Read from the identity provider when the session was opened.
+		a.policy.Principals.Seen(r.Context(), s.Subject, groups, time.Unix(s.SignedIn, 0))
+	}
 	return a.policy.user(s.Email, s.Subject, groups)
 }
 
@@ -184,7 +188,7 @@ func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd 
 		return
 	}
 	a.setCookie(w, sessionCookie, v, a.ttl)
-	a.log.Info("signed in", "user", s.Email)
+	a.log.Info("signed in", "user", s.Email, "bindings", strings.Join(a.policy.Policy().For(s.Groups, nil).Bindings(), ", "))
 	http.Redirect(w, r, rd, http.StatusSeeOther)
 }
 

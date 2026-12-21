@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,20 +33,24 @@ const teamsPolicy = `{"version": 1, "bindings": [
 // signed in.
 type site struct {
 	*testing.T
-	s   *Server
-	st  *store.Store
-	h   http.Handler
-	who model.User
-	at  time.Time
+	s      *Server
+	st     *store.Store
+	h      http.Handler
+	who    model.User
+	bearer string // an API token: the request is the one of a script, not of who
+	policy *access.Policy
+	at     time.Time
 }
 
-func newSite(t *testing.T) *site {
+func newSite(t *testing.T) *site { return newSiteWith(t, teamsPolicy) }
+
+func newSiteWith(t *testing.T, policy string) *site {
 	t.Helper()
-	p, warnings, err := access.Parse([]byte(teamsPolicy))
+	p, warnings, err := access.Parse([]byte(policy))
 	if err != nil || len(warnings) != 0 {
 		t.Fatal(err, warnings)
 	}
-	x := &site{T: t, st: storetest.Open(t), at: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}
+	x := &site{T: t, st: storetest.Open(t), policy: p, at: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}
 	x.s = testServer(nil)
 	x.s.Store, x.s.fixClaims = x.st, nil
 	x.s.Envs, x.s.Promotion, x.s.GitOpsRepo = []string{"prod", "dev"}, []string{"dev", "prod"}, "acme/gitops"
@@ -65,7 +70,21 @@ func newSite(t *testing.T) *site {
 // as signs somebody in, by their groups.
 func (x *site) as(groups ...string) {
 	name := strings.Join(groups, "+")
-	x.who = model.User{Email: name + "@example.com", Subject: "test|" + name, Groups: groups}
+	x.who, x.bearer = model.User{Email: name + "@example.com", Subject: "test|" + name, Groups: groups}, ""
+}
+
+// token makes an API token for who is signed in, as their browser does, and
+// notes their groups as a sign-in with an identity provider does.
+func (x *site) token(ask string) string {
+	x.Helper()
+	x.bearer = ""
+	x.must(x.st.SeePrincipal(context.Background(), x.who.Subject, x.who.Groups, time.Now()))
+	code, body := x.call(http.MethodPost, "/api/tokens", ask)
+	var made struct{ Token string }
+	if err := json.Unmarshal([]byte(body), &made); err != nil || code != http.StatusCreated || made.Token == "" {
+		x.Fatalf("a token with %s: %d %s", ask, code, body)
+	}
+	return made.Token
 }
 
 func (x *site) call(method, path, body string) (int, string) {
@@ -76,6 +95,9 @@ func (x *site) call(method, path, body string) (int, string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if x.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+x.bearer)
 	}
 	rec := httptest.NewRecorder()
 	x.h.ServeHTTP(rec, req)
@@ -501,5 +523,194 @@ func TestAccessStream(t *testing.T) {
 	x.as("stranger")
 	if res, err := http.Get(ts.URL + "/api/stream?env=prod"); err != nil || res.StatusCode != http.StatusForbidden {
 		t.Errorf("somebody with no binding listens: %v %v", res, err)
+	}
+}
+
+// An API token does what its owner may now, less what its role and its scope
+// leave out: limited to what a group reads, it is answered as that group is.
+func TestAccessTokens(t *testing.T) {
+	x := newSiteWith(t, strings.Replace(teamsPolicy, `"bindings": [`, `"bindings": [
+	{"name": "tokens", "groups": ["sec", "team-pay", "cto", "pay-prod"], "grant": ["tokens:create"]},`, 1))
+	x.s.Tokens = auth.NewTokens(x.st, "oidc", auth.Policy{Access: access.NewSource(x.policy)}, nil, x.s.Log)
+	x.h = x.s.Handler()
+	ctx := context.Background()
+	openssl := vuln("CVE-2099-0001", model.Critical, "openssl", "deb", "3.0.8", "3.0.9")
+	x.runs("prod", "prod-1", "pay", "api", "acme/pay-api:1.0", "sha256:payapi1", model.ExposureInternet, openssl,
+		notLinked(vuln("CVE-2099-0003", model.High, "golang.org/x/net", "go-module", "v0.10.0", "0.17.0"), "golang.org/x/net/html.Render"))
+	x.runs("dev", "dev-1", "pay", "api", "acme/pay-api:1.1-zzdev", "sha256:payapi11zzdev", model.ExposureNone)
+	x.runs("prod", "prod-1", "shop-zzb", "web", "acme/shop-zzb-web:2.0", "sha256:shopzzbweb2", model.ExposureInternet, openssl,
+		vuln("CVE-ZZB-0001", model.Critical, "shop-zzb-lib", "deb", "1.0", "1.1"))
+	_, err := x.st.AddException(ctx, model.Exception{VulnID: "CVE-ZZB-0001", Package: "shop-zzb-lib", Namespace: "shop-zzb", Justification: "inline_mitigations_already_exist",
+		Statement: "Behind the zzb firewall.", Author: "carol-zzb@example.com", ExpiresAt: time.Now().Add(30 * 24 * time.Hour)})
+	x.must(err)
+
+	gets := []string{"/api/v1/summary?env=prod", "/api/v1/summary?env=dev", "/api/v1/summary?env=prod&ns=shop-zzb", "/api/v1/findings?env=prod&include=not-linked,excepted", "/api/v1/findings?env=dev",
+		"/api/v1/workloads/prod-1/pay/Deployment/api", "/api/v1/workloads/prod-1/shop-zzb/Deployment/web", "/api/v1/workloads/dev-1/pay/Deployment/api",
+		"/api/v1/fix-tasks?env=prod", "/api/v1/fix-tasks?env=dev", "/api/v1/repos/acme/pay-api", "/api/v1/repos/acme/shop-zzb-web", "/api/v1/repos/acme/gitops"}
+	answers := func() string {
+		t.Helper()
+		var all strings.Builder
+		for i, path := range gets {
+			code, body := x.call(http.MethodGet, path, "")
+			fmt.Fprintf(&all, "%d: %d %s\n", i, code, body) // without the path: it names what is asked for
+		}
+		return all.String()
+	}
+	type v1Meta struct {
+		Envs   []model.EnvInfo
+		User   string
+		Access model.AccessInfo
+	}
+	meta := func() (m v1Meta) {
+		t.Helper()
+		code, body := x.call(http.MethodGet, "/api/v1/meta", "")
+		if err := json.Unmarshal([]byte(body), &m); err != nil || code != http.StatusOK {
+			t.Fatalf("meta: %d %s", code, body)
+		}
+		return m
+	}
+	x.as("pay-prod")
+	asPayProd := answers()
+	x.as("team-pay")
+	asTeamPay := answers()
+	x.as("sec")
+	asSecurity := answers()
+	if !strings.Contains(asSecurity, "zzb") || strings.Contains(asTeamPay, "zzb") || !strings.Contains(asTeamPay, "zzdev") || strings.Contains(asPayProd, "zzdev") {
+		t.Fatal("the groups do not read what they should")
+	}
+
+	// A token of security for the payments in prod: what the readers of pay in prod read.
+	const forPayProd = `{"name": "pay in prod", "days": 30, "role": "reader", "scope": {"envs": ["prod"], "namespaces": ["pay"]}}`
+	x.as("sec")
+	limited := x.token(forPayProd)
+	if x.bearer = limited; answers() != asPayProd {
+		t.Errorf("a token of security limited to pay in prod reads\n%s\nand the readers of pay in prod\n%s", answers(), asPayProd)
+	}
+	if m := meta(); m.Access.Role != "reader" || !m.Access.Restricted || m.Access.Tokens || len(m.Envs) != 1 || m.Envs[0].Name != "prod" || m.User != "sec@example.com" {
+		t.Errorf("its meta: %+v, envs %+v", m.Access, m.Envs)
+	}
+	// Without a scope: all that its owner reads, and nothing that its owner writes.
+	x.as("sec")
+	whole := x.token(`{"name": "everything", "days": 30}`)
+	if x.bearer = whole; answers() != asSecurity {
+		t.Error("a token of security without a scope does not read what security reads")
+	}
+	if m := meta(); m.Access.Role != "reader" || m.Access.Restricted || m.Access.Tokens {
+		t.Errorf("its meta: %+v", m.Access)
+	}
+	for _, write := range []string{"/api/exceptions", "/api/tokens", "/api/exceptions/1/revoke"} {
+		if code, body := x.call(http.MethodPost, write, `{}`); code != http.StatusForbidden || !strings.Contains(body, "an API token only reads") {
+			t.Errorf("a token posts to %s: %d %s", write, code, body)
+		}
+	}
+	// A scope gives nothing that its owner does not have: the team reads pay, whatever its token names.
+	x.as("team-pay")
+	wide := x.token(`{"name": "all of prod", "days": 30, "role": "fixer", "scope": {"namespaces": ["*"]}}`)
+	if x.bearer = wide; answers() != asTeamPay {
+		t.Errorf("a token of the team for every namespace reads\n%s\nand the team\n%s", answers(), asTeamPay)
+	}
+	// The numbers only, for a dashboard.
+	x.as("sec")
+	counts := x.token(`{"name": "wall", "days": 30, "role": "summary"}`)
+	x.bearer = counts
+	if code, body := x.call(http.MethodGet, "/api/v1/summary?env=prod", ""); code != http.StatusOK || !strings.Contains(body, `"workloads":2`) || !strings.Contains(body, `"excepted":1`) {
+		t.Errorf("a token for the numbers: %d %s", code, body)
+	}
+	for _, path := range []string{"/api/v1/findings?env=prod", "/api/v1/fix-tasks?env=prod", "/api/v1/workloads/prod-1/pay/Deployment/api", "/api/v1/summary?env=prod&ns=pay"} {
+		if code, body := x.call(http.MethodGet, path, ""); strings.Contains(body, "openssl") || strings.Contains(body, "CVE-") ||
+			code != http.StatusForbidden && !strings.Contains(path, "summary") || code == http.StatusForbidden && !strings.Contains(body, "it takes the role reader, and yours is summary") {
+			t.Errorf("a token for the numbers reads %s: %d %s", path, code, body)
+		}
+	}
+
+	// It claims the tasks that it reads when it is a fixer, and no other.
+	tasks := func() (ids []string) {
+		t.Helper()
+		var list struct{ Items []struct{ ID string } }
+		_, body := x.call(http.MethodGet, "/api/v1/fix-tasks?env=prod", "")
+		x.must(json.Unmarshal([]byte(body), &list))
+		for _, task := range list.Items {
+			ids = append(ids, task.ID)
+		}
+		return ids
+	}
+	x.as("sec")
+	all := tasks()
+	fixer := x.token(`{"name": "agent", "days": 30, "role": "fixer", "scope": {"namespaces": ["pay"]}}`)
+	x.bearer = fixer
+	mine := tasks()
+	if len(mine) == 0 || len(mine) >= len(all) {
+		t.Fatalf("the tasks of pay: %v among %v", mine, all)
+	}
+	for _, id := range all {
+		code, body := x.call(http.MethodPost, "/api/v1/fix-tasks/"+id+"/claim", `{}`)
+		_, unknown := x.call(http.MethodPost, "/api/v1/fix-tasks/fx_0000000000000000/claim", `{}`)
+		if slices.Contains(mine, id) != (code == http.StatusOK) || code != http.StatusOK && (code != http.StatusNotFound || body != unknown) {
+			t.Errorf("a fixer of pay claims %s: %d %s", id, code, body)
+		}
+	}
+	for _, id := range mine {
+		if code, body := x.call(http.MethodPost, "/api/v1/fix-tasks/"+id+"/release", `{}`); code != http.StatusOK {
+			t.Errorf("a fixer of pay releases %s: %d %s", id, code, body)
+		}
+	}
+	x.bearer = limited
+	if code, body := x.call(http.MethodPost, "/api/v1/fix-tasks/"+mine[0]+"/claim", `{}`); code != http.StatusForbidden || !strings.Contains(body, "may not claim fix tasks") {
+		t.Errorf("a reader claims: %d %s", code, body)
+	}
+
+	// What its owner may now: out of security and in the team, the tokens follow.
+	x.must(x.st.SeePrincipal(ctx, "test|sec", []string{"team-pay"}, time.Now().Add(time.Second)))
+	if x.bearer = whole; answers() != asTeamPay {
+		t.Errorf("the token of somebody who left security for the team reads\n%s\nand the team\n%s", answers(), asTeamPay)
+	}
+	if x.bearer = limited; answers() != asPayProd {
+		t.Error("the limited token of somebody who left security for the team does not read pay in prod anymore")
+	}
+	x.bearer = counts
+	if code, body := x.call(http.MethodGet, "/api/v1/summary?env=prod", ""); code != http.StatusOK || !strings.Contains(body, `"workloads":1`) || !strings.Contains(body, `"excepted":0`) {
+		t.Errorf("the numbers for a token of the team: %d %s", code, body)
+	}
+	x.must(x.st.SeePrincipal(ctx, "test|sec", []string{"hr"}, time.Now().Add(2*time.Second)))
+	for _, token := range []string{whole, limited, counts, fixer} {
+		x.bearer = token
+		if code, body := x.call(http.MethodGet, "/api/v1/meta", ""); code != http.StatusUnauthorized || strings.Contains(body, "prod") {
+			t.Errorf("a token of somebody who is in no group anymore: %d %s", code, body)
+		}
+	}
+
+	// What is asked for a token is checked, and listed with it.
+	x.as("sec")
+	for ask, want := range map[string]string{
+		`{"name": "a", "days": 1, "role": "editor"}`:                                        `role \"editor\": one of summary, reader, fixer`,
+		`{"name": "a", "days": 1, "role": "owner"}`:                                         `role \"owner\"`,
+		`{"name": "a", "days": 1, "scope": {"namespaces": ["pay ns"]}}`:                     `namespaces: \"pay ns\"`,
+		`{"name": "a", "days": 1, "scope": {"workloads": ["api"]}}`:                         `a workload is namespace/name`,
+		`{"name": "a", "days": 1, "scope": {"namespace": ["pay"]}}`:                         `unknown field`,
+		`{"name": "a", "days": 1, "scope": {"envs": ["` + strings.Repeat("e", 300) + `"]}}`: `envs: `,
+	} {
+		if code, body := x.call(http.MethodPost, "/api/tokens", ask); code != http.StatusBadRequest || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s, want %q", ask, code, body, want)
+		}
+	}
+	x.as("pay-prod")
+	if code, body := x.call(http.MethodPost, "/api/tokens", `{"name": "a", "days": 1, "claims": true}`); code != http.StatusBadRequest || !strings.Contains(body, "role fixer: yours is reader") {
+		t.Errorf("a reader asks for a token that claims: %d %s", code, body)
+	}
+	x.as("stranger")
+	if code, body := x.call(http.MethodPost, "/api/tokens", `{"name": "a", "days": 1}`); code != http.StatusForbidden {
+		t.Errorf("somebody without the grant: %d %s", code, body)
+	}
+	x.as("sec")
+	var listed struct{ Items []model.APIToken }
+	_, body := x.call(http.MethodGet, "/api/tokens", "")
+	x.must(json.Unmarshal([]byte(body), &listed))
+	told := map[string]string{}
+	for _, tok := range listed.Items {
+		told[tok.Name] = fmt.Sprintf("%s on %s, claims: %t", tok.Role, access.SelectorOf(tok.Scope), tok.Claims)
+	}
+	if want := map[string]string{"pay in prod": "reader on envs prod, in namespaces pay, claims: false", "everything": "reader on everything, claims: false",
+		"wall": "summary on everything, claims: false", "agent": "fixer on namespaces pay, claims: true"}; !reflect.DeepEqual(told, want) {
+		t.Errorf("listed as %v", told)
 	}
 }

@@ -64,7 +64,7 @@ func TestClaims(t *testing.T) {
 	const urgent = "env=prod&kind=bump&urgent=1"
 	task := v1List(t, h, urgent)[0]
 	image = task.Image
-	alice := model.User{Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on laptop", Claims: true}
+	alice := model.User{Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on laptop", TokenRole: "fixer", Claims: true}
 	bob, carol := model.User{Email: "bob", Subject: "s|bob"}, model.User{Email: "carol", Subject: "s|carol", Groups: []string{"sec"}, CanEdit: true}
 
 	if c := listed(urgent); c != nil {
@@ -81,7 +81,7 @@ func TestClaims(t *testing.T) {
 		t.Errorf("in the other scope: %+v", c)
 	}
 	// Somebody else, and another agent of the same user, have to pick another one.
-	for _, u := range []model.User{bob, carol, {Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on desktop", Claims: true}} {
+	for _, u := range []model.User{bob, carol, {Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on desktop", TokenRole: "fixer", Claims: true}} {
 		if code, a := post(u, task.ID+"/claim", "{}"); code != http.StatusConflict || a.Claim == nil || a.Claim.By != "alice" || a.Error == "" {
 			t.Errorf("%s: %d %+v", u.Email, code, a)
 		}
@@ -123,7 +123,8 @@ func TestClaims(t *testing.T) {
 		path, body string
 		want       int
 	}{
-		"a token that only reads": {model.User{Email: "alice", Subject: "s|alice", Token: true}, task.ID + "/claim", "{}", http.StatusForbidden},
+		"a token that only reads": {model.User{Email: "alice", Subject: "s|alice", Token: true, TokenRole: "reader"}, task.ID + "/claim", "{}", http.StatusForbidden},
+		"a token of no role":      {model.User{Email: "alice", Subject: "s|alice", Token: true, Claims: true}, task.ID + "/claim", "{}", http.StatusForbidden},
 		"nobody":                  {model.User{}, task.ID + "/claim", "{}", http.StatusUnauthorized},
 		"no such task":            {alice, "fx_0000000000000000/claim", "{}", http.StatusNotFound},
 		"unknown field":           {alice, task.ID + "/claim", `{"force": true}`, http.StatusBadRequest},

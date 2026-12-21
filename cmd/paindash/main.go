@@ -183,6 +183,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		// The links of the prompts: never from the Host of a request.
 		srv.PublicURL = cmp.Or(srv.PublicURL, "https://"+aud)
+		policy.Principals = auth.NewPrincipals(st, log) // the groups of each assertion, for the API tokens
 		p := auth.NewPomerium(ctx, jwks, aud, os.Getenv("PAINDASH_POMERIUM_ISSUER"), policy, log)
 		srv.Auth, srv.Tokens = p.Middleware, auth.NewTokens(st, mode, policy, nil, log)
 	case "oidc", "local":
@@ -200,6 +201,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		proxies, err := auth.ParseProxies(list(os.Getenv("PAINDASH_TRUSTED_PROXIES")))
 		if err != nil {
 			return fmt.Errorf("PAINDASH_TRUSTED_PROXIES: %w", err)
+		}
+		if mode == "oidc" {
+			policy.Principals = auth.NewPrincipals(st, log) // the groups of each sign-in, for the API tokens
 		}
 		sc := auth.SessionConfig{
 			Key: key, KeyFile: keyFile, Revocations: st, PublicURL: os.Getenv("PAINDASH_PUBLIC_URL"),
@@ -227,6 +231,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		srv.AuthDisabled = true
 	default:
 		return fmt.Errorf("PAINDASH_AUTH: unknown mode %q (pomerium, oidc, local or disabled)", mode)
+	}
+
+	if srv.Tokens != nil {
+		srv.Tokens.GroupsMaxAge = duration("PAINDASH_TOKEN_GROUPS_MAX_AGE", auth.DefaultGroupsMaxAge)
 	}
 
 	go hub.Run(ctx)
@@ -416,13 +424,13 @@ func tokenCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tOWNER\tNAME\tCREATED\tEXPIRES\tLAST USED")
+	fmt.Fprintln(tw, "ID\tOWNER\tNAME\tROLE\tLIMITED TO\tCREATED\tEXPIRES\tLAST USED")
 	for _, t := range tokens {
 		used := "never"
 		if t.LastUsedAt != nil {
 			used = t.LastUsedAt.UTC().Format(time.DateOnly)
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Owner, t.Name, t.CreatedAt.UTC().Format(time.DateOnly), t.ExpiresAt.UTC().Format(time.DateOnly), used)
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Owner, t.Name, t.Role, access.SelectorOf(t.Scope), t.CreatedAt.UTC().Format(time.DateOnly), t.ExpiresAt.UTC().Format(time.DateOnly), used)
 	}
 	return tw.Flush()
 }

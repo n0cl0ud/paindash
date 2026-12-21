@@ -162,7 +162,8 @@ func (f *fakeIdP) login(t *testing.T, b *browser, page string) *http.Response {
 
 func TestOIDCSignIn(t *testing.T) {
 	f := newFakeIdP(t)
-	a, b := oidcSite(t, f, Policy{Editors: []string{"sec"}}, "")
+	table := newTable(time.Now)
+	a, b := oidcSite(t, f, Policy{Editors: []string{"sec"}, Principals: NewPrincipals(table, testLog)}, "")
 	f.set(map[string]any{"email": "alice@example.com", "email_verified": true, "groups": []string{"dev", "sec"}})
 	res := f.login(t, b, "/vulns?env=prod")
 	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/vulns?env=prod" {
@@ -175,8 +176,17 @@ func TestOIDCSignIn(t *testing.T) {
 	if u == nil || u.Email != "alice@example.com" || !u.CanEdit || strings.Join(u.Groups, ",") != "sec" {
 		t.Errorf("user: %+v", u)
 	}
-	if s := opened(t, a, b); s.Method != methodOIDC || time.Since(time.Unix(s.SignedIn, 0)) > time.Minute {
+	s := opened(t, a, b)
+	if s.Method != methodOIDC || time.Since(time.Unix(s.SignedIn, 0)) > time.Minute {
 		t.Errorf("session: %+v", s)
+	}
+	// Its groups are noted for the API tokens of the user, as of the sign-in,
+	// once whatever the number of requests.
+	for range 3 {
+		b.user(t)
+	}
+	if got := table.seen[s.Subject]; s.Subject == "" || len(table.seen) != 1 || table.writes != 1 || strings.Join(got.Groups, ",") != "sec" || got.SeenAt.Unix() != s.SignedIn {
+		t.Errorf("noted: %+v after %d writes", table.seen, table.writes)
 	}
 	// Signed in: /auth/login goes straight back.
 	if res := b.do(http.MethodGet, "/auth/login?rd=%2Fworkloads", nil); res.Header.Get("Location") != "/workloads" {

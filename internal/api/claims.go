@@ -62,7 +62,7 @@ func (s *Server) claimant(w http.ResponseWriter, r *http.Request) (u model.User,
 	switch user := auth.UserFrom(r.Context()); {
 	case user == nil || user.Email == "":
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no identity"})
-	case user.Token && !user.Claims:
+	case user.Token && user.TokenRole != access.Fixer.String():
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this API token may not claim fix tasks: its owner did not allow it"})
 	default:
 		return *user, true

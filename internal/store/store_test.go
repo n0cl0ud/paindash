@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -637,7 +638,7 @@ func TestTokenStore(t *testing.T) {
 	ctx, st := context.Background(), storetest.Open(t)
 	add := func(hash, owner string, ttl time.Duration) model.APIToken {
 		t.Helper()
-		tok, err := st.AddToken(ctx, []byte(hash), model.APIToken{Name: hash, Owner: owner, Subject: "s|" + owner, Mode: "oidc", Groups: []string{"sec"}, Account: "f", ExpiresAt: time.Now().Add(ttl)})
+		tok, err := st.AddToken(ctx, []byte(hash), model.APIToken{Name: hash, Owner: owner, Subject: "s|" + owner, Mode: "oidc", Role: "reader", Account: "f", ExpiresAt: time.Now().Add(ttl)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -652,8 +653,37 @@ func TestTokenStore(t *testing.T) {
 	}
 
 	got, err := st.TokenByHash(ctx, []byte("a"))
-	if err != nil || got == nil || got.ID != a.ID || got.Owner != "alice" || got.Mode != "oidc" || got.Account != "f" || !slices.Equal(got.Groups, []string{"sec"}) || got.LastUsedAt != nil {
+	if err != nil || got == nil || got.ID != a.ID || got.Owner != "alice" || got.Mode != "oidc" || got.Account != "f" || got.Role != "reader" || got.Claims || got.Scope != nil ||
+		got.Groups != nil || got.SeenAt != nil || got.LastUsedAt != nil {
 		t.Fatalf("%+v %v", got, err)
+	}
+	// It comes with the groups of its owner as they were last read: an older
+	// reading changes nothing.
+	read := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	for _, tc := range []struct {
+		groups []string
+		at     time.Time
+		want   string
+	}{{[]string{"sec"}, read, "sec"}, {[]string{"old"}, read.Add(-time.Minute), "sec"}, {[]string{"dev", "sec"}, read.Add(time.Minute), "dev,sec"}, {nil, read.Add(2 * time.Minute), ""}} {
+		if err := st.SeePrincipal(ctx, "s|alice", tc.groups, tc.at); err != nil {
+			t.Fatal(err)
+		}
+		if got, err = st.TokenByHash(ctx, []byte("a")); err != nil || strings.Join(got.Groups, ",") != tc.want || got.SeenAt == nil || got.SeenAt.Before(read) {
+			t.Errorf("after %v were read at %s: %+v %v", tc.groups, tc.at.Sub(read), got, err)
+		}
+	}
+	if got, err = st.TokenByHash(ctx, []byte("c")); err != nil || got.SeenAt != nil {
+		t.Errorf("bob has the groups of alice: %+v %v", got, err)
+	}
+	// Its role, and what it is limited to.
+	limited, err := st.AddToken(ctx, []byte("limited"), model.APIToken{Name: "limited", Owner: "alice", Subject: "s|alice", Mode: "oidc", Role: "fixer",
+		Scope: &model.TokenScope{Envs: []string{"prod"}, Namespaces: []string{"pay", "shop-*"}}, ExpiresAt: time.Now().Add(time.Hour)})
+	if got, _ := st.TokenByHash(ctx, []byte("limited")); err != nil || got == nil || !got.Claims || got.Role != "fixer" || !reflect.DeepEqual(got.Scope, limited.Scope) ||
+		!slices.Equal(got.Scope.Namespaces, []string{"pay", "shop-*"}) || got.Scope.Clusters != nil || got.SeenAt == nil || limited.SeenAt == nil {
+		t.Errorf("%+v, added as %+v (%v)", got, limited, err)
+	}
+	if ok, err := st.RevokeToken(ctx, limited.ID, "s|alice"); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	if got, err = st.TokenByHash(ctx, []byte("a")); err != nil || got.LastUsedAt == nil {
 		t.Errorf("its use is not noted: %+v %v", got, err)
@@ -666,11 +696,26 @@ func TestTokenStore(t *testing.T) {
 	if n, err := st.CountTokens(ctx, "s|alice"); err != nil || n != 1 {
 		t.Errorf("%d tokens that work, %v", n, err)
 	}
+	// The groups of who has no token are forgotten after a day, the others kept.
+	for subject, age := range map[string]time.Duration{"s|gone": 25 * time.Hour, "s|new": time.Hour, "s|bob": 30 * 24 * time.Hour} {
+		if err := st.SeePrincipal(ctx, subject, []string{"sec"}, time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := st.Prune(ctx, time.Hour); err != nil { // the recently expired ones are still listed
 		t.Fatal(err)
 	}
 	if all, err := st.Tokens(ctx, ""); err != nil || len(all) != 3 {
 		t.Errorf("%+v %v", all, err)
+	}
+	for owner, kept := range map[string]bool{"gone": false, "new": true, "bob": true} {
+		tok := add("of "+owner, owner, time.Minute)
+		if (tok.SeenAt != nil) != kept {
+			t.Errorf("the groups of %s after the pruning: %+v", owner, tok)
+		}
+		if ok, err := st.RevokeToken(ctx, tok.ID, ""); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
 	}
 	again := add("a2", "alice", time.Hour)
 	again.Name = "a"

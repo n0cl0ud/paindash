@@ -29,6 +29,9 @@ type Policy struct {
 	Editors []string // groups that may record and revoke exceptions; empty: anyone allowed in
 	// Access, when there is a policy file, replaces the two lists.
 	Access access.Provider
+	// Principals, when set, notes the groups of the users as they are read,
+	// for their API tokens.
+	Principals *Principals
 }
 
 // Policy is the access policy in force.

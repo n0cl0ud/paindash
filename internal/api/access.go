@@ -117,10 +117,9 @@ func (s *Server) accessOf(r *http.Request) access.Access {
 	}
 	var token *access.Restriction
 	if u.Token {
-		token = &access.Restriction{Level: access.Reader}
-		if u.Claims {
-			token.Level = access.Fixer
-		}
+		// A role that is none anymore leaves it nothing.
+		level, _ := access.ParseLevel(u.TokenRole)
+		token = &access.Restriction{Level: min(level, access.Fixer), Selector: access.SelectorOf(u.TokenScope)}
 	}
 	return s.policy().For(u.Groups, token)
 }

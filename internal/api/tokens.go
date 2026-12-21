@@ -29,9 +29,13 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 type tokenInput struct {
-	Name   string `json:"name"`
-	Days   int    `json:"days"`
-	Claims bool   `json:"claims"` // may claim fix tasks
+	Name string `json:"name"`
+	Days int    `json:"days"`
+	// The most that it does: summary, reader or fixer. Claims asks for fixer,
+	// as the clients of before do.
+	Role   string            `json:"role"`
+	Claims bool              `json:"claims"`
+	Scope  *model.TokenScope `json:"scope"` // what it is limited to
 	// A client that waits on this computer (paindash-agent login).
 	Challenge string `json:"challenge"`
 	Callback  string `json:"callback"`
@@ -39,7 +43,7 @@ type tokenInput struct {
 }
 
 func (in tokenInput) request() auth.TokenRequest {
-	return auth.TokenRequest{Name: in.Name, Days: in.Days, Claims: in.Claims}
+	return auth.TokenRequest{Name: in.Name, Days: in.Days, Role: in.Role, Claims: in.Claims, Scope: in.Scope}
 }
 
 // tokenRequest reads a POST about tokens. Read-only users can have tokens too:

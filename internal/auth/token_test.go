@@ -13,14 +13,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
-// tokenTable is the store of the tokens, in memory.
+// tokenTable is the store of the tokens, in memory, with what was read of the
+// groups of their owners.
 type tokenTable struct {
-	rows map[string]model.APIToken
-	now  func() time.Time
-	err  error
+	rows   map[string]model.APIToken
+	seen   map[string]model.APIToken // by subject: Groups and SeenAt
+	writes int                       // of the groups
+	now    func() time.Time
+	err    error
+}
+
+func (s *tokenTable) SeePrincipal(_ context.Context, subject string, groups []string, at time.Time) error {
+	if s.writes++; s.err != nil {
+		return s.err
+	}
+	if was, ok := s.seen[subject]; !ok || !was.SeenAt.After(at) {
+		s.seen[subject] = model.APIToken{Groups: groups, SeenAt: &at}
+	}
+	return nil
 }
 
 func (s *tokenTable) AddToken(_ context.Context, hash []byte, t model.APIToken) (model.APIToken, error) {
@@ -34,6 +48,7 @@ func (s *tokenTable) TokenByHash(_ context.Context, hash []byte) (*model.APIToke
 	if !ok || s.err != nil || !s.now().Before(t.ExpiresAt) {
 		return nil, s.err
 	}
+	t.Groups, t.SeenAt = s.seen[t.Subject].Groups, s.seen[t.Subject].SeenAt
 	return &t, nil
 }
 
@@ -47,7 +62,7 @@ func (s *tokenTable) ReplaceTokens(_ context.Context, by model.APIToken) error {
 func (s *tokenTable) CountTokens(context.Context, string) (int, error) { return len(s.rows), s.err }
 
 func newTable(now func() time.Time) *tokenTable {
-	return &tokenTable{rows: map[string]model.APIToken{}, now: now}
+	return &tokenTable{rows: map[string]model.APIToken{}, seen: map[string]model.APIToken{}, now: now}
 }
 
 // call sends a request with a token, and returns the status and who was served.
@@ -199,7 +214,7 @@ func TestTokenRequests(t *testing.T) {
 		}
 	}
 	for i := range maxTokens {
-		if _, tok, err := tokens.Create(context.Background(), u, TokenRequest{Name: "ci", Days: 90}); err != nil || len(tok.Groups) != 1 {
+		if _, tok, err := tokens.Create(context.Background(), u, TokenRequest{Name: "ci", Days: 90}); err != nil || tok.Role != "reader" || tok.Groups != nil {
 			t.Fatalf("token %d: %+v %v", i, tok, err)
 		}
 	}
@@ -242,7 +257,8 @@ func TestTokenExchange(t *testing.T) {
 	if _, _, err := tokens.Exchange(ctx, authorize(), verifier); err != nil || len(table.rows) != 2 {
 		t.Errorf("%d tokens, %v", len(table.rows), err)
 	}
-	if got, _ := tokens.user(ctx, token); got != nil {
+	NewPrincipals(table, testLog).Seen(ctx, u.Subject, nil, clk.t) // its owner signed in
+	if got, _, _ := tokens.user(ctx, token); got != nil {
 		t.Error("the former token of the client still works")
 	}
 	code = authorize()
@@ -291,4 +307,150 @@ func TestTokenExchange(t *testing.T) {
 			t.Errorf("%s %s without identity: %d", tc.method, tc.path, status)
 		}
 	}
+}
+
+// A token is made with a role and, when its owner names some, with what it is
+// limited to: never an editor, never more than its owner.
+func TestTokenRoles(t *testing.T) {
+	p, _, err := access.Parse([]byte(`{"version": 1, "bindings": [
+		{"name": "security", "groups": ["sec"], "role": "editor"},
+		{"name": "payments", "groups": ["team-pay"], "role": "reader", "namespaces": ["pay"]},
+		{"name": "direction", "groups": ["cto"], "role": "summary"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := NewTokens(newTable(time.Now), "oidc", Policy{Access: access.NewSource(p)}, nil, testLog)
+	scope := func(namespaces ...string) *model.TokenScope { return &model.TokenScope{Namespaces: namespaces} }
+	for name, tc := range map[string]struct {
+		groups  string
+		ask     TokenRequest
+		role    string
+		scope   string
+		refused string
+	}{
+		"by default, a reader":             {"sec", TokenRequest{}, "reader", "everything", ""},
+		"claims, as before":                {"sec", TokenRequest{Claims: true}, "fixer", "everything", ""},
+		"a fixer":                          {"sec", TokenRequest{Role: "fixer"}, "fixer", "everything", ""},
+		"the role is what counts":          {"sec", TokenRequest{Role: "summary", Claims: true}, "summary", "everything", ""},
+		"for a namespace":                  {"sec", TokenRequest{Role: "reader", Scope: scope("pay", "shop-*")}, "reader", "namespaces pay, shop-*", ""},
+		"a scope that names nothing":       {"sec", TokenRequest{Scope: &model.TokenScope{}}, "reader", "everything", ""},
+		"every dimension":                  {"sec", TokenRequest{Scope: &model.TokenScope{Envs: []string{"prod"}, Clusters: []string{"eu-*"}, Workloads: []string{"pay/api"}}}, "reader", "envs prod, in clusters eu-*, in workloads pay/api", ""},
+		"never an editor":                  {"sec", TokenRequest{Role: "editor"}, "", "", `role "editor": one of summary, reader, fixer`},
+		"an unknown role":                  {"sec", TokenRequest{Role: "admin"}, "", "", `role "admin"`},
+		"a pattern that is none":           {"sec", TokenRequest{Scope: scope("pay", "shop/web")}, "", "", `namespaces: "shop/web": letters, digits`},
+		"a workload without its namespace": {"sec", TokenRequest{Scope: &model.TokenScope{Workloads: []string{"api"}}}, "", "", `workloads: "api": a workload is namespace/name`},
+		"more than its owner":              {"team-pay", TokenRequest{Role: "fixer"}, "", "", "role fixer: yours is reader"},
+		"claims, more than its owner":      {"cto", TokenRequest{Claims: true}, "", "", "role fixer: yours is summary"},
+		"a reader for who counts":          {"cto", TokenRequest{}, "", "", "role reader: yours is summary"},
+		"as much as its owner":             {"cto", TokenRequest{Role: "summary"}, "summary", "everything", ""},
+		"a reader of a part":               {"team-pay", TokenRequest{Scope: scope("pay")}, "reader", "namespaces pay", ""},
+	} {
+		tc.ask.Name, tc.ask.Days = "ci", 1
+		_, tok, err := tokens.Create(context.Background(), model.User{Email: "u@example.com", Subject: "idp|" + name, Groups: []string{tc.groups}}, tc.ask)
+		var refused ErrToken
+		switch {
+		case tc.refused != "":
+			if !errors.As(err, &refused) || !strings.Contains(err.Error(), tc.refused) {
+				t.Errorf("%s: %v, want %q", name, err, tc.refused)
+			}
+		case err != nil || tok.Role != tc.role || tok.Claims != (tc.role == "fixer") || access.SelectorOf(tok.Scope).String() != tc.scope:
+			t.Errorf("%s: %s on %s (claims: %t), %v", name, tok.Role, access.SelectorOf(tok.Scope), tok.Claims, err)
+		}
+	}
+	// The same for the token that a client asks for in the browser.
+	if _, err := tokens.Authorize(model.User{Subject: "idp|1", Groups: []string{"sec"}}, TokenRequest{Name: "agent", Days: 1, Role: "editor"}, "x"); err == nil || !strings.Contains(err.Error(), `role "editor"`) {
+		t.Errorf("an editor for a client: %v", err)
+	}
+}
+
+// With an identity provider, a token has the groups of its owner as they were
+// last read, and sleeps when that was too long ago.
+func TestTokenGroups(t *testing.T) {
+	p, _, err := access.Parse([]byte(`{"version": 1, "bindings": [
+		{"name": "security", "groups": ["sec"], "role": "editor"},
+		{"name": "payments", "groups": ["team-pay"], "role": "reader", "namespaces": ["pay"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := &clock{time.Now()}
+	table := newTable(clk.now)
+	policy := Policy{Access: access.NewSource(p), Principals: NewPrincipals(table, testLog)}
+	tokens := NewTokens(table, "oidc", policy, nil, testLog)
+	tokens.now = clk.now
+	h := tokens.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := UserFrom(r.Context())
+		fmt.Fprintf(w, "%s of %s: %s on %s, claims: %t, edits: %t", u.Email, strings.Join(u.Groups, "+"), u.TokenRole, access.SelectorOf(u.TokenScope), u.Claims, u.CanEdit)
+	}), http.NotFoundHandler())
+	ctx, alice := context.Background(), model.User{Email: "alice@example.com", Subject: "idp|1", Groups: []string{"sec"}, CanEdit: true}
+	token, _, err := tokens.Create(ctx, alice, TokenRequest{Name: "ci", Days: 90, Role: "fixer", Scope: &model.TokenScope{Namespaces: []string{"pay*"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(what string, status int, want string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		if h.ServeHTTP(rec, r); rec.Code != status || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %d %q", what, rec.Code, rec.Body.String(), status, want)
+		}
+	}
+	seen := func(groups ...string) { policy.Principals.Seen(ctx, alice.Subject, groups, clk.t) }
+	step("nobody read the groups of its owner", http.StatusUnauthorized, "this API token sleeps: its owner has not signed in to paindash for 7 days")
+	seen("sec")
+	step("its owner signed in", http.StatusOK, "alice@example.com of sec: fixer on namespaces pay*, claims: true, edits: false")
+	clk.t = clk.t.Add(DefaultGroupsMaxAge)
+	step("a week later, to the second", http.StatusOK, "alice@example.com of sec")
+	clk.t = clk.t.Add(time.Second)
+	step("more than a week later", http.StatusUnauthorized, "this API token sleeps")
+	seen("team-pay")
+	step("its owner signed in again, in another group", http.StatusOK, "alice@example.com of team-pay: fixer on namespaces pay*")
+	clk.t = clk.t.Add(time.Hour)
+	seen("hr")
+	step("its owner is in no group of the policy anymore", http.StatusUnauthorized, "unknown, expired or revoked API token")
+	clk.t = clk.t.Add(time.Hour)
+	seen("sec")
+	step("back", http.StatusOK, "alice@example.com of sec")
+	// How long the groups are good for is a setting.
+	tokens.GroupsMaxAge = 36 * time.Hour
+	clk.t = clk.t.Add(37 * time.Hour)
+	step("past another age", http.StatusUnauthorized, "has not signed in to paindash for 36h0m0s")
+	tokens.GroupsMaxAge = 30 * 24 * time.Hour
+	step("within a longer one", http.StatusOK, "alice@example.com of sec")
+}
+
+// The groups of a user are written when they change or after a minute, never
+// from an older reading, and again after a failure.
+func TestPrincipals(t *testing.T) {
+	table := newTable(time.Now)
+	p, ctx, at := NewPrincipals(table, testLog), context.Background(), time.Now()
+	for i, tc := range []struct {
+		subject string
+		groups  string
+		after   time.Duration
+		writes  int
+		kept    string // for alice
+	}{
+		{"alice", "a", 0, 1, "a"},
+		{"alice", "a", 0, 1, "a"},                // the same reading: a request of the same session
+		{"alice", "a", 30 * time.Second, 1, "a"}, // the same groups, a moment later
+		{"alice", "a", 61 * time.Second, 2, "a"},
+		{"alice", "b", 62 * time.Second, 3, "b"}, // other groups: at once
+		{"alice", "a", 0, 3, "b"},                // an older reading: a session of before
+		{"", "a", time.Hour, 3, "b"},             // nobody
+		{"bob", "a", 0, 4, "b"},
+	} {
+		p.Seen(ctx, tc.subject, []string{tc.groups}, at.Add(tc.after))
+		if got := strings.Join(table.seen["alice"].Groups, ","); table.writes != tc.writes || got != tc.kept {
+			t.Errorf("step %d: %d writes and %q kept, want %d and %q", i, table.writes, got, tc.writes, tc.kept)
+		}
+	}
+	table.err = errors.New("database unavailable")
+	p.Seen(ctx, "alice", []string{"c"}, at.Add(2*time.Minute))
+	table.err = nil
+	if p.Seen(ctx, "alice", []string{"c"}, at.Add(2*time.Minute)); table.writes != 6 || table.seen["alice"].Groups[0] != "c" {
+		t.Errorf("after a failure: %d writes, %v kept", table.writes, table.seen["alice"].Groups)
+	}
+	var none *Principals
+	none.Seen(ctx, "alice", nil, at) // local accounts: nothing to note
 }
