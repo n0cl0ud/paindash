@@ -48,6 +48,8 @@ var (
 		"Running containers left out of the inventory at the last sync: without a manifest digest, not an OCI reference, or of a registry that is not allowed.", []string{"reason"}, nil)
 	descOnHold = prometheus.NewDesc("paindash_scans_on_hold",
 		"1 while the scans wait for the vulnerability database or for a scanner that is away.", nil, nil)
+	descAccessValid = prometheus.NewDesc("paindash_access_file_valid",
+		"1 while the file of the access policy is one. 0: it is gone or invalid, and the previous policy stays in force.", nil, nil)
 	descClients = prometheus.NewDesc("paindash_stream_clients",
 		"Browsers connected to the live stream.", nil, nil)
 	descComputed = prometheus.NewDesc("paindash_metrics_computed_timestamp_seconds",
@@ -68,7 +70,7 @@ type collector struct {
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descOnHold, descClients, descComputed} {
+	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descOnHold, descAccessValid, descClients, descComputed} {
 		ch <- d
 	}
 }
@@ -120,6 +122,13 @@ func (c *collector) refresh(ctx context.Context) error {
 			onHold = 1
 		}
 		add(descOnHold, onHold)
+	}
+	if c.s.AccessValid != nil {
+		valid := 0.0
+		if c.s.AccessValid() {
+			valid = 1
+		}
+		add(descAccessValid, valid)
 	}
 	now := time.Now()
 	pending := map[string]bool{}

@@ -28,7 +28,7 @@ type Policy struct {
 	Allowed []string // groups allowed in; empty: any authenticated user
 	Editors []string // groups that may record and revoke exceptions; empty: anyone allowed in
 	// Access, when there is a policy file, replaces the two lists.
-	Access *access.Source
+	Access access.Provider
 }
 
 // Policy is the access policy in force.

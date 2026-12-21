@@ -47,9 +47,11 @@ type Server struct {
 	// Tokens let scripts read /api/v1, next to Auth (nil without it).
 	Tokens *auth.Tokens
 	// Policy is the access policy in force, the one that Auth lets people in
-	// with (nil: the one without any list of groups). It tells what each of
-	// them reads and does.
+	// with. It tells what each of them reads and does: without it, nothing.
 	Policy func() *access.Policy
+	// AccessValid tells whether the file of the policy is still one (nil: the
+	// policy comes from no file).
+	AccessValid func() bool
 	// AuthDisabled: anyone reaching the port is served, the UI says so.
 	AuthDisabled bool
 	// SignOut: Auth keeps its own session cookie (oidc, local), ended by

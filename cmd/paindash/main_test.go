@@ -303,3 +303,88 @@ func TestEnvNames(t *testing.T) {
 		}
 	}
 }
+
+// Who gets in comes from the policy file or from the lists of groups, never
+// from both, and a file that is no policy stops the start.
+func TestAccessPolicy(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(new(bytes.Buffer), nil))
+	file := filepath.Join(t.TempDir(), "access.json")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const valid = `{"version": 1, "bindings": [{"name": "payments", "groups": ["team-pay"], "role": "editor", "namespaces": ["pay"]}]}`
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		file string
+		want string // of the error, "": none
+	}{
+		"the lists of groups":                {map[string]string{"PAINDASH_ALLOWED_GROUPS": "staff", "PAINDASH_EDITOR_GROUPS": "sec"}, "", ""},
+		"nothing":                            {nil, "", ""},
+		"a policy file":                      {map[string]string{"PAINDASH_ACCESS_FILE": file, "PAINDASH_AUTH": "oidc"}, valid, ""},
+		"a policy file, with Pomerium":       {map[string]string{"PAINDASH_ACCESS_FILE": file}, valid, ""},
+		"a file and a list":                  {map[string]string{"PAINDASH_ACCESS_FILE": file, "PAINDASH_EDITOR_GROUPS": "sec"}, valid, "replaces PAINDASH_ALLOWED_GROUPS and PAINDASH_EDITOR_GROUPS"},
+		"a file without authentication":      {map[string]string{"PAINDASH_ACCESS_FILE": file, "PAINDASH_AUTH": "disabled"}, valid, "not with PAINDASH_AUTH=disabled"},
+		"a file that is no policy":           {map[string]string{"PAINDASH_ACCESS_FILE": file}, `{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "owner"}]}`, `PAINDASH_ACCESS_FILE: ` + file + `: binding 1 ("a"): role "owner"`},
+		"a file that is not there":           {map[string]string{"PAINDASH_ACCESS_FILE": file + ".none"}, valid, "PAINDASH_ACCESS_FILE: "},
+		"a file that lets everybody in, not": {map[string]string{"PAINDASH_ACCESS_FILE": file}, `{"version": 1, "bindings": []}`, "nobody would get in"},
+	} {
+		for _, v := range []string{"PAINDASH_ALLOWED_GROUPS", "PAINDASH_EDITOR_GROUPS", "PAINDASH_ACCESS_FILE", "PAINDASH_AUTH"} {
+			t.Setenv(v, tc.env[v])
+		}
+		write(tc.file)
+		policy, f, err := accessPolicy(log)
+		switch {
+		case tc.want != "":
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: %v, want %q", name, err, tc.want)
+			}
+		case err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tc.file != "":
+			if a := policy.Policy().For([]string{"team-pay"}, nil); f == nil || !f.Valid() || a.Level("prod", "eu-1", "pay", "api").String() != "editor" || a.Level("prod", "eu-1", "shop", "api").String() != "none" ||
+				policy.Policy().For([]string{"staff"}, nil).Enters() {
+				t.Errorf("%s: the bindings of the file are not in force", name)
+			}
+		default:
+			if f != nil || !policy.Policy().For(list(tc.env["PAINDASH_ALLOWED_GROUPS"]), nil).Enters() {
+				t.Errorf("%s: the lists of groups are not in force", name)
+			}
+		}
+	}
+
+	// The command reads the same file, without a database.
+	write(`{"version": 1, "bindings": [
+		{"name": "payments", "groups": ["team-pay"], "role": "editor", "namespaces": ["pay*"]},
+		{"name": "direction", "groups": ["cto"], "role": "summary"}]}`)
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := accessCommand(&out, args)
+		return out.String(), err
+	}
+	if out, err := run("check", file); err != nil || !strings.Contains(out, "payments: the groups team-pay: editor on namespaces pay*\n") ||
+		!strings.Contains(out, "direction: the groups cto: summary on everything\n") || !strings.Contains(out, `warning: binding "payments": namespaces: "pay*" also names`) {
+		t.Errorf("check: %v\n%s", err, out)
+	}
+	if out, err := run("explain", file, "team-pay,cto", "prod", "eu-1", "payroll/api"); err != nil || !strings.Contains(out, "bindings: payments, direction\n") ||
+		!strings.Contains(out, "highest role: editor\n") || !strings.Contains(out, "on prod/eu-1/payroll/api: editor\n") {
+		t.Errorf("explain: %v\n%s", err, out)
+	}
+	if out, err := run("explain", file, "nobody"); err != nil || !strings.Contains(out, "do not get in") {
+		t.Errorf("explain for nobody: %v\n%s", err, out)
+	}
+	write(`{"version": 2}`)
+	for _, args := range [][]string{{"check", file}, {"explain", file, "cto"}} {
+		if out, err := run(args...); err == nil || !strings.Contains(err.Error(), "version 2") || out != "" {
+			t.Errorf("%v on a file that is no policy: %v %q", args, err, out)
+		}
+	}
+	for _, args := range [][]string{nil, {"check"}, {"explain", file}, {"check", file, "more"}, {"explain", file, "cto", "prod"}, {"explain", file, "cto", "prod", "eu-1", "pay"}, {"show", file}} {
+		write(valid)
+		if _, err := run(args...); err == nil || !strings.Contains(err.Error(), "usage: paindash access") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}

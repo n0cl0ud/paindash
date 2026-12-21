@@ -6,6 +6,8 @@
 //	paindash hash-password   print the bcrypt hash of a password, for PAINDASH_USERS_FILE
 //	paindash token list      print the API tokens of every user
 //	paindash token revoke    revoke one by its id, or all those of a user by their name
+//	paindash access check    tell whether a file is an access policy, and what it says
+//	paindash access explain  tell what the members of some groups may do with it
 package main
 
 import (
@@ -31,6 +33,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/api"
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/dbauth"
@@ -66,6 +69,8 @@ func main() {
 		err = hashPassword()
 	case len(os.Args) > 1 && os.Args[1] == "token":
 		err = tokenCommand(ctx, os.Args[2:])
+	case len(os.Args) > 1 && os.Args[1] == "access":
+		err = accessCommand(os.Stdout, os.Args[2:])
 	case len(os.Args) > 1 && os.Args[1] == "scanner":
 		err = serveScanner(ctx, log)
 	default:
@@ -162,8 +167,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.UI = ui
 		}
 	}
-	policy := auth.Policy{Allowed: list(os.Getenv("PAINDASH_ALLOWED_GROUPS")), Editors: list(os.Getenv("PAINDASH_EDITOR_GROUPS"))}
-	srv.Policy = policy.Policy // what the ones who get in read and do, from the same lists
+	policy, accessFile, err := accessPolicy(log)
+	if err != nil {
+		return err
+	}
+	srv.Policy = policy.Policy // what the ones who get in read and do
+	if accessFile != nil {
+		srv.AccessValid = accessFile.Valid
+	}
 	switch mode := env("PAINDASH_AUTH", "pomerium"); mode {
 	case "pomerium":
 		jwks, aud := os.Getenv("PAINDASH_POMERIUM_JWKS_URL"), os.Getenv("PAINDASH_POMERIUM_AUDIENCE")
@@ -414,6 +425,73 @@ func tokenCommand(ctx context.Context, args []string) error {
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Owner, t.Name, t.CreatedAt.UTC().Format(time.DateOnly), t.ExpiresAt.UTC().Format(time.DateOnly), used)
 	}
 	return tw.Flush()
+}
+
+// accessPolicy returns who gets in and what they may do: the bindings of
+// PAINDASH_ACCESS_FILE, or the two lists of groups, never both. file is nil
+// without a policy file.
+func accessPolicy(log *slog.Logger) (policy auth.Policy, file *access.File, err error) {
+	policy = auth.Policy{Allowed: list(os.Getenv("PAINDASH_ALLOWED_GROUPS")), Editors: list(os.Getenv("PAINDASH_EDITOR_GROUPS"))}
+	path := os.Getenv("PAINDASH_ACCESS_FILE")
+	switch {
+	case path == "":
+		return policy, nil, nil
+	case len(policy.Allowed)+len(policy.Editors) > 0:
+		return policy, nil, errors.New("PAINDASH_ACCESS_FILE replaces PAINDASH_ALLOWED_GROUPS and PAINDASH_EDITOR_GROUPS: remove them, and give their groups a binding in the file")
+	case env("PAINDASH_AUTH", "pomerium") == "disabled":
+		return policy, nil, errors.New("PAINDASH_ACCESS_FILE needs to know who asks: not with PAINDASH_AUTH=disabled")
+	}
+	if file, err = access.FromFile(path, log.Info, log.Warn); err != nil {
+		return policy, nil, fmt.Errorf("PAINDASH_ACCESS_FILE: %w", err)
+	}
+	log.Info("access policy", "file", path, "bindings", len(file.Policy().Describe()))
+	return auth.Policy{Access: file}, file, nil
+}
+
+// accessCommand checks a policy file, or explains what it gives to some
+// groups, without a database: for the pipeline of the repository that holds it.
+//
+//	paindash access check FILE
+//	paindash access explain FILE GROUP[,GROUP...] [ENV CLUSTER NAMESPACE/WORKLOAD]
+func accessCommand(out io.Writer, args []string) error {
+	usage := errors.New("usage: paindash access check FILE | paindash access explain FILE GROUP[,GROUP...] [ENV CLUSTER NAMESPACE/WORKLOAD]")
+	if len(args) < 2 {
+		return usage
+	}
+	data, err := os.ReadFile(args[1])
+	if err != nil {
+		return err
+	}
+	p, warnings, err := access.Parse(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", args[1], err)
+	}
+	switch {
+	case args[0] == "check" && len(args) == 2:
+		for _, line := range p.Describe() {
+			fmt.Fprintln(out, line)
+		}
+		for _, w := range warnings {
+			fmt.Fprintln(out, "warning:", w)
+		}
+		return nil
+	case args[0] == "explain" && (len(args) == 3 || len(args) == 6):
+		var env, cluster, namespace, workload string
+		if len(args) == 6 {
+			var found bool
+			if env, cluster = args[3], args[4]; true {
+				namespace, workload, found = strings.Cut(args[5], "/")
+			}
+			if !found || namespace == "" || workload == "" {
+				return usage
+			}
+		}
+		for _, line := range p.Explain(list(args[2]), env, cluster, namespace, workload) {
+			fmt.Fprintln(out, line)
+		}
+		return nil
+	}
+	return usage
 }
 
 // scannerFor returns the scanner of this paindash and its matching rules:
