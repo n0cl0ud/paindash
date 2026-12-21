@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AffectedContainer, Finding } from "../api/types";
-import { withEnv } from "./env";
+import { atLeast, withEnv } from "./env";
 import { daysLeft, exceptionScope, highestVersion } from "./exceptions";
 import { findingKey, fixable, isPriority, mergeFindings, promotionEnvs, todoFindings, uniqueWorkloads, versionsByTarget, workloadPath } from "./findings";
 import { ordinal, pct, plural, relTime, shortDigest } from "./format";
 import { inScope, parseScope, scopeKey, scopeLabel } from "./scope";
+import { describeTokenScope, NO_SCOPE_TEXT, parseTokenScope, tokenRolesOf } from "./tokens";
 
 const container = (namespace: string, name: string, over: Partial<AffectedContainer> = {}): AffectedContainer => ({
   cluster: "prod-1",
@@ -164,5 +165,35 @@ describe("format", () => {
     expect(plural(1, "row")).toBe("1 row");
     expect(plural(1200, "vulnerability", "vulnerabilities")).toBe("1,200 vulnerabilities");
     expect(shortDigest("sha256:0123456789abcdef")).toBe("0123456789ab");
+  });
+});
+
+describe("access", () => {
+  const access = (role: "none" | "summary" | "reader" | "fixer" | "editor") =>
+    ({ role, restricted: false, tokens: true, tokensAdmin: false, exceptions: "" }) as const;
+
+  it("orders the roles", () => {
+    expect(atLeast(access("summary"), "reader")).toBe(false);
+    expect(atLeast(access("reader"), "reader")).toBe(true);
+    expect(atLeast(access("fixer"), "reader")).toBe(true);
+    expect(atLeast(access("fixer"), "editor")).toBe(false);
+    expect(atLeast(access("none"), "summary")).toBe(false);
+  });
+
+  it("gives a token the roles of its owner at most, and never editor", () => {
+    expect(tokenRolesOf("editor")).toEqual(["summary", "reader", "fixer"]);
+    expect(tokenRolesOf("fixer")).toEqual(["summary", "reader", "fixer"]);
+    expect(tokenRolesOf("reader")).toEqual(["summary", "reader"]);
+    expect(tokenRolesOf("summary")).toEqual(["summary"]);
+    expect(tokenRolesOf("none")).toEqual([]);
+  });
+
+  it("reads the scope of a token as it is typed", () => {
+    expect(parseTokenScope(NO_SCOPE_TEXT)).toBeUndefined();
+    expect(parseTokenScope({ ...NO_SCOPE_TEXT, namespaces: " , " })).toBeUndefined();
+    const scope = parseTokenScope({ envs: "prod", clusters: "", namespaces: "pay, pay-*  pay", workloads: "shop/checkout,\nshop/web" });
+    expect(scope).toEqual({ envs: ["prod"], namespaces: ["pay", "pay-*"], workloads: ["shop/checkout", "shop/web"] });
+    expect(describeTokenScope(scope)).toBe("envs prod · namespaces pay, pay-* · workloads shop/checkout, shop/web");
+    expect(describeTokenScope(undefined)).toBe("");
   });
 });

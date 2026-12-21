@@ -8,16 +8,27 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
+// listTokens lists the tokens of the caller, or with ?all=1 the ones of
+// everybody, for who is granted their administration.
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.identity(w, r)
 	if !ok {
 		return
 	}
-	items, err := s.Store.Tokens(r.Context(), u.Subject)
+	subject := u.Subject
+	if r.URL.Query().Get("all") == "1" {
+		if !callerOf(r).access.Grants(access.TokensAdmin) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed: it takes the grant " + access.TokensAdmin})
+			return
+		}
+		subject = "" // of everybody
+	}
+	items, err := s.Store.Tokens(r.Context(), subject)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -156,14 +167,19 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, errors.New("invalid id"))
 		return
 	}
-	found, err := s.Store.RevokeToken(r.Context(), id, u.Subject)
+	// Its own, or with the grant the one of anybody: somebody who left.
+	subject, admin := u.Subject, callerOf(r).access.Grants(access.TokensAdmin)
+	if admin {
+		subject = ""
+	}
+	found, err := s.Store.RevokeToken(r.Context(), id, subject)
 	switch {
 	case err != nil:
 		s.fail(w, err)
 	case !found:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such token"})
 	default:
-		s.Log.Info("api token revoked", "user", u.Email, "token", id)
+		s.Log.Info("api token revoked", "user", u.Email, "token", id, "admin", admin)
 		writeJSON(w, http.StatusOK, map[string]any{"id": id})
 	}
 }

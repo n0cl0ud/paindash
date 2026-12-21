@@ -43,9 +43,9 @@ function StateBadge({ e, now }: { e: Exception; now: number }) {
 }
 
 function Revoke({ e }: { e: Exception }) {
-  const { canEdit } = useEnv();
   const qc = useQueryClient();
-  if (e.state === "expired" || e.state === "revoked" || !canEdit) return null;
+  // Editable: the ones that the access of the caller reaches, as the server tells.
+  if (e.state === "expired" || e.state === "revoked" || !e.editable) return null;
   return (
     <ConfirmAction
       label="Revoke"

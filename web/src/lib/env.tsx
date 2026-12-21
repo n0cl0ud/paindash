@@ -1,6 +1,6 @@
 import { createContext, use } from "react";
 import type { LiveStatus } from "../api/stream";
-import type { EnvInfo } from "../api/types";
+import type { AccessInfo, EnvInfo } from "../api/types";
 import type { Scope } from "./scope";
 
 export interface EnvCtx {
@@ -18,8 +18,16 @@ export interface EnvCtx {
   live: LiveStatus;
   /** Meta.exposureAvailable: when false, no exposure badge, scope or KPI is shown. */
   exposureAvailable: boolean;
-  /** Meta.user.canEdit (true without authentication): exceptions can be recorded and revoked. */
+  /** Some exceptions can be recorded and revoked: Meta.access.exceptions is not "". */
   canEdit: boolean;
+  /** Meta.access: what the caller may do. The server enforces it, the UI leaves out what it would refuse. */
+  access: AccessInfo;
+}
+
+/** The role is at least that one. */
+export function atLeast(access: AccessInfo, role: Exclude<AccessInfo["role"], "none">): boolean {
+  const order = ["none", "summary", "reader", "fixer", "editor"];
+  return order.indexOf(access.role) >= order.indexOf(role);
 }
 
 export const EnvContext = createContext<EnvCtx | null>(null);

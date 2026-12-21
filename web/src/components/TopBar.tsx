@@ -4,7 +4,7 @@ import { queries, TODO_FIXABLE, TODO_KEV } from "../api/client";
 import type { LiveStatus } from "../api/stream";
 import type { Meta } from "../api/types";
 import { cx } from "../lib/cx";
-import { useEnv } from "../lib/env";
+import { atLeast, useEnv } from "../lib/env";
 import { todoFindings } from "../lib/findings";
 import { absDate, ageMs, plural, relTime, useNow } from "../lib/format";
 import { Icon } from "./Icon";
@@ -142,7 +142,8 @@ export function TopBar({
   onEnvChange: (env: string) => void;
   onEnvHover: (env: string) => void;
 }) {
-  const { href } = useEnv();
+  const { href, access, canEdit } = useEnv();
+  const reads = atLeast(access, "reader");
   const tab = ({ isActive }: { isActive: boolean }) =>
     cx(
       "-mb-px inline-flex items-center border-b-2 px-1 pb-2.5 text-sm font-medium whitespace-nowrap",
@@ -179,7 +180,7 @@ export function TopBar({
               <Icon name="alert" className="size-3" /> No auth
             </span>
           )}
-          <ExpiringExceptions />
+          {reads && <ExpiringExceptions />}
           <LivePill status={live} />
           <DbFreshness vulnDb={meta.vulnDb} />
           {meta.user?.email && (
@@ -187,13 +188,35 @@ export function TopBar({
               {meta.user.email}
             </span>
           )}
-          {meta.user && !meta.user.canEdit && (
+          {meta.user && access.restricted && (
+            <span
+              className="rounded border border-accent/50 bg-accent-fill/10 px-1.5 py-0.5 text-xs font-medium text-accent"
+              title="You see the part of what runs that your groups are given: every number here is the one of that part"
+            >
+              Partial view
+            </span>
+          )}
+          {meta.user && !reads ? (
             <span
               className="rounded border border-line px-1.5 py-0.5 text-xs text-muted"
-              title="You can read everything, but recording and revoking exceptions is left to editors"
+              title="Your role reads the numbers of each environment, not the vulnerabilities nor the workloads behind them"
             >
-              Read-only
+              Numbers only
             </span>
+          ) : (
+            meta.user &&
+            !canEdit && (
+              <span
+                className="rounded border border-line px-1.5 py-0.5 text-xs text-muted"
+                title={
+                  atLeast(access, "fixer")
+                    ? "You read and reserve fix tasks; recording and revoking exceptions is left to editors"
+                    : "You read, and change nothing: fix tasks are reserved by fixers, exceptions recorded by editors"
+                }
+              >
+                Read-only
+              </span>
+            )
           )}
           {meta.user && (
             <NavLink
@@ -217,19 +240,30 @@ export function TopBar({
       {/* pb-px holds the tabs' -mb-px inside the scroll box (else it scrolls
           vertically by 1px); -mb-px lays the active tab over the header border. */}
       <nav className="mx-auto -mb-px flex max-w-[1600px] gap-5 overflow-x-auto overflow-y-hidden px-4 pb-px sm:px-6" aria-label="Views">
-        <NavLink to={href("/")} end className={tab}>
-          To fix
-          <TodoCount />
-        </NavLink>
-        <NavLink to={href("/workloads")} className={tab}>
-          Workloads
-        </NavLink>
-        <NavLink to={href("/vulns")} className={tab}>
-          All vulnerabilities
-        </NavLink>
-        <NavLink to={href("/exceptions")} className={tab}>
-          Exceptions
-        </NavLink>
+        {reads ? (
+          <>
+            <NavLink to={href("/")} end className={tab}>
+              To fix
+              <TodoCount />
+            </NavLink>
+            <NavLink to={href("/workloads")} className={tab}>
+              Workloads
+            </NavLink>
+            <NavLink to={href("/vulns")} className={tab}>
+              All vulnerabilities
+            </NavLink>
+            <NavLink to={href("/exceptions")} className={tab}>
+              Exceptions
+            </NavLink>
+            <NavLink to={href("/overview")} className={tab}>
+              Environments
+            </NavLink>
+          </>
+        ) : (
+          <NavLink to={href("/")} end className={tab}>
+            Environments
+          </NavLink>
+        )}
       </nav>
     </header>
   );

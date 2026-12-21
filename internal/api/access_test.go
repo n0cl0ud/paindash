@@ -550,7 +550,8 @@ func TestAccessStream(t *testing.T) {
 // leave out: limited to what a group reads, it is answered as that group is.
 func TestAccessTokens(t *testing.T) {
 	x := newSiteWith(t, strings.Replace(teamsPolicy, `"bindings": [`, `"bindings": [
-	{"name": "tokens", "groups": ["sec", "team-pay", "cto", "pay-prod"], "grant": ["tokens:create"]},`, 1))
+	{"name": "tokens", "groups": ["sec", "team-pay", "cto", "pay-prod"], "grant": ["tokens:create"]},
+	{"name": "administration of the tokens", "groups": ["sec"], "grant": ["tokens:admin"]},`, 1))
 	x.s.Tokens = auth.NewTokens(x.st, "oidc", auth.Policy{Access: access.NewSource(x.policy)}, nil, x.s.Log)
 	x.h = x.s.Handler()
 	ctx := context.Background()
@@ -677,6 +678,49 @@ func TestAccessTokens(t *testing.T) {
 	x.bearer = limited
 	if code, body := x.call(http.MethodPost, "/api/v1/fix-tasks/"+mine[0]+"/claim", `{}`); code != http.StatusForbidden || !strings.Contains(body, "may not claim fix tasks") {
 		t.Errorf("a reader claims: %d %s", code, body)
+	}
+
+	// Who is granted their administration lists the tokens of everybody and
+	// revokes any; the others, their own.
+	owners := func(path string) (code int, names []string, ids map[string]int64) {
+		t.Helper()
+		var list struct{ Items []model.APIToken }
+		code, body := x.call(http.MethodGet, path, "")
+		_ = json.Unmarshal([]byte(body), &list)
+		ids = map[string]int64{}
+		for _, tok := range list.Items {
+			names, ids[tok.Name] = append(names, tok.Owner+": "+tok.Name), tok.ID
+		}
+		slices.Sort(names)
+		return code, names, ids
+	}
+	x.as("team-pay")
+	if code, names, _ := owners("/api/tokens"); code != http.StatusOK || !slices.Equal(names, []string{"team-pay@example.com: all of prod"}) {
+		t.Errorf("the team lists %d %v", code, names)
+	}
+	if code, names, _ := owners("/api/tokens?all=1"); code != http.StatusForbidden || names != nil {
+		t.Errorf("the team lists the tokens of everybody: %d %v", code, names)
+	}
+	x.as("sec")
+	_, _, ofAll := owners("/api/tokens?all=1")
+	if _, names, _ := owners("/api/tokens"); len(names) != 4 || len(ofAll) != 5 || ofAll["all of prod"] == 0 {
+		t.Errorf("security lists %v, and of everybody %v", names, ofAll)
+	}
+	x.as("team-pay")
+	if code, body := x.call(http.MethodPost, fmt.Sprintf("/api/tokens/%d/revoke", ofAll["wall"]), `{}`); code != http.StatusNotFound {
+		t.Errorf("the team revokes a token of security: %d %s", code, body)
+	}
+	x.as("sec")
+	if code, body := x.call(http.MethodPost, fmt.Sprintf("/api/tokens/%d/revoke", ofAll["all of prod"]), `{}`); code != http.StatusOK {
+		t.Errorf("security revokes a token of the team: %d %s", code, body)
+	}
+	x.bearer = wide
+	if code, body := x.call(http.MethodGet, "/api/v1/meta", ""); code != http.StatusUnauthorized {
+		t.Errorf("a revoked token: %d %s", code, body)
+	}
+	x.as("sec")
+	if _, body := x.call(http.MethodGet, "/api/meta", ""); !strings.Contains(body, `"tokensAdmin":true`) {
+		t.Errorf("the meta of security: %s", body)
 	}
 
 	// What its owner may now: out of security and in the team, the tokens follow.

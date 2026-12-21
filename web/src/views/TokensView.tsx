@@ -2,13 +2,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { api, ApiError, holdReload, queries } from "../api/client";
-import type { ApiToken, ClientRequest, NewApiToken } from "../api/types";
+import type { ApiToken, ClientRequest, NewApiToken, TokenRole } from "../api/types";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { COPY_BLOCKED, CopyButton, useCopy } from "../components/CopyButton";
 import { Icon } from "../components/Icon";
 import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States";
+import { Toggle } from "../components/Toggle";
 import { cx } from "../lib/cx";
+import { useEnv } from "../lib/env";
 import { absDate, day, relTime, useNow } from "../lib/format";
+import {
+  describeTokenScope,
+  NO_SCOPE_TEXT,
+  parseTokenScope,
+  SCOPE_DIMENSIONS,
+  TOKEN_ROLES,
+  tokenRolesOf,
+  type ScopeText,
+} from "../lib/tokens";
 
 const DAYS = [7, 30, 90];
 
@@ -56,24 +67,74 @@ function Created({ token, onDone }: { token: NewApiToken; onDone: () => void }) 
   );
 }
 
-function Claims({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+/** The most that the token does: never more than its owner, whose roles these are. */
+function RoleChoice({ role, onChange }: { role: TokenRole; onChange: (r: TokenRole) => void }) {
+  const allowed = tokenRolesOf(useEnv().access.role);
   return (
-    <label className="inline-flex items-center gap-2 py-1 text-sm text-ink-2">
-      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="size-3.5 accent-accent-fill" />
-      May reserve fix tasks
-    </label>
+    <div className="inline-flex rounded-lg border border-line bg-page p-0.5 text-sm" role="group" aria-label="What it does">
+      {TOKEN_ROLES.filter((r) => allowed.includes(r.role)).map((r) => (
+        <button
+          key={r.role}
+          type="button"
+          title={r.hint}
+          aria-pressed={role === r.role}
+          onClick={() => onChange(r.role)}
+          className={cx("rounded-md px-3 py-0.5 font-medium", role === r.role ? "bg-ink text-page" : "text-ink-2 hover:text-ink")}
+        >
+          {r.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What the token is limited to, among what its owner reads. */
+function ScopeFields({ value, onChange }: { value: ScopeText; onChange: (v: ScopeText) => void }) {
+  const id = useId();
+  const limited = parseTokenScope(value) !== undefined;
+  return (
+    <details className="w-full text-sm" open={limited || undefined}>
+      <summary className="cursor-pointer text-ink-2 hover:text-ink">
+        Limit it to a part of what you read{limited && <span className="ml-1.5 text-xs font-medium text-accent">limited</span>}
+      </summary>
+      <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {SCOPE_DIMENSIONS.map((d) => (
+          <div key={d.key}>
+            <label htmlFor={`${id}-${d.key}`} className="mb-1 block text-xs font-medium text-muted">
+              {d.label}
+            </label>
+            <input
+              id={`${id}-${d.key}`}
+              value={value[d.key]}
+              onChange={(e) => onChange({ ...value, [d.key]: e.target.value })}
+              placeholder={d.placeholder}
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full rounded-lg border border-line bg-page px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-muted focus:border-accent-fill focus:outline-none"
+            />
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Names separated by commas, with * for any run of characters; a workload is namespace/name. An empty field limits
+        nothing. The token never reads more than you do.
+      </p>
+    </details>
   );
 }
 
 function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
   const id = useId();
+  const allowed = tokenRolesOf(useEnv().access.role);
   const [name, setName] = useState("");
   const [days, setDays] = useState(30);
-  const [claims, setClaims] = useState(false);
+  const [role, setRole] = useState<TokenRole>(allowed.includes("reader") ? "reader" : "summary");
+  const [scope, setScope] = useState(NO_SCOPE_TEXT);
   const create = useMutation({
-    mutationFn: () => api.createToken(name.trim(), days, claims),
+    mutationFn: () => api.createToken(name.trim(), days, role, parseTokenScope(scope)),
     onSuccess: (t) => {
       setName("");
+      setScope(NO_SCOPE_TEXT);
       onCreated(t);
     },
   });
@@ -97,7 +158,7 @@ function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
         />
       </div>
       <Lifetime days={days} onChange={setDays} />
-      <Claims on={claims} onChange={setClaims} />
+      <RoleChoice role={role} onChange={setRole} />
       <button
         type="submit"
         disabled={!name.trim() || create.isPending}
@@ -105,6 +166,7 @@ function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
       >
         {create.isPending ? "Creating…" : "Create a token"}
       </button>
+      <ScopeFields value={scope} onChange={setScope} />
       {create.isError && (
         <p role="alert" className="w-full text-sm text-bad-text">
           {message(create.error)}
@@ -117,10 +179,15 @@ function NewToken({ onCreated }: { onCreated: (t: NewApiToken) => void }) {
 /** A client on this computer asks for a token (paindash-agent login). */
 function Connect({ request, onCancel }: { request: ClientRequest; onCancel: () => void }) {
   const user = useQuery(queries.meta()).data?.user;
+  const allowed = tokenRolesOf(useEnv().access.role);
   const [days, setDays] = useState(30);
-  const [claims, setClaims] = useState(request.claims);
+  // What it asks for, as far as its owner can give it.
+  const [role, setRole] = useState<TokenRole>(
+    request.claims && allowed.includes("fixer") ? "fixer" : allowed.includes("reader") ? "reader" : "summary",
+  );
+  const [scope, setScope] = useState(NO_SCOPE_TEXT);
   const allow = useMutation({
-    mutationFn: () => api.authorizeToken({ ...request, claims }, days),
+    mutationFn: () => api.authorizeToken(request, days, role, parseTokenScope(scope)),
     onSuccess: (r) => window.location.assign(r.redirect),
   });
   return (
@@ -135,7 +202,7 @@ function Connect({ request, onCancel }: { request: ClientRequest; onCancel: () =
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Lifetime days={days} onChange={setDays} />
-        <Claims on={claims} onChange={setClaims} />
+        <RoleChoice role={role} onChange={setRole} />
         <button
           type="button"
           disabled={allow.isPending || allow.isSuccess}
@@ -148,6 +215,9 @@ function Connect({ request, onCancel }: { request: ClientRequest; onCancel: () =
           Refuse
         </button>
       </div>
+      <div className="mt-3">
+        <ScopeFields value={scope} onChange={setScope} />
+      </div>
       {allow.isError && (
         <p role="alert" className="mt-2 text-sm text-bad-text">
           {message(allow.error)}
@@ -157,7 +227,7 @@ function Connect({ request, onCancel }: { request: ClientRequest; onCancel: () =
   );
 }
 
-function Row({ t, now }: { t: ApiToken; now: number }) {
+function Row({ t, now, owner }: { t: ApiToken; now: number; owner: boolean }) {
   const qc = useQueryClient();
   const expired = Date.parse(t.expiresAt) <= now;
   const dim = expired && "opacity-60";
@@ -165,8 +235,12 @@ function Row({ t, now }: { t: ApiToken; now: number }) {
     <tr className="border-b border-line last:border-0">
       <td className={cx("px-4 py-2.5 font-medium text-ink", dim)}>
         {t.name}
-        {t.claims && <span className="block text-xs font-normal text-muted">reserves fix tasks</span>}
+        <span className="block text-xs font-normal text-muted">
+          {TOKEN_ROLES.find((r) => r.role === t.role)?.label.toLowerCase() ?? t.role}
+          {t.scope && <span className="font-mono"> · {describeTokenScope(t.scope)}</span>}
+        </span>
       </td>
+      {owner && <td className={cx("px-4 py-2.5 text-ink-2", dim)}>{t.owner}</td>}
       <td className={cx("px-4 py-2.5 whitespace-nowrap text-ink-2", dim)} title={absDate(t.createdAt)}>
         {relTime(t.createdAt, now)}
       </td>
@@ -196,7 +270,10 @@ export function TokensView() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [created, setCreated] = useState<NewApiToken | null>(null);
-  const { data, error, refetch } = useQuery(queries.tokens());
+  const { access } = useEnv();
+  const [everyone, setEveryone] = useState(false); // the tokens of the others, for who administers them
+  const all = everyone && access.tokensAdmin;
+  const { data, error, refetch } = useQuery(queries.tokens(all));
 
   const ask = { name: params.get("name") ?? "", challenge: params.get("challenge") ?? "", callback: params.get("callback") ?? "", state: params.get("state") ?? "", claims: params.get("claims") === "1" };
   const refuse = () =>
@@ -215,12 +292,18 @@ export function TokensView() {
           API tokens
         </h1>
         <p className="mt-1 max-w-3xl text-sm text-ink-2">
-          For scripts and coding agents: they read <span className="font-mono text-xs">/api/v1</span> in your name, and never
-          touch the exceptions. Sent as <span className="font-mono text-xs">Authorization: Bearer pd_…</span>
+          For scripts and coding agents: they read <span className="font-mono text-xs">/api/v1</span> in your name, what you
+          read at most, and never touch the exceptions. Sent as{" "}
+          <span className="font-mono text-xs">Authorization: Bearer pd_…</span>
         </p>
       </div>
 
-      {ask.challenge && ask.callback ? (
+      {!access.tokens ? (
+        <p className="rounded-lg border border-line bg-surface p-4 text-sm text-ink-2">
+          Your groups are not given the making of API tokens. The ones listed here keep working until they expire, and you can
+          revoke them.
+        </p>
+      ) : ask.challenge && ask.callback ? (
         <Connect request={ask} onCancel={refuse} />
       ) : created ? (
         <Created token={created} onDone={() => setCreated(null)} />
@@ -233,6 +316,15 @@ export function TokensView() {
         />
       )}
 
+      {access.tokensAdmin && (
+        <Toggle
+          on={everyone}
+          onClick={() => setEveryone(!everyone)}
+          title="You administer the API tokens: list the ones of every user, and revoke those of somebody who left"
+        >
+          Tokens of everyone
+        </Toggle>
+      )}
       <Card>
         {!data && error ? (
           <ErrorState error={error} onRetry={() => void refetch()} />
@@ -247,7 +339,7 @@ export function TokensView() {
             <table className="w-full text-sm">
               <thead className="border-b border-line bg-page text-left text-xs text-muted">
                 <tr>
-                  {["Name", "Created", "Last used", "Expires"].map((h) => (
+                  {["Name", ...(all ? ["Owner"] : []), "Created", "Last used", "Expires"].map((h) => (
                     <th key={h} scope="col" className="px-4 py-2 font-medium whitespace-nowrap">
                       {h}
                     </th>
@@ -259,7 +351,7 @@ export function TokensView() {
               </thead>
               <tbody>
                 {data.items.map((t) => (
-                  <Row key={t.id} t={t} now={now} />
+                  <Row key={t.id} t={t} now={now} owner={all} />
                 ))}
               </tbody>
             </table>

@@ -11,10 +11,11 @@ import { ScopeBar } from "./components/ScopeBar";
 import { SessionBanner } from "./components/SessionBanner";
 import { EmptyState, ErrorState } from "./components/States";
 import { TopBar } from "./components/TopBar";
-import { EnvContext, withEnv, type EnvCtx } from "./lib/env";
-import { parseScope, scopeKey, type Scope } from "./lib/scope";
+import { atLeast, EnvContext, withEnv, type EnvCtx } from "./lib/env";
+import { NO_SCOPE, parseScope, scopeKey, type Scope } from "./lib/scope";
 import { ExceptionsView } from "./views/ExceptionsView";
 import { FindingsView } from "./views/FindingsView";
+import { OverviewView } from "./views/OverviewView";
 import { TodoView } from "./views/TodoView";
 import { TokensView } from "./views/TokensView";
 import { WorkloadDetailView } from "./views/WorkloadDetailView";
@@ -57,10 +58,13 @@ function Shell({ meta }: { meta: Meta }) {
   const rawWl = search.get("wl");
   const rawExp = search.get("exp");
   const exposureAvailable = meta.exposureAvailable;
+  // The role "summary" reads the numbers of the environments, and nothing of
+  // what they are made of: no list, no scope, no tab but the overview.
+  const reads = atLeast(meta.access, "reader");
   // Without exposure data every workload would be "none": ignore ?exp= then.
   const scope = useMemo(
-    () => parseScope(rawNs, rawWl, exposureAvailable ? rawExp : null),
-    [rawNs, rawWl, rawExp, exposureAvailable],
+    () => (reads ? parseScope(rawNs, rawWl, exposureAvailable ? rawExp : null) : NO_SCOPE),
+    [reads, rawNs, rawWl, rawExp, exposureAvailable],
   );
   const onWorkloadPage = location.pathname.startsWith("/workloads/");
   // Exceptions apply to every env, tokens to none: no KPIs nor scope bar there
@@ -95,11 +99,12 @@ function Shell({ meta }: { meta: Meta }) {
   const prefetch = useCallback(
     (name: string) => {
       void qc.prefetchQuery(queries.summary(name, scope));
+      if (!reads) return;
       void qc.prefetchQuery(queries.findings(name, TODO_FIXABLE, scope));
       void qc.prefetchQuery(queries.findings(name, TODO_KEV, scope));
       void qc.prefetchQuery(queries.events(name));
     },
-    [qc, scope],
+    [qc, scope, reads],
   );
 
   // Warm the cache of the other envs (current scope) so that switching is instant.
@@ -127,7 +132,7 @@ function Shell({ meta }: { meta: Meta }) {
   }, [env]);
 
   const live = useLiveStream(env);
-  const canEdit = !meta.user || meta.user.canEdit;
+  const canEdit = meta.access.exceptions !== "";
   const ctx = useMemo<EnvCtx>(
     () => ({
       env,
@@ -139,12 +144,17 @@ function Shell({ meta }: { meta: Meta }) {
       live,
       exposureAvailable,
       canEdit,
+      access: meta.access,
     }),
-    [env, meta.envs, scope, setScope, live, exposureAvailable, canEdit],
+    [env, meta.envs, scope, setScope, live, exposureAvailable, canEdit, meta.access],
   );
 
   if (!env) {
-    return (
+    return meta.user && (meta.access.restricted || meta.access.role === "none") ? (
+      <EmptyState icon="box" title="Nothing to show">
+        Your groups are given nothing that runs to read. Ask who runs paindash for a role.
+      </EmptyState>
+    ) : (
       <EmptyState icon="box" title="No environment configured">
         The backend declared no environment (prod, test, dev…).
       </EmptyState>
@@ -156,18 +166,27 @@ function Shell({ meta }: { meta: Meta }) {
       <ScansProvider>
         <TopBar meta={meta} live={live} onEnvChange={setEnv} onEnvHover={prefetch} />
         <main className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6">
-          {!onWorkloadPage && !aside && <ScopeBar />}
+          {reads && !onWorkloadPage && !aside && <ScopeBar />}
           {!aside && <KpiRow />}
           {!aside && !onWorkloadPage && <HistoryPanel />}
-          <Routes>
-            <Route path="/" element={<TodoView />} />
-            <Route path="/workloads" element={<WorkloadsView />} />
-            <Route path="/workloads/:cluster/:namespace/:kind/:name" element={<WorkloadDetailView />} />
-            <Route path="/vulns" element={<FindingsView />} />
-            <Route path="/exceptions" element={<ExceptionsView />} />
-            {meta.user && <Route path="/tokens" element={<TokensView />} />}
-            <Route path="*" element={<Navigate to={ctx.href("/")} replace />} />
-          </Routes>
+          {reads ? (
+            <Routes>
+              <Route path="/" element={<TodoView />} />
+              <Route path="/workloads" element={<WorkloadsView />} />
+              <Route path="/workloads/:cluster/:namespace/:kind/:name" element={<WorkloadDetailView />} />
+              <Route path="/vulns" element={<FindingsView />} />
+              <Route path="/exceptions" element={<ExceptionsView />} />
+              <Route path="/overview" element={<OverviewView />} />
+              {meta.user && <Route path="/tokens" element={<TokensView />} />}
+              <Route path="*" element={<Navigate to={ctx.href("/")} replace />} />
+            </Routes>
+          ) : (
+            <Routes>
+              <Route path="/" element={<OverviewView />} />
+              {meta.user && <Route path="/tokens" element={<TokensView />} />}
+              <Route path="*" element={<Navigate to={ctx.href("/")} replace />} />
+            </Routes>
+          )}
         </main>
       </ScansProvider>
     </EnvContext>

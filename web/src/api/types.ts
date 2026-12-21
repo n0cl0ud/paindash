@@ -40,10 +40,23 @@ export interface EnvInfo {
   clusters: string[];
 }
 
+/** What somebody may do, from the lowest: "summary" reads the numbers only, "fixer" reserves fix tasks, "editor" records exceptions. */
+export type Role = "none" | "summary" | "reader" | "fixer" | "editor";
+
+/** The access of the caller. It is the server that enforces it: the UI only leaves out what would be refused. */
+export interface AccessInfo {
+  role: Role; // the highest it has somewhere
+  restricted: boolean; // something that runs is out of its reach: the numbers are those of the rest
+  tokens: boolean; // may make API tokens
+  tokensAdmin: boolean; // may list and revoke the API tokens of the others
+  exceptions: "all" | "some" | ""; // how far the exceptions it records may reach; "": it records none
+}
+
 // GET /api/meta
 export interface Meta {
-  envs: EnvInfo[];
-  user: { email: string; groups: string[]; canEdit: boolean } | null; // canEdit: may record and revoke exceptions
+  envs: EnvInfo[]; // the ones the caller reads something of
+  user: { email: string; groups: string[]; canEdit: boolean } | null; // canEdit: may record and revoke some exceptions
+  access: AccessInfo;
   vulnDb: { builtAt: string | null; checkedAt: string | null };
   inventory: { source: "prometheus" | "demo"; lastSyncAt: string | null };
   exposureAvailable: boolean; // false when no Ingress, IngressRoute or LoadBalancer metrics are found
@@ -260,7 +273,8 @@ export interface FixTask {
 
 // ---- API tokens of the signed-in user --------------------------------------------
 
-// GET /api/tokens: {items}, POST /api/tokens: NewApiToken, POST /api/tokens/{id}/revoke
+// GET /api/tokens[?all=1]: {items} (all: of everybody, with the grant tokens:admin), POST /api/tokens: NewApiToken,
+// POST /api/tokens/{id}/revoke
 export interface ApiToken {
   id: number;
   name: string;
@@ -268,7 +282,19 @@ export interface ApiToken {
   createdAt: string;
   expiresAt: string;
   lastUsedAt: string | null;
-  claims: boolean; // may reserve fix tasks, besides reading
+  role: TokenRole; // the most that it does, whatever its owner may
+  scope?: TokenScope; // what it is limited to, among what its owner reads; absent: all of it
+  claims: boolean; // role is "fixer": may reserve fix tasks, besides reading
+}
+
+export type TokenRole = "summary" | "reader" | "fixer";
+
+/** Names, with * for any run of characters. A dimension that is left out limits nothing. */
+export interface TokenScope {
+  envs?: string[];
+  clusters?: string[];
+  namespaces?: string[];
+  workloads?: string[]; // namespace/name
 }
 
 export interface NewApiToken extends ApiToken {
@@ -281,7 +307,7 @@ export interface ClientRequest {
   challenge: string;
   callback: string;
   state: string;
-  claims: boolean;
+  claims: boolean; // it asks to reserve fix tasks: the role fixer
 }
 
 // ---- Exceptions (OpenVEX "not_affected" statements) ----------------------------
@@ -317,6 +343,7 @@ export interface Exception {
   revokedAt: string | null;
   revokedBy: string | null;
   state: "active" | "expiring" | "expired" | "revoked"; // expiring = active, < 14 days left
+  editable?: boolean; // in the list: the caller may revoke it
 }
 
 // GET  /api/exceptions                   -> { items: Exception[] } (active first)

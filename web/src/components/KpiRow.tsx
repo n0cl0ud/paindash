@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queries } from "../api/client";
 import { cx } from "../lib/cx";
-import { useEnv } from "../lib/env";
+import { atLeast, useEnv } from "../lib/env";
 import { int } from "../lib/format";
 import { Icon } from "./Icon";
 import { useShowScans } from "./ScansDrawer";
@@ -89,9 +89,10 @@ function Meter({ value, max }: { value: number; max: number }) {
 }
 
 export function KpiRow() {
-  const { env, scope, exposureAvailable } = useEnv();
+  const { env, scope, exposureAvailable, access } = useEnv();
   const { data, isError } = useQuery(queries.summary(env, scope));
   const showScans = useShowScans();
+  const reads = atLeast(access, "reader"); // which images: not for who reads the numbers only
 
   if (!data) {
     if (isError) {
@@ -139,27 +140,38 @@ export function KpiRow() {
       </Tile>
       <Tile label="Images scanned" value={images.scanned} total={images.total} upIsBad={false}>
         <span className="flex flex-wrap gap-x-3">
-          {images.pending > 0 && (
-            <button
-              type="button"
-              onClick={() => showScans("pending")}
-              title="Show pending scans"
-              className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink hover:underline"
-            >
-              <span className="size-1.5 animate-pulse rounded-full bg-accent-fill" aria-hidden="true" />
-              {int(images.pending)} pending
-            </button>
-          )}
-          {images.failed > 0 && (
-            <button
-              type="button"
-              onClick={() => showScans("failed")}
-              title="Show failed scans"
-              className="inline-flex items-center gap-1 font-medium text-warn-text hover:underline"
-            >
-              <Icon name="alert" className="size-3" /> {int(images.failed)} failed
-            </button>
-          )}
+          {images.pending > 0 &&
+            (reads ? (
+              <button
+                type="button"
+                onClick={() => showScans("pending")}
+                title="Show pending scans"
+                className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink hover:underline"
+              >
+                <span className="size-1.5 animate-pulse rounded-full bg-accent-fill" aria-hidden="true" />
+                {int(images.pending)} pending
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-ink-2">
+                <span className="size-1.5 animate-pulse rounded-full bg-accent-fill" aria-hidden="true" />
+                {int(images.pending)} pending
+              </span>
+            ))}
+          {images.failed > 0 &&
+            (reads ? (
+              <button
+                type="button"
+                onClick={() => showScans("failed")}
+                title="Show failed scans"
+                className="inline-flex items-center gap-1 font-medium text-warn-text hover:underline"
+              >
+                <Icon name="alert" className="size-3" /> {int(images.failed)} failed
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 font-medium text-warn-text">
+                <Icon name="alert" className="size-3" /> {int(images.failed)} failed
+              </span>
+            ))}
           {images.pending === 0 && images.failed === 0 && (
             <span>{images.total > 0 ? "All up to date" : "No images inventoried"}</span>
           )}

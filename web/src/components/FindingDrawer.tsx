@@ -250,7 +250,7 @@ export function FindingDrawer({
       ) : f.exception ? (
         <ExceptionInfo e={f.exception} onClose={onClose} />
       ) : !linked ? null : !canEdit ? (
-        <p className="text-sm text-muted">Read-only access: exceptions are recorded by editors.</p>
+        <p className="text-sm text-muted">Read-only access: exceptions are recorded by the editors of these workloads.</p>
       ) : form ? (
         <ExceptionForm f={f} onDone={setCreated} onCancel={() => setForm(false)} />
       ) : (

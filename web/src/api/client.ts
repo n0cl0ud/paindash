@@ -20,6 +20,8 @@ import {
   type PromptResponse,
   type Severity,
   type Summary,
+  type TokenRole,
+  type TokenScope,
   type Workload,
   type WorkloadDetail,
   type WorkloadRef,
@@ -270,13 +272,21 @@ export const api = {
   /** The author is taken from the Pomerium identity server-side, never sent. */
   createException: (input: ExceptionInput) => postJson<Exception>("/api/exceptions", input),
   revokeException: (id: number) => postJson<Exception>(`/api/exceptions/${id}/revoke`),
-  tokens: (signal?: AbortSignal) =>
-    getJson<{ items: ApiToken[] }>("/api/tokens", signal).then((r) => ({ items: arr(r.items) })),
-  createToken: (name: string, days: number, claims: boolean) =>
-    postJson<NewApiToken>("/api/tokens", { name, days, claims }),
+  tokens: (all: boolean, signal?: AbortSignal) =>
+    getJson<{ items: ApiToken[] }>(all ? "/api/tokens?all=1" : "/api/tokens", signal).then((r) => ({ items: arr(r.items) })),
+  createToken: (name: string, days: number, role: TokenRole, scope?: TokenScope) =>
+    postJson<NewApiToken>("/api/tokens", { name, days, role, scope }),
   /** Answers where to bring the code that the client exchanges for its token. */
-  authorizeToken: (r: ClientRequest, days: number) =>
-    postJson<{ redirect: string }>("/api/tokens/authorize", { ...r, days }),
+  authorizeToken: (r: ClientRequest, days: number, role: TokenRole, scope?: TokenScope) =>
+    postJson<{ redirect: string }>("/api/tokens/authorize", {
+      name: r.name,
+      challenge: r.challenge,
+      callback: r.callback,
+      state: r.state,
+      days,
+      role,
+      scope,
+    }),
   revokeToken: (id: number) => postJson<{ id: number }>(`/api/tokens/${id}/revoke`),
   fixTasks: (env: string, signal?: AbortSignal) =>
     getJson<{ items: FixTask[] }>(`/api/v1/fix-tasks?${qs({ env })}`, signal).then((r) => ({ items: arr(r.items) })),
@@ -373,10 +383,11 @@ export const queries = {
       queryFn: ({ signal }) => api.exceptions(signal),
     }),
   /** Not env-scoped: those of the signed-in user. */
-  tokens: () =>
+  /** all: the tokens of everybody, for who is granted their administration. */
+  tokens: (all = false) =>
     queryOptions({
-      queryKey: ["tokens"],
-      queryFn: ({ signal }) => api.tokens(signal),
+      queryKey: ["tokens", all],
+      queryFn: ({ signal }) => api.tokens(all, signal),
     }),
   /** Every env at once (the chart compares them); 0 days = all. */
   history: (days: number, scope: Scope) =>

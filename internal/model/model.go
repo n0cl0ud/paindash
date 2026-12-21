@@ -372,6 +372,8 @@ type AccessInfo struct {
 	Role       string `json:"role"` // the highest it has somewhere: none, summary, reader, fixer, editor
 	Restricted bool   `json:"restricted"`
 	Tokens     bool   `json:"tokens"` // may make API tokens
+	// TokensAdmin: may list and revoke the API tokens of the others.
+	TokensAdmin bool `json:"tokensAdmin"`
 	// Exceptions tells how far the exceptions it records may reach: "all"
 	// workloads, "some" namespaces or workloads, "" when it records none.
 	Exceptions string `json:"exceptions"`

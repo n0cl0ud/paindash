@@ -43,6 +43,7 @@
     "role": "editor",
     "restricted": false,
     "tokens": true,
+    "tokensAdmin": true,
     "exceptions": "all"
   }
 }

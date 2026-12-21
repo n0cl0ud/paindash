@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { api, ApiError, queries } from "../api/client";
 import type { FixTask, TaskClaim } from "../api/types";
 import { cx } from "../lib/cx";
-import { useEnv } from "../lib/env";
+import { atLeast, useEnv } from "../lib/env";
 import { absDate, plural, relTime, SEV_BG } from "../lib/format";
 import { inScope } from "../lib/scope";
 import { KevBadge, ExposureMark } from "./Badges";
@@ -82,14 +82,16 @@ function Row({ t, onOpen }: { t: FixTask; onOpen: () => void }) {
 }
 
 function TaskDrawer({ task, onClose }: { task: FixTask; onClose: () => void }) {
-  const { env, canEdit } = useEnv();
+  const { env, access } = useEnv();
   const qc = useQueryClient();
   const meta = useQuery(queries.meta()).data;
   const { data, error, refetch } = useQuery(queries.fixTask(env, task.id));
   const preRef = useRef<HTMLPreElement>(null);
   const { state, copy } = useCopy(preRef);
   const claim = data?.claim ?? null;
-  const mine = claim !== null && (canEdit || claim.by === meta?.user?.email);
+  // Reserving takes the role fixer, releasing the task of somebody else the role editor.
+  const fixes = atLeast(access, "fixer");
+  const mine = claim !== null && fixes && (atLeast(access, "editor") || claim.by === meta?.user?.email);
   const change = useMutation({
     mutationFn: () => api.changeClaim(task.id, claim ? "release" : "claim"),
     onSettled: () => qc.invalidateQueries({ queryKey: ["findings", env, "tasks"] }),
@@ -109,7 +111,7 @@ function TaskDrawer({ task, onClose }: { task: FixTask; onClose: () => void }) {
     >
       <div className="flex flex-wrap items-center gap-3">
         {claim && <ClaimBadge c={claim} />}
-        {data && (!claim || mine) && (
+        {data && (claim ? mine : fixes) && (
           <button
             type="button"
             disabled={change.isPending}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, holdReload, invalidateExceptionViews, queries } from "../api/client";
 import { VEX_JUSTIFICATIONS, type Exception, type Finding, type VexJustification } from "../api/types";
+import { useEnv } from "../lib/env";
 import { dateInput, highestVersion, JUSTIFICATION_LABEL } from "../lib/exceptions";
 import { uniqueWorkloads } from "../lib/findings";
 import { day } from "../lib/format";
@@ -57,6 +58,8 @@ export function ExceptionForm({
 }) {
   const qc = useQueryClient();
   const user = useQuery(queries.meta()).data?.user;
+  // An editor of some namespaces or workloads answers for these, not for all.
+  const everywhere = useEnv().access.exceptions === "all";
   const id = useId();
   useEffect(holdReload, []); // an expired session must not wipe what is being typed
 
@@ -66,7 +69,7 @@ export function ExceptionForm({
 
   // Default: the narrowest rule that still covers every affected workload.
   const [reach, setReach] = useState<Reach>(
-    workloads.length === 1 ? "workload" : namespaces.length === 1 ? "namespace" : "all",
+    workloads.length === 1 ? "workload" : namespaces.length === 1 || !everywhere ? "namespace" : "all",
   );
   const [ns, setNs] = useState(namespaces[0] ?? "");
   const [wl, setWl] = useState(workloads[0] ?? "");
@@ -142,7 +145,7 @@ export function ExceptionForm({
 
       <fieldset className="space-y-1">
         <legend className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">Applies to</legend>
-        <Choice name="reach" checked={reach === "all"} onSelect={() => setReach("all")} label="All workloads" />
+        {everywhere && <Choice name="reach" checked={reach === "all"} onSelect={() => setReach("all")} label="All workloads" />}
         {namespaces.length > 0 && (
           <Choice name="reach" checked={reach === "namespace"} onSelect={() => setReach("namespace")} label="Only in namespace">
             {namespaces.length > 1 ? (
