@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/fix"
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -85,6 +86,10 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !mayOn(callerOf(r).access, t, access.Fixer) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed: claiming this task takes the role fixer on each of its workloads"})
+		return
+	}
 	if in.PullRequest != "" {
 		if t.Repo == "" {
 			badRequest(w, errors.New("pullRequest: paindash does not know the repository of this task (PAINDASH_GITOPS_REPO)"))
@@ -123,7 +128,7 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := claimKey(t)
-	if !u.CanEdit {
+	if !mayOn(callerOf(r).access, t, access.Editor) {
 		c.By = u.Email
 	}
 	released, err := s.Store.ReleaseFix(r.Context(), c)
@@ -137,6 +142,16 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 		s.Hub.Invalidate(t.Env)
 		writeJSON(w, http.StatusOK, map[string]any{"id": t.ID})
 	}
+}
+
+// mayOn tells whether an access has a level on every workload of a task.
+func mayOn(a access.Access, t fix.Task, level access.Level) bool {
+	for _, c := range t.Changes {
+		if a.Level(t.Env, c.Workload.Cluster, c.Workload.Namespace, c.Workload.Name) < level {
+			return false
+		}
+	}
+	return true
 }
 
 // taskByID finds a task among the current ones, and answers when there is none.

@@ -18,14 +18,19 @@ import (
 // MaxExceptionLifetime caps how long an exception can hide a finding.
 const MaxExceptionLifetime = 180 * 24 * time.Hour
 
+// exceptions lists the exceptions that the caller may read, the past ones
+// too: the ones for everything, and the ones for what it can read.
 func (s *Server) exceptions(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.Exceptions(r.Context())
+	all, err := s.Store.Exceptions(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if items == nil {
-		items = []model.Exception{}
+	a, items := callerOf(r).access, []model.Exception{}
+	for _, e := range all {
+		if a.Sees(e) {
+			items = append(items, e)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -100,6 +105,13 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
+	// An exception applies wherever its namespace and workload run: who records
+	// it answers for all of that.
+	by, ok := callerOf(r).access.MayExcept(in.Namespace, in.Workload)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed: " + exceptionReach(in.Namespace, in.Workload)})
+		return
+	}
 	e, err := s.Store.AddException(r.Context(), model.Exception{
 		VulnID: in.VulnID, Package: in.Package, Namespace: in.Namespace, Workload: in.Workload, Container: in.Container, MaxVersion: in.MaxVersion,
 		Justification: in.Justification, Statement: in.Statement, Author: s.author(r), ExpiresAt: in.ExpiresAt,
@@ -108,6 +120,7 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.Log.Info("exception recorded", "user", e.Author, "allowed_by", by, "id", e.ID, "vuln", e.VulnID, "package", e.Package, "namespace", e.Namespace, "workload", e.Workload)
 	s.announce(r, e, model.EventExceptionAdd, fmt.Sprintf("Exception added: %s in %s%s, until %s (%s)",
 		e.VulnID, e.Package, e.Scope(), e.ExpiresAt.UTC().Format("Jan 2, 2006"), e.Author))
 	writeJSON(w, http.StatusCreated, e)
@@ -122,6 +135,24 @@ func (s *Server) revokeException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
 		return
 	}
+	// The one who revokes answers for what the exception was for, as the one
+	// who recorded it did. One that the caller may not read does not exist for it.
+	all, err := s.Store.Exceptions(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	a := callerOf(r).access
+	at := slices.IndexFunc(all, func(e model.Exception) bool { return e.ID == id })
+	if at < 0 || !a.Sees(all[at]) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active exception with this id"})
+		return
+	}
+	by, allowed := a.MayExcept(all[at].Namespace, all[at].Workload)
+	if !allowed {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed: " + exceptionReach(all[at].Namespace, all[at].Workload)})
+		return
+	}
 	e, ok, err := s.Store.RevokeException(r.Context(), id, s.author(r))
 	switch {
 	case err != nil:
@@ -131,6 +162,7 @@ func (s *Server) revokeException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active exception with this id"})
 		return
 	}
+	s.Log.Info("exception revoked", "user", s.author(r), "allowed_by", by, "id", e.ID, "vuln", e.VulnID, "package", e.Package)
 	s.announce(r, e, model.EventExceptionRev, fmt.Sprintf("Exception revoked: %s in %s%s (%s)", e.VulnID, e.Package, e.Scope(), s.author(r)))
 	writeJSON(w, http.StatusOK, e)
 }
@@ -178,13 +210,32 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 		"timestamp": now,
 		"version":   1,
 	}
+	// What an exception excuses is told from everything that runs: an image that
+	// also runs where the exception does not apply is not excused, wherever
+	// that is. Then the caller gets the images that it reads.
+	whole, err := s.everything(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	reads := map[string]bool{}
+	for _, c := range ds.Containers {
+		reads[view.ImagePURL(c.Ref, c.Digest)] = true
+	}
 	stmts := []statement{}
 	for _, e := range ds.Exceptions {
 		if st := e.StateAt(now); st != "active" && st != "expiring" {
 			continue
 		}
+		excused := view.VEXProducts(whole, e)
+		if whole != ds {
+			excused = slices.DeleteFunc(excused, func(p view.VEXProduct) bool { return strings.HasPrefix(p.ID, "pkg:oci/") && !reads[p.ID] })
+		}
+		if len(excused) == 0 {
+			continue // nothing that the caller reads
+		}
 		stmts = append(stmts, statement{
-			Vulnerability: map[string]string{"name": e.VulnID}, Products: products(view.VEXProducts(ds, e)),
+			Vulnerability: map[string]string{"name": e.VulnID}, Products: products(excused),
 			Status: "not_affected", Justification: e.Justification,
 			ImpactStatement: fmt.Sprintf("%s%s (by %s, expires %s)", e.Statement, e.Scope(), e.Author, e.ExpiresAt.UTC().Format(time.RFC3339)),
 			Timestamp:       e.CreatedAt.UTC(),
@@ -202,6 +253,17 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 	doc["statements"] = stmts
 	w.Header().Set("Content-Disposition", `attachment; filename="paindash.openvex.json"`)
 	writeJSON(w, http.StatusOK, doc)
+}
+
+// exceptionReach tells what it takes to record or revoke an exception.
+func exceptionReach(namespace, workload string) string {
+	switch {
+	case namespace == "":
+		return "an exception for all workloads takes the role editor on everything"
+	case workload == "":
+		return "an exception for the namespace " + namespace + " takes the role editor on all of it, in every environment and cluster"
+	}
+	return "an exception for " + namespace + "/" + workload + " takes the role editor on it, in every environment and cluster"
 }
 
 // What OpenVEX calls a vulnerability whose functions a binary does not have.
@@ -283,7 +345,7 @@ func (s *Server) announce(r *http.Request, e model.Exception, typ model.EventTyp
 		envs = []string{model.AllEnvs}
 	}
 	for _, env := range envs {
-		ev := model.LiveEvent{Env: env, Type: typ, Title: title}
+		ev := model.LiveEvent{Env: env, Type: typ, Title: title, Scope: &model.EventScope{Namespace: e.Namespace, Workload: e.Workload}}
 		if err := s.Store.AddEvent(r.Context(), &ev); err != nil {
 			s.Log.Error("store event", "err", err)
 			return

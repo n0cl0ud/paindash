@@ -163,6 +163,23 @@ func accessInfo(a access.Access) model.AccessInfo {
 	return model.AccessInfo{Role: a.Max().String(), Restricted: a.Restricted(), Tokens: a.Grants(access.TokensCreate)}
 }
 
+// readsEvent tells whether an access may read an event: by what the event is
+// about, never by its text. The events of an environment as a whole, with its
+// totals, are for who reads all of it.
+func readsEvent(a access.Access, ev *model.LiveEvent) bool {
+	switch {
+	case a.Everything(access.Reader):
+		return true
+	case ev.Scope != nil: // of an exception
+		return (ev.Env == model.AllEnvs || a.ReachesEnv(ev.Env, access.Reader)) && a.Sees(model.Exception{Namespace: ev.Scope.Namespace, Workload: ev.Scope.Workload})
+	case ev.Env == model.AllEnvs:
+		return false
+	case ev.Workload != nil:
+		return a.Level(ev.Env, ev.Workload.Cluster, ev.Workload.Namespace, ev.Workload.Name) >= access.Reader
+	}
+	return a.WholeEnv(ev.Env, access.Reader)
+}
+
 // callerOf returns the caller that guard found for a request: nobody for a
 // request that did not come through it.
 func callerOf(r *http.Request) caller {
@@ -179,6 +196,17 @@ func (s *Server) load(w http.ResponseWriter, r *http.Request) (*model.Dataset, b
 		level = access.Summary
 	}
 	return s.loadAs(w, r, level)
+}
+
+// everything returns the whole dataset, for the few things that are told from
+// all that runs whoever asks. Its callers are listed in a test: a handler
+// answers from load.
+func (s *Server) everything(ctx context.Context) (*model.Dataset, error) {
+	root, err := s.root(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return root.Unrestricted(), nil
 }
 
 func (s *Server) loadAs(w http.ResponseWriter, r *http.Request, level access.Level) (*model.Dataset, bool) {

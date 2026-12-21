@@ -358,13 +358,23 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	evs, err := s.Store.Events(r.Context(), env, intParam(r.URL.Query().Get("limit"), 50, 500))
+	limit, a := intParam(r.URL.Query().Get("limit"), 50, 500), callerOf(r).access
+	// The last ones that the caller may read: among more than it asks for, when
+	// some are not for it.
+	fetch := limit
+	if !a.Everything(access.Reader) {
+		fetch = maxEventsRead
+	}
+	all, err := s.Store.Events(r.Context(), env, fetch)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if evs == nil {
-		evs = []model.LiveEvent{}
+	evs := []model.LiveEvent{}
+	for i := range all {
+		if len(evs) < limit && readsEvent(a, &all[i]) {
+			evs = append(evs, all[i])
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs})
 }
@@ -402,6 +412,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-closing:
 			return
 		case m := <-msgs:
+			// By what the caller may read now: a policy can change while it listens.
+			a := s.accessOf(r)
+			if a.Max() < access.Summary {
+				return
+			}
+			if m.Event != nil && !readsEvent(a, m.Event) {
+				continue
+			}
 			_ = rc.SetWriteDeadline(s.writeDeadline())
 			if m.Event != nil {
 				err = writeSSE(w, "live", m.Event)
@@ -420,6 +438,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// maxEventsRead bounds the events looked at for a caller who reads a part of
+// an environment: the feed shows the last 50 of them.
+const maxEventsRead = 5000
 
 func writeSSE(w http.ResponseWriter, event string, v any) error {
 	data, err := json.Marshal(v)

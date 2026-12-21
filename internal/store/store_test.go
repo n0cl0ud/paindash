@@ -766,29 +766,69 @@ func TestFixClaims(t *testing.T) {
 		t.Errorf("after a deployment: %+v %v", got, mine)
 	}
 	for i := range store.MaxClaims {
-		if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: fmt.Sprint(i), Places: []string{"x"}, By: "carol", Via: fmt.Sprint("agent ", i)}); err != nil {
+		if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: fmt.Sprint(i), Places: []string{fmt.Sprint("x", i), fmt.Sprint("y", i)}, By: "carol", Via: fmt.Sprint("agent ", i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "one more", Places: []string{"x"}, By: "carol"}); !errors.Is(err, store.ErrTooManyClaims) {
+	if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "one more", Places: []string{"z"}, By: "carol"}); !errors.Is(err, store.ErrTooManyClaims) {
 		t.Errorf("carol claims everything: %v", err)
 	}
-	if _, mine, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "0", Places: []string{"x"}, By: "carol", Via: "agent 0"}); !mine || err != nil {
+	if _, mine, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "0", Places: []string{"x0"}, By: "carol", Via: "agent 0"}); !mine || err != nil {
 		t.Errorf("renewed at the limit: %v %v", mine, err)
 	}
+	// The same person through another token is somebody else for a claim.
+	if got, mine, err := st.ClaimFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: "1", Places: []string{"x1"}, By: "carol", Via: "agent 0"}); mine || err != nil || got.Via != "agent 1" {
+		t.Errorf("through another token: %+v %v %v", got, mine, err)
+	}
 	for i := range store.MaxClaims {
-		if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "test", Kind: "bump", Image: fmt.Sprint(i)}); !ok || err != nil {
+		if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "test", Places: []string{fmt.Sprint("x", i), fmt.Sprint("y", i)}}); !ok || err != nil {
 			t.Errorf("%v %v", ok, err)
 		}
 	}
-	if all, err := st.FixClaims(ctx); err != nil || len(all) != 1 || all[0].By != "bob" || !slices.Equal(all[0].Places, []string{"a@2"}) {
+	// What alice claimed for the images of before is hers until it expires: nothing runs there anymore.
+	all, err := st.FixClaims(ctx)
+	if err != nil || len(all) != 2 || all[0].By != "alice" || !slices.Equal(all[0].Places, []string{"a@1"}) || all[1].By != "bob" || !slices.Equal(all[1].Places, []string{"a@2"}) {
 		t.Errorf("%+v %v", all, err)
 	}
-	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "nginx", By: "alice"}); ok || err != nil {
+	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Places: []string{"a@2"}, By: "alice"}); ok || err != nil {
 		t.Errorf("alice releases the claim of bob: %v %v", ok, err)
 	}
-	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "nginx"}); !ok || err != nil {
+	if ok, err := st.ReleaseFix(ctx, model.FixClaim{Env: "prod", Places: []string{"a@2", "b@2"}}); !ok || err != nil {
 		t.Errorf("%v %v", ok, err)
+	}
+
+	// Two teams each see a part of what one pull request fixes: each has its
+	// claim, and neither takes nor ends the one of the other.
+	task := func(by string, places ...string) model.FixClaim {
+		return model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: "redis", Places: places, By: by}
+	}
+	if got, mine, err := st.ClaimFix(ctx, task("pay", "pay/api@1", "pay/worker@1")); !mine || err != nil || len(got.Places) != 2 {
+		t.Fatalf("%+v %v %v", got, mine, err)
+	}
+	if got, mine, err := st.ClaimFix(ctx, task("shop", "shop/api@1")); !mine || err != nil || got.By != "shop" || !slices.Equal(got.Places, []string{"shop/api@1"}) {
+		t.Errorf("the other team: %+v %v %v", got, mine, err)
+	}
+	// Who sees it all, and would fix it another way, meets the first of them.
+	whole := task("sec", "pay/api@1", "pay/worker@1", "shop/api@1")
+	whole.Kind = "pin"
+	if got, mine, err := st.ClaimFix(ctx, whole); mine || err != nil || got.By != "pay" || len(got.Places) != 2 {
+		t.Errorf("the whole of it: %+v %v %v", got, mine, err)
+	}
+	if ok, err := st.ReleaseFix(ctx, task("", "shop/api@1")); !ok || err != nil {
+		t.Errorf("%v %v", ok, err)
+	}
+	if all, err = st.FixClaims(ctx); err != nil || len(all) != 2 || all[1].By != "pay" || !slices.Equal(all[1].Places, []string{"pay/api@1", "pay/worker@1"}) {
+		t.Errorf("after the release of the other team: %+v %v", all, err)
+	}
+	// A deployment of one of its containers: the claim follows what runs.
+	if got, mine, err := st.ClaimFix(ctx, task("pay", "pay/api@2", "pay/worker@1")); !mine || err != nil || !slices.Equal(got.Places, []string{"pay/api@2", "pay/worker@1"}) {
+		t.Errorf("renewed after a deployment: %+v %v %v", got, mine, err)
+	}
+	if all, err = st.FixClaims(ctx); err != nil || len(all) != 2 || len(all[1].Places) != 2 {
+		t.Errorf("its former place is still claimed: %+v %v", all, err)
+	}
+	if _, _, err := st.ClaimFix(ctx, model.FixClaim{Env: "prod", By: "nobody"}); err == nil {
+		t.Error("a claim for no place")
 	}
 }
 

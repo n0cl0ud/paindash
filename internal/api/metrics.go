@@ -90,11 +90,10 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 // refresh computes a new snapshot: findings once per env, reused for the
 // summary and the workloads.
 func (c *collector) refresh(ctx context.Context) error {
-	root, err := c.s.root(ctx)
+	ds, err := c.s.everything(ctx) // the metrics, and the history they record, are of everything
 	if err != nil {
 		return err
 	}
-	ds := root.Unrestricted() // the metrics, and the history they record, are of everything
 	var ms []prometheus.Metric
 	add := func(d *prometheus.Desc, v float64, labels ...string) {
 		ms = append(ms, prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v, labels...))

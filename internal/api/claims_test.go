@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store/storetest"
@@ -17,6 +18,7 @@ func TestClaims(t *testing.T) {
 	s.Store, s.fixClaims = storetest.Open(t), nil
 	s.cachedAt = s.Store.Version()
 	who := model.User{}
+	s.Policy = func() *access.Policy { return access.FromGroups(nil, []string{"sec"}) } // who edits: by their groups
 	s.Auth = func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &who)))
@@ -63,7 +65,7 @@ func TestClaims(t *testing.T) {
 	task := v1List(t, h, urgent)[0]
 	image = task.Image
 	alice := model.User{Email: "alice", Subject: "s|alice", Token: true, TokenName: "agent on laptop", Claims: true}
-	bob, carol := model.User{Email: "bob", Subject: "s|bob"}, model.User{Email: "carol", Subject: "s|carol", CanEdit: true}
+	bob, carol := model.User{Email: "bob", Subject: "s|bob"}, model.User{Email: "carol", Subject: "s|carol", Groups: []string{"sec"}, CanEdit: true}
 
 	if c := listed(urgent); c != nil {
 		t.Errorf("claimed at first: %+v", c)

@@ -299,10 +299,11 @@ type FixClaim struct {
 	At, ExpiresAt          time.Time
 }
 
-// Concerns reports whether the claim was made for the work of t.
+// Concerns reports whether the claim was made for the work of t: for one of
+// its places. Who sees a part of what a pull request fixes, or would fix it
+// another way, is still about the same containers.
 func (c FixClaim) Concerns(t FixClaim) bool {
-	return c.Env == t.Env && c.Kind == t.Kind && c.Repo == t.Repo && c.Image == t.Image &&
-		slices.ContainsFunc(c.Places, func(p string) bool { return slices.Contains(t.Places, p) })
+	return c.Env == t.Env && slices.ContainsFunc(c.Places, func(p string) bool { return slices.Contains(t.Places, p) })
 }
 
 // APIToken lets a script use /api/v1 in the name of its owner. Its text is not
@@ -642,4 +643,13 @@ type LiveEvent struct {
 	Workload *WorkloadRef `json:"workload"`
 	Image    *string      `json:"image"`
 	Delta    *Delta       `json:"delta"`
+	// Scope, for an event about an exception: what the exception is for. It
+	// tells who may read the event, like Workload for the others.
+	Scope *EventScope `json:"-"`
+}
+
+// EventScope is the namespace and the workload of an exception, "" for all.
+type EventScope struct {
+	Namespace string `json:"namespace"`
+	Workload  string `json:"workload"`
 }

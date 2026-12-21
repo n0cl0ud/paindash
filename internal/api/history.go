@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store"
 	"github.com/n0cl0ud/paindash/internal/view"
@@ -206,8 +208,9 @@ func historyChanges(evs []model.LiveEvent) []model.HistoryChange {
 
 // history serves the points of every env over the last ?days= (all when 0),
 // each series ending with the live numbers so that it meets the tiles. Under a
-// scope (?ns=, ?wl=, ?exp=), the points are recounted from the history facts,
-// which begin at scopedSince.
+// scope (?ns=, ?wl=, ?exp=), and for a caller who does not count a whole env,
+// the points are recounted from the history facts of what it may count, which
+// begin at scopedSince.
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	ds, ok := s.load(w, r)
 	if !ok {
@@ -217,6 +220,14 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		badRequest(w, err)
 		return
+	}
+	a, level := callerOf(r).access, access.Summary
+	if !sc.empty() { // as for the numbers: a scope is for what the caller reads
+		if level = access.Reader; ds != nil {
+			if ds, ok = s.loadAs(w, r, access.Reader); !ok {
+				return
+			}
+		}
 	}
 	now := time.Now()
 	var since time.Time
@@ -228,42 +239,73 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	var points map[string][]model.HistoryPoint
+	envs := s.envInfos(ds, a)
+	points := map[string][]model.HistoryPoint{}
 	var scopedSince map[string]time.Time
-	if sc.empty() {
-		if points, err = s.Store.History(r.Context(), since); err != nil {
+	var recorded map[string][]model.HistoryPoint // of each env as a whole
+	nothing := map[string]bool{}                 // the envs without a fact yet: no live point either
+	for _, e := range envs {
+		if sc.empty() && a.WholeEnv(e.Name, access.Summary) {
+			if recorded == nil {
+				if recorded, err = s.Store.History(r.Context(), since); err != nil {
+					s.fail(w, err)
+					return
+				}
+			}
+			points[e.Name] = recorded[e.Name]
+			if !a.WholeEnv(e.Name, access.Reader) {
+				points[e.Name] = withoutChanges(recorded[e.Name]) // what moved them names workloads
+			}
+			continue
+		}
+		in := func(f model.HistoryFact) bool {
+			return a.Level(f.Env, f.Cluster, f.Namespace, f.Name) >= level && view.InScope(f, sc.ns, sc.wl, sc.exp)
+		}
+		spans, first, err := s.Store.HistoryFactsSince(r.Context(), e.Name, since)
+		if err != nil {
 			s.fail(w, err)
 			return
 		}
-	} else {
-		points, scopedSince = map[string][]model.HistoryPoint{}, map[string]time.Time{}
-		in := func(f model.HistoryFact) bool { return view.InScope(f, sc.ns, sc.wl, sc.exp) }
-		for _, e := range s.envInfos(ds, callerOf(r).access) {
-			spans, first, err := s.Store.HistoryFactsSince(r.Context(), e.Name, since)
-			if err != nil {
-				s.fail(w, err)
-				return
+		if scopedSince == nil {
+			scopedSince = map[string]time.Time{}
+		}
+		if first.IsZero() {
+			points[e.Name], nothing[e.Name] = []model.HistoryPoint{}, true
+			continue
+		}
+		scopedSince[e.Name] = first
+		points[e.Name] = scopedHistory(spans, first, since, now, in)
+	}
+	if sc.empty() && a.Everything(access.Reader) {
+		for env, ps := range recorded { // the envs that ran once, too
+			if _, listed := points[env]; !listed {
+				points[env] = ps
 			}
-			if first.IsZero() {
-				points[e.Name] = []model.HistoryPoint{} // nothing recorded yet: no live point either
-				continue
-			}
-			scopedSince[e.Name] = first
-			points[e.Name] = scopedHistory(spans, first, since, now, in)
 		}
 	}
-	for _, e := range s.envInfos(ds, callerOf(r).access) {
-		if scopedSince != nil && scopedSince[e.Name].IsZero() {
+	for _, e := range envs {
+		if nothing[e.Name] {
 			continue
 		}
 		sum := s.envView(ds, e.Name, sc).summary
-		points[e.Name] = append(points[e.Name], model.HistoryPoint{At: now, KEV: sum.KEV, CriticalFixable: sum.CriticalFixable,
+		points[e.Name] = append(slices.Clone(points[e.Name]), model.HistoryPoint{At: now, KEV: sum.KEV, CriticalFixable: sum.CriticalFixable,
 			HighFixableInternet: sum.HighFixableInternet, Excepted: sum.Excepted, Changes: []model.HistoryChange{}})
 	}
 	if since.IsZero() {
 		since = start
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"since": since, "start": start, "now": now, "envs": points, "scopedSince": scopedSince})
+}
+
+// withoutChanges keeps the numbers of history points, and not the events that
+// moved them: their titles are for who reads the env.
+func withoutChanges(points []model.HistoryPoint) []model.HistoryPoint {
+	out := make([]model.HistoryPoint, len(points))
+	for i, p := range points {
+		out[i] = p
+		out[i].Changes = []model.HistoryChange{}
+	}
+	return out
 }
 
 // scopedHistory recounts the numbers of the facts in scope over the window: a

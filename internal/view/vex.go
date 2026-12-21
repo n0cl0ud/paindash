@@ -40,7 +40,7 @@ func VEXProducts(ds *model.Dataset, e model.Exception) []VEXProduct {
 			}
 		}
 		for typ, ps := range purls {
-			id := imagePURL(c.Ref, c.Digest)
+			id := ImagePURL(c.Ref, c.Digest)
 			im := images[id]
 			if im == nil {
 				im = &image{}
@@ -118,7 +118,7 @@ func NotLinkedVEX(ds *model.Dataset) []VEXNotLinked {
 	entries := map[key]*entry{}
 	done := map[string]bool{}
 	for _, c := range ds.Containers {
-		id := imagePURL(c.Ref, c.Digest)
+		id := ImagePURL(c.Ref, c.Digest)
 		if done[id] {
 			continue
 		}
@@ -164,8 +164,9 @@ func NotLinkedVEX(ds *model.Dataset) []VEXNotLinked {
 	return out
 }
 
-// imagePURL names an image by its digest.
-func imagePURL(ref, digest string) string {
+// ImagePURL names an image by its digest: what an OpenVEX statement about it
+// calls its product.
+func ImagePURL(ref, digest string) string {
 	host, path := splitImage(ref)
 	if host == "docker.io" && len(path) == 1 {
 		path = []string{"library", path[0]}

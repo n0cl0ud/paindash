@@ -75,7 +75,7 @@ func (s *Syncer) expireExceptions(ctx context.Context) {
 		}
 		for _, env := range envs {
 			s.Emit.Emit(ctx, model.LiveEvent{
-				Env: env, Type: model.EventExceptionExp,
+				Env: env, Type: model.EventExceptionExp, Scope: &model.EventScope{Namespace: e.Namespace, Workload: e.Workload},
 				Title: fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, e.Scope()),
 			})
 		}

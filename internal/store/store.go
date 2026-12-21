@@ -894,7 +894,7 @@ func (s *Store) MarkKEV(ctx context.Context, catalog map[string]time.Time) ([]st
 // ---- events & state ---------------------------------------------------------
 
 func (s *Store) AddEvent(ctx context.Context, ev *model.LiveEvent) error {
-	var workload, delta []byte
+	var workload, delta, scope []byte
 	var sev *string
 	var err error
 	if ev.Severity != nil {
@@ -906,18 +906,23 @@ func (s *Store) AddEvent(ctx context.Context, ev *model.LiveEvent) error {
 			return err
 		}
 	}
+	if ev.Scope != nil {
+		if scope, err = json.Marshal(ev.Scope); err != nil {
+			return err
+		}
+	}
 	if ev.Delta != nil {
 		if delta, err = json.Marshal(ev.Delta); err != nil {
 			return err
 		}
 	}
-	return s.pool.QueryRow(ctx, `INSERT INTO events (env, cluster, type, title, severity, workload, image, delta)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, ts`,
-		ev.Env, ev.Cluster, string(ev.Type), ev.Title, sev, workload, ev.Image, delta).Scan(&ev.ID, &ev.TS)
+	return s.pool.QueryRow(ctx, `INSERT INTO events (env, cluster, type, title, severity, workload, image, delta, scope)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, ts`,
+		ev.Env, ev.Cluster, string(ev.Type), ev.Title, sev, workload, ev.Image, delta, scope).Scan(&ev.ID, &ev.TS)
 }
 
 func (s *Store) Events(ctx context.Context, env string, limit int) ([]model.LiveEvent, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, ts, env, cluster, type, title, severity, workload, image, delta
+	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+`
 		FROM events WHERE env = $1 OR env = '*' ORDER BY id DESC LIMIT $2`, env, limit)
 	if err != nil {
 		return nil, err
@@ -925,13 +930,21 @@ func (s *Store) Events(ctx context.Context, env string, limit int) ([]model.Live
 	return pgx.CollectRows(rows, scanEvent)
 }
 
+const eventCols = `id, ts, env, cluster, type, title, severity, workload, image, delta, scope`
+
 func scanEvent(row pgx.CollectableRow) (model.LiveEvent, error) {
 	var ev model.LiveEvent
 	var typ string
 	var sev *string
-	var workload, delta []byte
-	if err := row.Scan(&ev.ID, &ev.TS, &ev.Env, &ev.Cluster, &typ, &ev.Title, &sev, &workload, &ev.Image, &delta); err != nil {
+	var workload, delta, scope []byte
+	if err := row.Scan(&ev.ID, &ev.TS, &ev.Env, &ev.Cluster, &typ, &ev.Title, &sev, &workload, &ev.Image, &delta, &scope); err != nil {
 		return ev, err
+	}
+	if scope != nil {
+		ev.Scope = &model.EventScope{}
+		if err := json.Unmarshal(scope, ev.Scope); err != nil {
+			return ev, err
+		}
 	}
 	ev.Type = model.EventType(typ)
 	if sev != nil {
@@ -956,7 +969,7 @@ func scanEvent(row pgx.CollectableRow) (model.LiveEvent, error) {
 // EventsSince lists the events of env (and of all envs) after since, oldest
 // first.
 func (s *Store) EventsSince(ctx context.Context, env string, since time.Time, limit int) ([]model.LiveEvent, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, ts, env, cluster, type, title, severity, workload, image, delta
+	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+`
 		FROM events WHERE (env = $1 OR env = '*') AND ts > $2 ORDER BY id LIMIT $3`, env, since, limit)
 	if err != nil {
 		return nil, err
@@ -1323,7 +1336,12 @@ const MaxClaims = 20
 
 var ErrTooManyClaims = fmt.Errorf("%d fix tasks claimed already: release some first", MaxClaims)
 
-const claimCols = `env, kind, repo, image, places, claimed_by, via, pull_request, claimed_at, expires_at`
+// A claim is its rows, one per place, written together: they have the same
+// times and the same pull request.
+const (
+	claimCols  = `env, kind, repo, image, array_agg(place ORDER BY place), claimed_by, via, pull_request, claimed_at, expires_at`
+	claimGroup = ` GROUP BY env, kind, repo, image, claimed_by, via, pull_request, claimed_at, expires_at`
+)
 
 func scanClaim(row pgx.CollectableRow) (model.FixClaim, error) {
 	var c model.FixClaim
@@ -1334,56 +1352,86 @@ func scanClaim(row pgx.CollectableRow) (model.FixClaim, error) {
 // FixClaims lists the claims that have not expired. Some can be about images
 // that no longer run (model.FixClaim.Concerns).
 func (s *Store) FixClaims(ctx context.Context) ([]model.FixClaim, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE expires_at > now()`)
+	rows, err := s.pool.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE expires_at > now()`+claimGroup+` ORDER BY claimed_at, env, repo, image`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanClaim)
 }
 
-// ClaimFix makes or renews a claim: for a day, and for two weeks once it has its
-// pull request. mine is false when somebody else has it: the claim is theirs. One
-// that expired, or that was made for other images, is free. ErrTooManyClaims keeps
-// the work of everyone else from being frozen.
+// ClaimFix makes or renews a claim on the places of a fix task: for a day, and
+// for two weeks once it has its pull request. mine is false when somebody else
+// has one of these places: the claim is theirs. A place whose claim expired is
+// free, and so are the places of other images: a claim is about the ones it
+// names. ErrTooManyClaims keeps the work of everyone else from being frozen.
 func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixClaim, mine bool, err error) {
+	if len(c.Places) == 0 {
+		return got, false, errors.New("a claim without a place")
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// One claim at a time: two for the same new place would both find it free.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('paindash.fix_claims'))`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE env = $1 AND place = ANY($2) AND expires_at <= now()`, c.Env, c.Places); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE (env, kind, repo, image, claimed_by, via) IN (
+				SELECT env, kind, repo, image, claimed_by, via FROM fix_claims WHERE env = $1 AND place = ANY($2) AND NOT (claimed_by = $3 AND via = $4))`+
+			claimGroup+` ORDER BY claimed_at LIMIT 1`, c.Env, c.Places, c.By, c.Via)
+		if err != nil {
+			return err
+		}
+		if got, err = pgx.CollectExactlyOneRow(rows, scanClaim); err == nil || !errors.Is(err, pgx.ErrNoRows) {
+			return err // theirs, or an error
+		}
 		var others int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM fix_claims WHERE claimed_by = $1 AND expires_at > now() AND (env, kind, repo, image) <> ($2, $3, $4, $5)`,
+		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT (env, kind, repo, image)) FROM fix_claims
+			WHERE claimed_by = $1 AND expires_at > now() AND (env, kind, repo, image) <> ($2, $3, $4, $5)`,
 			c.By, c.Env, c.Kind, c.Repo, c.Image).Scan(&others); err != nil {
 			return err
 		}
 		if others >= MaxClaims {
 			return ErrTooManyClaims
 		}
-		rows, err := tx.Query(ctx, `INSERT INTO fix_claims AS f (env, kind, repo, image, places, claimed_by, via, pull_request, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + CASE WHEN $8 = '' THEN interval '1 day' ELSE interval '14 days' END)
-			ON CONFLICT (env, kind, repo, image) DO UPDATE SET places = excluded.places, claimed_by = excluded.claimed_by, via = excluded.via,
-				pull_request = CASE WHEN excluded.pull_request = '' AND f.places && excluded.places AND f.expires_at > now() THEN f.pull_request ELSE excluded.pull_request END,
-				claimed_at = CASE WHEN f.places && excluded.places AND f.expires_at > now() THEN f.claimed_at ELSE now() END,
-				expires_at = CASE WHEN excluded.pull_request = '' AND f.pull_request <> '' AND f.places && excluded.places AND f.expires_at > now()
-					THEN now() + interval '14 days' ELSE excluded.expires_at END
-			WHERE f.claimed_by = excluded.claimed_by AND f.via = excluded.via OR f.expires_at <= now() OR NOT f.places && excluded.places
-			RETURNING `+claimCols, c.Env, c.Kind, c.Repo, c.Image, c.Places, c.By, c.Via, c.PullRequest)
-		if err != nil {
+		// What the claim keeps of the one it renews: since when, and its pull request.
+		var at *time.Time
+		pr := c.PullRequest
+		var was string
+		var since time.Time
+		switch err := tx.QueryRow(ctx, `SELECT pull_request, claimed_at FROM fix_claims
+			WHERE env = $1 AND place = ANY($2) AND claimed_by = $3 AND via = $4 ORDER BY claimed_at LIMIT 1`, c.Env, c.Places, c.By, c.Via).Scan(&was, &since); {
+		case err == nil:
+			if at = &since; pr == "" {
+				pr = was
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		// Its former places are not its places anymore: the images changed.
+		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE claimed_by = $1 AND via = $2 AND (env, kind, repo, image) = ($3, $4, $5, $6)
+			OR env = $3 AND place = ANY($7)`, c.By, c.Via, c.Env, c.Kind, c.Repo, c.Image, c.Places); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO fix_claims (env, place, kind, repo, image, claimed_by, via, pull_request, claimed_at, expires_at)
+			SELECT $1, p, $3, $4, $5, $6, $7, $8, COALESCE($9, now()), now() + CASE WHEN $8 = '' THEN interval '1 day' ELSE interval '14 days' END
+			FROM unnest($2::text[]) AS p`, c.Env, c.Places, c.Kind, c.Repo, c.Image, c.By, c.Via, pr, at); err != nil {
+			return err
+		}
+		if rows, err = tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE env = $1 AND place = ANY($2)`+claimGroup, c.Env, c.Places); err != nil {
 			return err
 		}
 		got, err = pgx.CollectExactlyOneRow(rows, scanClaim)
-		if mine = err == nil; mine || !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if rows, err = tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE env = $1 AND kind = $2 AND repo = $3 AND image = $4`, c.Env, c.Kind, c.Repo, c.Image); err != nil {
-			return err
-		}
-		got, err = pgx.CollectExactlyOneRow(rows, scanClaim)
+		mine = err == nil
 		return err
 	})
 	return got, mine, err
 }
 
-// ReleaseFix ends a claim, only one of c.By when it is set.
+// ReleaseFix ends the claims on the places of a fix task, only the ones of c.By
+// when it is set.
 func (s *Store) ReleaseFix(ctx context.Context, c model.FixClaim) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM fix_claims WHERE env = $1 AND kind = $2 AND repo = $3 AND image = $4 AND $5 IN ('', claimed_by)`,
-		c.Env, c.Kind, c.Repo, c.Image, c.By)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM fix_claims WHERE env = $1 AND place = ANY($2) AND $3 IN ('', claimed_by)`, c.Env, c.Places, c.By)
 	return tag.RowsAffected() > 0, err
 }
 
