@@ -341,6 +341,16 @@ type Meta struct {
 	// SignOut: paindash holds the session (oidc, local) and signs out with
 	// POST /auth/logout.
 	SignOut bool `json:"signOut"`
+	// Access is what the caller may read and do.
+	Access AccessInfo `json:"access"`
+}
+
+// AccessInfo tells a caller what its access is. Restricted: something that
+// runs is out of its reach, and the numbers it gets are those of the rest.
+type AccessInfo struct {
+	Role       string `json:"role"` // the highest it has somewhere: none, summary, reader, fixer, editor
+	Restricted bool   `json:"restricted"`
+	Tokens     bool   `json:"tokens"` // may make API tokens
 }
 
 type ImageCounts struct {

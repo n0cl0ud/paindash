@@ -38,5 +38,10 @@
   "inventory": {
     "lastSyncAt": null
   },
-  "user": ""
+  "user": "",
+  "access": {
+    "role": "editor",
+    "restricted": false,
+    "tokens": true
+  }
 }

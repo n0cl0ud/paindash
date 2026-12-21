@@ -131,7 +131,7 @@ func TestClaims(t *testing.T) {
 		}
 	}
 	// Without a repository to compare it with, any pull request could be shown.
-	s.GitOpsRepo, s.viewsFor = "", nil
+	s.GitOpsRepo, s.views = "", nil
 	for _, x := range v1List(t, h, urgent) {
 		if x.Repo != "" {
 			t.Fatalf("%+v", x)

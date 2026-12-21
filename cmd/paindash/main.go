@@ -163,6 +163,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 	}
 	policy := auth.Policy{Allowed: list(os.Getenv("PAINDASH_ALLOWED_GROUPS")), Editors: list(os.Getenv("PAINDASH_EDITOR_GROUPS"))}
+	srv.Policy = policy.Policy // what the ones who get in read and do, from the same lists
 	switch mode := env("PAINDASH_AUTH", "pomerium"); mode {
 	case "pomerium":
 		jwks, aud := os.Getenv("PAINDASH_POMERIUM_JWKS_URL"), os.Getenv("PAINDASH_POMERIUM_AUDIENCE")

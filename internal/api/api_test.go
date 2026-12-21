@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/live"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store"
@@ -21,9 +22,21 @@ import (
 
 // testServer serves a dataset from memory: no request may reach the store.
 func testServer(ds *model.Dataset) *Server {
-	return &Server{Store: &store.Store{}, cached: ds, Hub: live.NewHub(), Envs: []string{"prod", "dev"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	return &Server{Store: &store.Store{}, cached: rootOf(ds), Hub: live.NewHub(), Envs: []string{"prod", "dev"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		fixClaims: func(context.Context) ([]model.FixClaim, error) { return nil, nil }}
 }
+
+func rootOf(ds *model.Dataset) *access.Root {
+	if ds == nil {
+		return nil
+	}
+	return access.NewRoot(ds)
+}
+
+// all is everything that the server serves, and use replaces it.
+func (s *Server) all() *model.Dataset { return s.cached.Unrestricted() }
+
+func (s *Server) use(ds *model.Dataset) { s.cached, s.views = access.NewRoot(ds), nil }
 
 func testDataset() *model.Dataset {
 	ds := &model.Dataset{Findings: map[string][]model.FindingRow{}, Vulns: map[string]model.Vuln{}, ImageStatus: map[string]string{}}
@@ -65,10 +78,10 @@ func TestViewsBounded(t *testing.T) {
 		t.Errorf("%d views for one scope", len(s.views))
 	}
 
-	prod := s.envView(s.cached, "prod", scope{})
+	prod := s.envView(s.all(), "prod", scope{})
 	for i := range 10_000 {
 		summary(fmt.Sprintf("env=prod&ns=n%d", i))
-		if i%100 == 0 && s.envView(s.cached, "prod", scope{}) != prod {
+		if i%100 == 0 && s.envView(s.all(), "prod", scope{}) != prod {
 			t.Fatalf("the view in use was dropped after %d scopes", i)
 		}
 	}

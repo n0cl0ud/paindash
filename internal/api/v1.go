@@ -36,6 +36,8 @@ type v1Meta struct {
 		LastSyncAt *time.Time `json:"lastSyncAt"`
 	} `json:"inventory"`
 	User string `json:"user"` // who is asking, "" without authentication
+	// Access: what the one who asks may read. Restricted: only a part of what runs.
+	Access model.AccessInfo `json:"access"`
 }
 
 type v1Summary struct {
@@ -123,24 +125,13 @@ type v1Image struct {
 	Guessed    bool   `json:"guessed"`
 }
 
-func (s *Server) v1Routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/meta", s.v1Meta)
-	mux.HandleFunc("GET /api/v1/summary", s.v1Summary)
-	mux.HandleFunc("GET /api/v1/findings", s.v1Findings)
-	mux.HandleFunc("GET /api/v1/workloads/{cluster}/{namespace}/{kind}/{name}", s.v1Workload)
-	mux.HandleFunc("GET /api/v1/fix-tasks", s.v1Tasks)
-	mux.HandleFunc("GET /api/v1/fix-tasks/{id}", s.v1TaskByID)
-	mux.HandleFunc("POST /api/v1/fix-tasks/{id}/claim", s.claimTask)
-	mux.HandleFunc("POST /api/v1/fix-tasks/{id}/release", s.releaseTask)
-	mux.HandleFunc("GET /api/v1/repos/{owner}/{name}", s.v1Repo)
-}
-
 func (s *Server) v1Meta(w http.ResponseWriter, r *http.Request) {
 	ds, ok := s.load(w, r)
 	if !ok {
 		return
 	}
-	m := v1Meta{Envs: s.envInfos(ds), Promotion: nonNilStrings(s.Promotion), GitOpsRepo: s.GitOpsRepo}
+	a := callerOf(r).access
+	m := v1Meta{Envs: s.envInfos(ds, a), Promotion: s.promotion(a), GitOpsRepo: s.GitOpsRepo, Access: accessInfo(a)}
 	m.VulnDB.BuiltAt, m.VulnDB.CheckedAt = stateTime(ds, store.StateVulnDBBuilt), stateTime(ds, store.StateVulnDBChecked)
 	if t, err := s.Store.StateTime(r.Context(), store.StateInventorySync); err == nil && !t.IsZero() {
 		m.Inventory.LastSyncAt = &t
@@ -317,7 +308,7 @@ func (s *Server) v1Repo(w http.ResponseWriter, r *http.Request) {
 			images = append(images, v1Image{c.Env, c.WorkloadRef, c.Container, c.Image, c.Digest, model.WiderExposure(model.ExposureNone, c.Exposure), o.FirstParty, o.Revision, o.Guessed})
 		}
 	}
-	for _, e := range s.envInfos(ds) {
+	for _, e := range s.envInfos(ds, callerOf(r).access) {
 		for _, t := range s.tasks(ds, e.Name, scope) {
 			if strings.EqualFold(t.Repo, repo) {
 				tasks = append(tasks, s.v1TaskOf(r, t, claims))

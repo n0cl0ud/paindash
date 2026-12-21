@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -174,6 +175,23 @@ func FromGroups(allowed, editors []string) *Policy {
 	}
 	return p
 }
+
+// Source is where the policy in force comes from: it can be replaced while
+// paindash runs, when its file changes.
+type Source struct{ current atomic.Pointer[Policy] }
+
+// NewSource starts with a policy.
+func NewSource(p *Policy) *Source {
+	s := &Source{}
+	s.current.Store(p)
+	return s
+}
+
+// Policy is the one in force.
+func (s *Source) Policy() *Policy { return s.current.Load() }
+
+// Set puts another policy in force, for the requests that follow.
+func (s *Source) Set(p *Policy) { s.current.Store(p) }
 
 // ID tells a policy from the next one.
 func (p *Policy) ID() string { return p.id }

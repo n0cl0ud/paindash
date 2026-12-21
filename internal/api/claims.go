@@ -145,7 +145,7 @@ func (s *Server) taskByID(w http.ResponseWriter, r *http.Request) (fix.Task, boo
 	if !ok {
 		return fix.Task{}, false
 	}
-	for _, e := range s.envInfos(ds) {
+	for _, e := range s.envInfos(ds, callerOf(r).access) {
 		for _, scope := range []fix.Scope{fix.Todo, fix.Fixable} {
 			for _, t := range s.tasks(ds, e.Name, scope) {
 				if t.ID == r.PathValue("id") {

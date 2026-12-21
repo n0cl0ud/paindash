@@ -124,14 +124,14 @@ func TestV1Tasks(t *testing.T) {
 	}
 
 	// Once the images changed, the task is not found anymore.
-	ds := *s.cached
+	ds := *s.all()
 	ds.Containers = slices.Clone(ds.Containers)
 	for i, c := range ds.Containers {
 		if c.Env == "prod" && c.Name == "checkout-api" {
 			ds.Containers[i].Digest = "sha256:new"
 		}
 	}
-	s.cached = &ds
+	s.use(&ds)
 	if code, _ := get(h, "/api/v1/fix-tasks/"+several.ID); code != http.StatusNotFound {
 		t.Errorf("stale task: %d", code)
 	}
@@ -162,7 +162,7 @@ func TestV1Tasks(t *testing.T) {
 // What people write stays out of what agents read.
 func TestV1LeavesTextsOut(t *testing.T) {
 	s := demoServer(t)
-	s.cached.Exceptions = []model.Exception{{VulnID: "CVE-2099-0007", Package: "golang.org/x/net", Statement: "SECRET-STATEMENT", Author: "alice@example.com", ExpiresAt: time.Now().Add(time.Hour)}}
+	s.all().Exceptions = []model.Exception{{VulnID: "CVE-2099-0007", Package: "golang.org/x/net", Statement: "SECRET-STATEMENT", Author: "alice@example.com", ExpiresAt: time.Now().Add(time.Hour)}}
 	_, body := get(s.Handler(), "/api/v1/findings?env=prod&include=excepted,suspect&limit=5000")
 	if !strings.Contains(body, `"exceptedUntil":"20`) {
 		t.Error("the exception does not show")

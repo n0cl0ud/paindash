@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/fix"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/view"
@@ -58,7 +59,10 @@ const maxViews = 200
 // A page loads the summary, two findings lists and the workloads of the same
 // env and scope, and prefetches the other envs: compute each (dataset, env,
 // scope) once and serve every request from it.
-type viewKey struct{ env, ns, wl, exp string }
+type viewKey struct {
+	ds               *model.Dataset // of an access: the whole, or its part
+	env, ns, wl, exp string
+}
 
 type envView struct {
 	once      sync.Once
@@ -84,10 +88,10 @@ type taskList struct {
 
 // envView returns the views of env under a scope.
 func (s *Server) envView(ds *model.Dataset, env string, sc scope) *envView {
-	key := viewKey{env, strings.Join(sc.ns, ","), strings.Join(sc.wl, ","), strings.Join(sc.exp, ",")}
+	key := viewKey{ds, env, strings.Join(sc.ns, ","), strings.Join(sc.wl, ","), strings.Join(sc.exp, ",")}
 	s.viewsMu.Lock()
-	if s.viewsFor != ds {
-		s.viewsFor, s.views = ds, map[viewKey]*envView{}
+	if s.views == nil {
+		s.views = map[viewKey]*envView{}
 	}
 	v, ok := s.views[key]
 	if !ok {
@@ -135,14 +139,15 @@ func (s *Server) findingsOf(ds *model.Dataset, env string, sc scope, notLinked b
 // env returns the ?env= of a request, the first configured one by default. ok
 // is false when it is neither configured nor in the inventory.
 func (s *Server) env(r *http.Request, ds *model.Dataset) (env string, ok bool) {
+	envs := s.envs(callerOf(r).access)
 	env = r.URL.Query().Get("env")
 	switch {
-	case env == "" && len(s.Envs) > 0:
-		return s.Envs[0], true
+	case env == "" && len(envs) > 0:
+		return envs[0], true
 	case env == "":
 		return "prod", true
 	}
-	return env, slices.Contains(s.Envs, env) || slices.ContainsFunc(ds.Containers, func(c model.Container) bool { return c.Env == env })
+	return env, slices.Contains(envs, env) || slices.ContainsFunc(ds.Containers, func(c model.Container) bool { return c.Env == env })
 }
 
 // scoped loads the dataset and reads the env and scope of a request. ok is
@@ -159,6 +164,13 @@ func (s *Server) scoped(w http.ResponseWriter, r *http.Request) (ds *model.Datas
 	if err != nil {
 		badRequest(w, err)
 		return nil, "", scope{}, false
+	}
+	// The numbers of a namespace or of a workload tell of it: a scope is for
+	// what the caller may read, not for all that it may count.
+	if !sc.empty() && callerOf(r).level <= access.Summary {
+		if ds, ok = s.loadAs(w, r, access.Reader); !ok {
+			return nil, "", scope{}, false
+		}
 	}
 	return ds, env, sc, true
 }

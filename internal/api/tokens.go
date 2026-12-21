@@ -12,19 +12,6 @@ import (
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
-// tokenRoutes are the API tokens of the signed-in user. Without authentication
-// there is nobody to make one for, and no need for it.
-func (s *Server) tokenRoutes(mux *http.ServeMux) {
-	if s.Tokens == nil {
-		return
-	}
-	mux.HandleFunc("GET /api/tokens", s.listTokens)
-	mux.HandleFunc("POST /api/tokens", s.addToken)
-	mux.HandleFunc("POST /api/tokens/authorize", s.authorizeToken)
-	mux.HandleFunc("POST /api/tokens/{id}/revoke", s.revokeToken)
-	mux.HandleFunc("POST "+auth.ExchangePath, s.exchangeToken)
-}
-
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.identity(w, r)
 	if !ok {

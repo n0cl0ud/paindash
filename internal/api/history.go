@@ -238,7 +238,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	} else {
 		points, scopedSince = map[string][]model.HistoryPoint{}, map[string]time.Time{}
 		in := func(f model.HistoryFact) bool { return view.InScope(f, sc.ns, sc.wl, sc.exp) }
-		for _, e := range s.envInfos(ds) {
+		for _, e := range s.envInfos(ds, callerOf(r).access) {
 			spans, first, err := s.Store.HistoryFactsSince(r.Context(), e.Name, since)
 			if err != nil {
 				s.fail(w, err)
@@ -252,7 +252,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 			points[e.Name] = scopedHistory(spans, first, since, now, in)
 		}
 	}
-	for _, e := range s.envInfos(ds) {
+	for _, e := range s.envInfos(ds, callerOf(r).access) {
 		if scopedSince != nil && scopedSince[e.Name].IsZero() {
 			continue
 		}

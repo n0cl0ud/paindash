@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/live"
 	"github.com/n0cl0ud/paindash/internal/model"
@@ -45,6 +46,10 @@ type Server struct {
 	Promotion []string
 	// Tokens let scripts read /api/v1, next to Auth (nil without it).
 	Tokens *auth.Tokens
+	// Policy is the access policy in force, the one that Auth lets people in
+	// with (nil: the one without any list of groups). It tells what each of
+	// them reads and does.
+	Policy func() *access.Policy
 	// AuthDisabled: anyone reaching the port is served, the UI says so.
 	AuthDisabled bool
 	// SignOut: Auth keeps its own session cookie (oidc, local), ended by
@@ -68,7 +73,7 @@ type Server struct {
 	HistoryBackfill func(env string, first model.HistoryPoint) []model.HistoryPoint
 
 	mu         sync.Mutex
-	cached     *model.Dataset
+	cached     *access.Root    // everything that runs: handlers read it through load
 	cachedAt   int64           // store version of the cached dataset
 	cachedTime time.Time       // when it was loaded
 	unlisted   map[string]bool // registries already told about, see hintRegistries
@@ -82,8 +87,7 @@ type Server struct {
 	now          func() time.Time                                // time.Now, except in tests
 
 	viewsMu  sync.Mutex
-	viewsFor *model.Dataset // dataset the cached views were computed from
-	views    map[viewKey]*envView
+	views    map[viewKey]*envView // of the datasets of the cached root
 	viewUses int64
 }
 
@@ -110,23 +114,9 @@ func (s *Server) Handler() http.Handler {
 		s.fixClaims = s.Store.FixClaims
 	}
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/meta", s.meta)
-	api.HandleFunc("GET /api/summary", s.summary)
-	api.HandleFunc("GET /api/findings", s.findings)
-	api.HandleFunc("GET /api/workloads", s.workloads)
-	api.HandleFunc("GET /api/workloads/{cluster}/{namespace}/{kind}/{name}", s.workload)
-	api.HandleFunc("GET /api/images", s.images)
-	api.HandleFunc("GET /api/workloads/{cluster}/{namespace}/{kind}/{name}/prompt", s.workloadPrompt)
-	api.HandleFunc("GET /api/prompt", s.vulnPrompt)
-	api.HandleFunc("GET /api/exceptions", s.exceptions)
-	api.HandleFunc("GET /api/exceptions/openvex", s.openVEX)
-	api.HandleFunc("POST /api/exceptions", s.addException)
-	api.HandleFunc("POST /api/exceptions/{id}/revoke", s.revokeException)
-	api.HandleFunc("GET /api/events", s.events)
-	api.HandleFunc("GET /api/history", s.history)
-	api.HandleFunc("GET /api/stream", s.stream)
-	s.v1Routes(api)
-	s.tokenRoutes(api)
+	for _, rt := range s.routes() {
+		api.HandleFunc(rt.pattern, s.guard(rt))
+	}
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
@@ -144,8 +134,9 @@ func (s *Server) Handler() http.Handler {
 	return s.harden(h)
 }
 
-// dataset returns the read model, reloaded only after a store write.
-func (s *Server) dataset(ctx context.Context) (*model.Dataset, error) {
+// root returns the read model, reloaded only after a store write. It holds
+// everything: load gives a handler the part of its caller.
+func (s *Server) root(ctx context.Context) (*access.Root, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.Store.Version()
@@ -159,9 +150,12 @@ func (s *Server) dataset(ctx context.Context) (*model.Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.cached, s.cachedAt, s.cachedTime = ds, v, time.Now()
+	s.cached, s.cachedAt, s.cachedTime = access.NewRoot(ds), v, time.Now()
+	s.viewsMu.Lock()
+	s.views = nil // of the previous datasets
+	s.viewsMu.Unlock()
 	s.hintRegistries(ds)
-	return ds, nil
+	return s.cached, nil
 }
 
 // hintRegistries tells once about each place, not listed as ours, that images
@@ -182,9 +176,12 @@ func (s *Server) hintRegistries(ds *model.Dataset) {
 	}
 }
 
-func (s *Server) envInfos(ds *model.Dataset) []model.EnvInfo {
+// envInfos lists the environments of a dataset with their clusters, and the
+// configured ones where the access can have something to count: the others
+// are not to know of.
+func (s *Server) envInfos(ds *model.Dataset, a access.Access) []model.EnvInfo {
 	clusters := map[string]map[string]bool{}
-	for _, e := range s.Envs {
+	for _, e := range s.envs(a) {
 		clusters[e] = map[string]bool{}
 	}
 	for _, c := range ds.Containers {
@@ -193,7 +190,7 @@ func (s *Server) envInfos(ds *model.Dataset) []model.EnvInfo {
 		}
 		clusters[c.Env][c.Cluster] = true
 	}
-	names := slices.Clone(s.Envs)
+	names := s.envs(a)
 	var extra []string
 	for e := range clusters {
 		if !slices.Contains(names, e) {
@@ -231,7 +228,9 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m model.Meta
-	m.Envs = s.envInfos(ds)
+	a := callerOf(r).access
+	m.Envs = s.envInfos(ds, a)
+	m.Access = accessInfo(a)
 	m.User = auth.UserFrom(r.Context())
 	m.VulnDB.BuiltAt = stateTime(ds, store.StateVulnDBBuilt)
 	m.VulnDB.CheckedAt = stateTime(ds, store.StateVulnDBChecked)
@@ -243,7 +242,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 	m.ExposureAvailable = ds.State[store.StateExposure] == "1"
 	m.Demo = s.Demo
 	m.GitOpsRepo = s.GitOpsRepo
-	m.Promotion = nonNilStrings(s.Promotion)
+	m.Promotion = s.promotion(a)
 	m.AuthDisabled = s.AuthDisabled
 	m.SignOut = s.SignOut
 	writeJSON(w, http.StatusOK, m)
@@ -454,15 +453,6 @@ func (s *Server) ui() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) load(w http.ResponseWriter, r *http.Request) (*model.Dataset, bool) {
-	ds, err := s.dataset(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return nil, false
-	}
-	return ds, true
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {

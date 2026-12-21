@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store"
 )
@@ -89,10 +90,11 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 // refresh computes a new snapshot: findings once per env, reused for the
 // summary and the workloads.
 func (c *collector) refresh(ctx context.Context) error {
-	ds, err := c.s.dataset(ctx)
+	root, err := c.s.root(ctx)
 	if err != nil {
 		return err
 	}
+	ds := root.Unrestricted() // the metrics, and the history they record, are of everything
 	var ms []prometheus.Metric
 	add := func(d *prometheus.Desc, v float64, labels ...string) {
 		ms = append(ms, prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v, labels...))
@@ -122,7 +124,7 @@ func (c *collector) refresh(ctx context.Context) error {
 	}
 	now := time.Now()
 	pending := map[string]bool{}
-	for _, e := range c.s.envInfos(ds) {
+	for _, e := range c.s.envInfos(ds, access.Open()) {
 		env := e.Name
 		ev := c.s.envView(ds, env, scope{})
 		sum := ev.summary

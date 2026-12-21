@@ -184,6 +184,33 @@ func (a Access) Everything(level Level) bool {
 	return slices.ContainsFunc(a.bindings, func(b *binding) bool { return b.level >= level && b.Everything() })
 }
 
+// ReachesEnv tells whether the access can have that level on something of an
+// environment, whatever runs there today: the environments that it may know of.
+func (a Access) ReachesEnv(env string, level Level) bool {
+	if a.open {
+		return true
+	}
+	if a.token != nil && (a.token.Level < level || !among(a.token.Envs, env)) {
+		return false
+	}
+	return slices.ContainsFunc(a.bindings, func(b *binding) bool { return b.level >= level && among(b.Envs, env) })
+}
+
+// WholeEnv tells whether the access has that level on all that runs in an
+// environment: what is said of the environment as a whole is for it.
+func (a Access) WholeEnv(env string, level Level) bool {
+	whole := func(s Selector) bool {
+		return among(s.Envs, env) && len(s.Clusters)+len(s.Namespaces)+len(s.Workloads) == 0
+	}
+	if a.open {
+		return true
+	}
+	if a.token != nil && (a.token.Level < level || !whole(a.token.Selector)) {
+		return false
+	}
+	return slices.ContainsFunc(a.bindings, func(b *binding) bool { return b.level >= level && whole(b.Selector) })
+}
+
 // Restricted tells whether something that runs is out of its reach.
 func (a Access) Restricted() bool { return !a.Everything(Summary) }
 

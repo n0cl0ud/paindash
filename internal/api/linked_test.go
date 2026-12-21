@@ -121,9 +121,9 @@ func TestNotLinkedFindings(t *testing.T) {
 func TestNotLinkedCountNowhere(t *testing.T) {
 	with := demoServer(t)
 	without := demoServer(t)
-	only := *without.cached
+	only := *without.all()
 	only.NotLinked = nil
-	without.cached = &only
+	without.use(&only)
 	a, b := with.Handler(), without.Handler()
 	same := func(path string) string {
 		t.Helper()

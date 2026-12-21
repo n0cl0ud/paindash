@@ -5,8 +5,8 @@ package auth
 
 import (
 	"context"
-	"slices"
 
+	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
@@ -22,37 +22,34 @@ func StillSignedIn(ctx context.Context) bool {
 	return !ok || check()
 }
 
-// Policy decides from groups who gets in and who may record exceptions.
+// Policy decides from groups who gets in. What each may read and do there is
+// for the API to tell, from the same access policy.
 type Policy struct {
 	Allowed []string // groups allowed in; empty: any authenticated user
 	Editors []string // groups that may record and revoke exceptions; empty: anyone allowed in
+	// Access, when there is a policy file, replaces the two lists.
+	Access *access.Source
 }
 
-func (p Policy) allows(groups []string) bool {
-	return len(p.Allowed) == 0 || intersects(groups, p.Allowed)
+// Policy is the access policy in force.
+func (p Policy) Policy() *access.Policy {
+	if p.Access != nil {
+		return p.Access.Policy()
+	}
+	return access.FromGroups(p.Allowed, p.Editors)
 }
+
+func (p Policy) allows(groups []string) bool { return p.Policy().For(groups, nil).Enters() }
 
 // relevant keeps the groups the policy looks at: a session cookie stays small
 // whatever the number of groups the identity provider returns.
-func (p Policy) relevant(groups []string) []string {
-	var out []string
-	for _, g := range groups {
-		if slices.Contains(p.Allowed, g) || slices.Contains(p.Editors, g) {
-			out = append(out, g)
-		}
-	}
-	return out
-}
+func (p Policy) relevant(groups []string) []string { return p.Policy().Relevant(groups) }
 
 func (p Policy) user(email, subject string, groups []string) *model.User {
 	if groups == nil {
 		groups = []string{}
 	}
-	return &model.User{Email: email, Subject: subject, Groups: groups, CanEdit: len(p.Editors) == 0 || intersects(groups, p.Editors)}
-}
-
-func intersects(a, b []string) bool {
-	return slices.ContainsFunc(a, func(g string) bool { return slices.Contains(b, g) })
+	return &model.User{Email: email, Subject: subject, Groups: groups, CanEdit: p.Policy().For(groups, nil).Max() >= access.Editor}
 }
 
 // subjectOf identifies a user for good: the issuer, and its own identifier.
