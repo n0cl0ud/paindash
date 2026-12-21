@@ -12,6 +12,17 @@ tests:
     template: deployment.yaml
   - notContains: {path: "spec.template.spec.volumes", any: true, content: {name: access}}
     template: deployment.yaml
+- it: renders with the values of a release of before, which have no access policy at all
+  set:
+    auth.access: null
+    auth.tokenGroupsMaxAge: null
+  asserts:
+  - hasDocuments: {count: 0}
+    template: access-configmap.yaml
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ACCESS_FILE}}
+    template: deployment.yaml
+  - notContains: {path: "spec.template.spec.volumes", any: true, content: {name: access}}
+    template: deployment.yaml
 - it: writes the bindings as the policy file, and mounts it as a directory
   set:
     auth.access.bindings:
@@ -109,6 +120,12 @@ tests:
 - it: refuses a role that is none
   set:
     auth.access.bindings: [{name: security, groups: [sec], role: admin}]
+  asserts:
+  - failedTemplate: {}
+    template: deployment.yaml
+- it: refuses a list that lost its names, which would name everything
+  set:
+    auth.access.bindings: [{name: one, groups: [team], role: reader, namespaces: []}]
   asserts:
   - failedTemplate: {}
     template: deployment.yaml

@@ -334,6 +334,7 @@ func TestTokenRoles(t *testing.T) {
 		"the role is what counts":          {"sec", TokenRequest{Role: "summary", Claims: true}, "summary", "everything", ""},
 		"for a namespace":                  {"sec", TokenRequest{Role: "reader", Scope: scope("pay", "shop-*")}, "reader", "namespaces pay, shop-*", ""},
 		"a scope that names nothing":       {"sec", TokenRequest{Scope: &model.TokenScope{}}, "reader", "everything", ""},
+		"a list that lost its names":       {"sec", TokenRequest{Scope: &model.TokenScope{Namespaces: []string{}}}, "", "", "namespaces: an empty list"},
 		"every dimension":                  {"sec", TokenRequest{Scope: &model.TokenScope{Envs: []string{"prod"}, Clusters: []string{"eu-*"}, Workloads: []string{"pay/api"}}}, "reader", "envs prod, in clusters eu-*, in workloads pay/api", ""},
 		"never an editor":                  {"sec", TokenRequest{Role: "editor"}, "", "", `role "editor": one of summary, reader, fixer`},
 		"an unknown role":                  {"sec", TokenRequest{Role: "admin"}, "", "", `role "admin"`},

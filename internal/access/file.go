@@ -105,7 +105,10 @@ func (f *File) Valid() bool {
 // changes names the bindings that another policy adds and removes, by what
 // they say: one whose content changed is both.
 func (p *Policy) changes(next *Policy) (added, removed []string) {
-	says := func(b *binding) string { return fmt.Sprint(*b) }
+	// Field by field: a binding has the String of its selector.
+	says := func(b *binding) string {
+		return fmt.Sprintf("%q %q %t %d %q %q %q %q %q", b.name, b.groups, b.authenticated, b.level, b.grants, b.Envs, b.Clusters, b.Namespaces, b.Workloads)
+	}
 	had, has := map[string]bool{}, map[string]bool{}
 	for _, b := range p.bindings {
 		had[says(b)] = true
@@ -179,7 +182,7 @@ func (s Selector) describe() string {
 func (p *Policy) Explain(groups []string, env, cluster, namespace, workload string) []string {
 	a := p.For(groups, nil)
 	if !a.Enters() {
-		return []string{"no binding is about these groups: they do not get in"}
+		return []string{"no binding gives these groups a role: they do not get in"}
 	}
 	lines := []string{"bindings: " + strings.Join(a.Bindings(), ", ")}
 	for _, b := range a.bindings {

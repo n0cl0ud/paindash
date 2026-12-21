@@ -122,9 +122,11 @@ The ConfigMap of the access policy: the one of the chart for auth.access.binding
 or an existing one. Empty without a policy.
 */}}
 {{- define "paindash.accessConfigMap" -}}
-{{- if .Values.auth.access.existingConfigMap -}}
-{{ .Values.auth.access.existingConfigMap }}
-{{- else if .Values.auth.access.bindings -}}
+{{- /* No auth.access at all in the values of a release of before, kept by --reuse-values. */ -}}
+{{- $access := .Values.auth.access | default dict -}}
+{{- if $access.existingConfigMap -}}
+{{ $access.existingConfigMap }}
+{{- else if $access.bindings -}}
 {{ include "paindash.fullname" . }}-access
 {{- end -}}
 {{- end }}
@@ -172,7 +174,8 @@ or an existing one. Empty without a policy.
 {{- if and (eq .Values.auth.mode "local") (not .Values.auth.local.existingSecret) }}
 {{- fail "auth.mode local needs auth.local.existingSecret: a Secret holding the accounts file (paindash hash-password)" }}
 {{- end }}
-{{- if and .Values.auth.access.bindings .Values.auth.access.existingConfigMap }}
+{{- $access := .Values.auth.access | default dict }}
+{{- if and $access.bindings $access.existingConfigMap }}
 {{- fail "auth.access.bindings and auth.access.existingConfigMap are both set: the policy is in the values, or in a ConfigMap of yours" }}
 {{- end }}
 {{- if include "paindash.accessConfigMap" . }}

@@ -222,7 +222,7 @@ company live until revoked, expired or asleep.
 **Decision.** An optional policy file (`PAINDASH_ACCESS_FILE`) gives groups one of four nested roles,
 `summary` < `reader` < `fixer` < `editor`, on what a selector names: environments, clusters, namespaces
 and workloads, by name or with `*`. The dimensions of a binding combine with AND, the names of one
-dimension and the bindings with OR. No rule refuses, and who has no binding does not get in. Two
+dimension and the bindings with OR. No rule refuses, and who has no role does not get in. Two
 grants are about the instance, `tokens:create` and `tokens:admin`. Without a file, the two lists of
 groups mean what they always did: they are the same policy, written by paindash.
 **Why.** Security reads everything, a team its namespaces, the direction the numbers: one instance,
@@ -246,7 +246,8 @@ stays), filtering in the browser, a UI that edits the file (it lives with the de
 **Implies.** `/metrics` and the database are not under it: whoever scrapes or queries them reads
 everything, per workload. The live stream tells whoever reads something of an environment that it
 changed, not what changed: somebody limited to a namespace sees that the rest moved. The history of
-a part of an environment is recounted from the history facts, and starts when they do.
+a part of an environment is recounted from the history facts of that part, since the facts of the
+instance began. What stays, beside these: `SECURITY.md` lists it.
 
 ### 28. Claims that hide nothing
 **Decision.** A fix task can be claimed, by a person or an agent, for a day, or two weeks with its pull

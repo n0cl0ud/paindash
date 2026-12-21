@@ -696,8 +696,9 @@ func TestTokenStore(t *testing.T) {
 	if n, err := st.CountTokens(ctx, "s|alice"); err != nil || n != 1 {
 		t.Errorf("%d tokens that work, %v", n, err)
 	}
-	// The groups of who has no token are forgotten after a day, the others kept.
-	for subject, age := range map[string]time.Duration{"s|gone": 25 * time.Hour, "s|new": time.Hour, "s|bob": 30 * 24 * time.Hour} {
+	// The groups of who has no token are forgotten once no token of theirs could
+	// last anymore, the others kept.
+	for subject, age := range map[string]time.Duration{"s|gone": 91 * 24 * time.Hour, "s|new": 89 * 24 * time.Hour, "s|bob": 200 * 24 * time.Hour} {
 		if err := st.SeePrincipal(ctx, subject, []string{"sec"}, time.Now().Add(-age)); err != nil {
 			t.Fatal(err)
 		}

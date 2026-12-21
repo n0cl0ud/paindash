@@ -161,7 +161,7 @@ syft and grype (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the prox
 | `PAINDASH_ALLOWED_GROUPS`<br><sub>`auth.allowedGroups`</sub> | | groups allowed in; empty allows any authenticated user |
 | `PAINDASH_EDITOR_GROUPS`<br><sub>`auth.editorGroups`</sub> | | groups that may record and revoke exceptions, the others are read-only; empty: everyone allowed in |
 | `PAINDASH_ACCESS_FILE`<br><sub>`auth.access`</sub> | | the [access policy](#access-policy): who reads and does what, by group, in place of the two lists above (set these or that); read again when the file changes |
-| `PAINDASH_TOKEN_GROUPS_MAX_AGE`<br><sub>`auth.tokenGroupsMaxAge`</sub> | `168h` | `oidc` and `pomerium`: how old the groups of a user can be for their API tokens to work; past it the tokens sleep until their owner signs in again |
+| `PAINDASH_TOKEN_GROUPS_MAX_AGE`<br><sub>`auth.tokenGroupsMaxAge`</sub> | `168h` | `oidc` and `pomerium`: how old the groups of a user can be for their API tokens to work; past it the tokens sleep until their owner signs in again. There is no "never": `0` or a value that is no duration is the default |
 
 Each mode, with examples: [Authentication](../deploy/README.md#authentication). API tokens:
 [Authentication of scripts](api.md#authentication).
@@ -203,20 +203,24 @@ local accounts), or to anyone who signed in (`authenticated`). Its `name` tells 
   binding without any reaches everything. A name is taken as it is, or with `*` for any run of
   characters: `pay-*` is not `pay`, and `pay*` is also `payroll` (`paindash access check` warns).
 - **Bindings add up.** Somebody has, on each workload, the highest role of the bindings that reach it.
-  No binding takes anything away, and who has none does not get in.
+  No binding takes anything away, and who has no role does not get in: a grant alone opens nothing.
 - **An exception applies in every environment and cluster.** Recording or revoking one takes an
   `editor` binding that names neither, and whose namespaces and workloads cover the exception: the
   editors of the namespace `pay` answer for `pay`, not for all workloads, which takes an editor of
   everything. An editor of `prod` alone records none.
 - **Grants are about the instance**, in a binding of their own, without a selector: `tokens:create`
-  to make [API tokens](api.md#authentication), `tokens:admin` to list and revoke those of everyone. A
-  token has a role and may have a scope of its own, which only take away from what its owner may.
+  to make [API tokens](api.md#authentication), `tokens:admin` to list and revoke those of everyone,
+  with their names and what they are limited to. A token has a role and may have a scope of its own,
+  which only take away from what its owner may.
 - **What somebody does not read does not exist for them**: the lists and the numbers are those of
   their part ("Partial view" in the UI), and asking for something else answers as for something
-  unknown. Environments where they read nothing are not listed.
+  unknown. The environments that they are told of are the configured ones that a binding of theirs
+  reaches (all of them for a team without `envs`), and those where something of theirs runs.
 
-The file is strict: an unknown field, role or grant is refused, as are more than 500 bindings or 50
-names in a list. Check one before it is in force, and ask what it gives:
+The file is strict: an unknown field, role or grant is refused, a field written twice or in another
+case too, as are more than 500 bindings or 50 names in a list, and a list that is there and empty
+(`"namespaces": []` would name everything, as a list left out does). Check one before it is in force,
+and ask what it gives:
 
 ```sh
 paindash access check access.json
@@ -224,9 +228,12 @@ paindash access explain access.json team-pay,pay-oncall prod prod-1 pay/api
 ```
 
 paindash does not start with a file that it cannot read, with the lists of groups next to it, or with
-`PAINDASH_AUTH=disabled`. It reads the file again within 10 s of a change (a mounted ConfigMap changes
-when the kubelet next syncs it), and a change applies to the next request, tokens included; a live
-stream ends when its environment is not its listener's anymore.
+`PAINDASH_AUTH=disabled`. It looks at the file again at most every 10 s, when a request comes or the
+metrics are computed (a mounted ConfigMap changes when the kubelet next syncs it). What a binding
+gives or takes applies to the next request, tokens included, and a live stream ends when its
+environment is not its listener's anymore. A group that the file newly names counts once the groups
+of a user are read again: at their next sign-in with `oidc` (a session keeps the groups that the
+policy looked at when it was opened), at their next request with `pomerium`.
 A file that became invalid changes nothing: the previous policy stays, the log says so at each look, and
 `paindash_access_file_valid` goes to 0 (alert `PaindashAccessPolicyInvalid`).
 

@@ -49,14 +49,50 @@ func TestVEXProducts(t *testing.T) {
 			[]VEXProduct{{ID: "pkg:deb/debian/openssl@3.0.1-1?k8s-namespace=shop&k8s-workload=api"}}},
 	} {
 		tc.e.VulnID, tc.e.Package = "CVE-1", "openssl"
-		if got := VEXProducts(ds, tc.e); !reflect.DeepEqual(got, tc.want) {
+		if got := VEXProducts(ds, ds, tc.e); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, got, tc.want)
+		}
+	}
+
+	// For who reads a part of what runs: its images and its packages, and
+	// nothing of the others but that an image of its own also runs elsewhere.
+	part := func(containers ...int) *model.Dataset {
+		p := &model.Dataset{Findings: map[string][]model.FindingRow{}}
+		for _, i := range containers {
+			c := ds.Containers[i]
+			p.Containers, p.Findings[c.Digest] = append(p.Containers, c), ds.Findings[c.Digest]
+		}
+		return p
+	}
+	for name, tc := range map[string]struct {
+		reads []int
+		e     model.Exception
+		want  []VEXProduct
+	}{
+		"everywhere, read from ops: the packages of ops": {[]int{2, 3}, model.Exception{},
+			[]VEXProduct{{ID: "pkg:deb/debian/openssl"}}},
+		"up to a version that ops does not run": {[]int{2, 3}, model.Exception{MaxVersion: "3.1.0"},
+			[]VEXProduct{{ID: "pkg:generic/openssl"}}},
+		"up to a version that the others do not run": {[]int{2, 3}, model.Exception{MaxVersion: "3.2.0-1"},
+			[]VEXProduct{{ID: "pkg:deb/debian/openssl@3.2.0-1"}}},
+		"a namespace, read by one workload: its image": {[]int{0}, model.Exception{Namespace: "shop"},
+			[]VEXProduct{{ID: api, Subcomponents: []string{"pkg:deb/debian/openssl@3.0.1-1", "pkg:npm/%40acme/openssl@3.1.0"}}}},
+		"a namespace, read by the workload whose image runs elsewhere": {[]int{1}, model.Exception{Namespace: "shop"},
+			[]VEXProduct{{ID: "pkg:deb/debian/openssl?k8s-namespace=shop"}}},
+		"a namespace, read by who has none of it": {[]int{3}, model.Exception{Namespace: "shop"},
+			[]VEXProduct{{ID: "pkg:generic/openssl?k8s-namespace=shop"}}},
+		"nothing read": {nil, model.Exception{},
+			[]VEXProduct{{ID: "pkg:generic/openssl"}}},
+	} {
+		tc.e.VulnID, tc.e.Package = "CVE-1", "openssl"
+		if got := VEXProducts(ds, part(tc.reads...), tc.e); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, tc.want)
 		}
 	}
 	if got := packagePURL("pkg:npm/@acme/lib?x=1", false); got != "pkg:npm/@acme/lib" {
 		t.Errorf("without a version: %s", got)
 	}
-	if got := VEXProducts(ds, model.Exception{VulnID: "CVE-1", Package: "@acme/gone"}); !reflect.DeepEqual(got, []VEXProduct{{ID: "pkg:generic/@acme%2Fgone"}}) {
+	if got := VEXProducts(ds, ds, model.Exception{VulnID: "CVE-1", Package: "@acme/gone"}); !reflect.DeepEqual(got, []VEXProduct{{ID: "pkg:generic/@acme%2Fgone"}}) {
 		t.Errorf("nothing runs with it: %+v", got)
 	}
 }

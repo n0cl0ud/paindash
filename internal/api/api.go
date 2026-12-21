@@ -365,22 +365,29 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, a := intParam(r.URL.Query().Get("limit"), 50, 500), callerOf(r).access
-	// The last ones that the caller may read: among more than it asks for, when
-	// some are not for it.
-	fetch := limit
+	// The last ones that the caller may read: further back than it asks for, when
+	// some are not for it, as far as maxEventsRead.
+	batch := limit
 	if !a.Everything(access.Reader) {
-		fetch = maxEventsRead
-	}
-	all, err := s.Store.Events(r.Context(), env, fetch)
-	if err != nil {
-		s.fail(w, err)
-		return
+		batch = eventsBatch
 	}
 	evs := []model.LiveEvent{}
-	for i := range all {
-		if len(evs) < limit && readsEvent(a, &all[i]) {
-			evs = append(evs, all[i])
+	var before int64
+	for read := 0; len(evs) < limit && read < maxEventsRead; {
+		all, err := s.Store.EventsBefore(r.Context(), env, before, batch)
+		if err != nil {
+			s.fail(w, err)
+			return
 		}
+		for i := range all {
+			if len(evs) < limit && readsEvent(a, &all[i]) {
+				evs = append(evs, all[i])
+			}
+		}
+		if read += len(all); len(all) < batch || batch == limit {
+			break // no older one, or all of them are for the caller
+		}
+		before = all[len(all)-1].ID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs})
 }
@@ -445,9 +452,13 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// maxEventsRead bounds the events looked at for a caller who reads a part of
-// an environment: the feed shows the last 50 of them.
-const maxEventsRead = 5000
+// maxEventsRead bounds the events looked at, eventsBatch at a time, for a
+// caller who reads a part of an environment: its last ones can be far behind
+// those of the others. Past it, the list ends: said in SECURITY.md.
+const (
+	maxEventsRead = 20000
+	eventsBatch   = 1000
+)
 
 func writeSSE(w http.ResponseWriter, event string, v any) error {
 	data, err := json.Marshal(v)

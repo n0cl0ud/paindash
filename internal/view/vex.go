@@ -24,15 +24,16 @@ type VEXProduct struct {
 //   - for some, the images that only run there, with the package in them;
 //   - an image that also runs elsewhere is not excused there: the package, with
 //     the scope as qualifiers that no scanner matches, for the reader.
-func VEXProducts(ds *model.Dataset, e model.Exception) []VEXProduct {
-	type image struct {
-		purls     []string
-		elsewhere bool
-	}
-	images := map[string]*image{} // by purl of the image
-	var packages []string
-	for _, c := range ds.Containers {
-		purls, versions := map[string][]string{}, map[string][]string{} // by type of package
+//
+// The images and the packages named are those of part, what the reader of the
+// statement reads: the whole, or a part of it. Whether an image also runs where
+// the exception does not apply is told from whole: nobody is told that an
+// image is excused when it is not.
+func VEXProducts(whole, part *model.Dataset, e model.Exception) []VEXProduct {
+	// The packages of a container that the exception is about, by type, and
+	// whether it covers each of these types there.
+	about := func(ds *model.Dataset, c *model.Container, each func(covered bool, purls []string)) {
+		purls, versions := map[string][]string{}, map[string][]string{}
 		for _, r := range ds.Findings[c.Digest] {
 			if r.VulnID == e.VulnID && r.Pkg.Name == e.Package {
 				purls[r.Pkg.Type] = append(purls[r.Pkg.Type], r.Pkg.PURL)
@@ -40,21 +41,32 @@ func VEXProducts(ds *model.Dataset, e model.Exception) []VEXProduct {
 			}
 		}
 		for typ, ps := range purls {
+			each(e.Covers(e.VulnID, e.Package, model.AffectedContainer{WorkloadRef: c.WorkloadRef, Container: c.Container, Versions: versions[typ]}), ps)
+		}
+	}
+	elsewhere := map[string]bool{} // the images that run where the exception does not apply
+	for i := range whole.Containers {
+		c := &whole.Containers[i]
+		about(whole, c, func(covered bool, _ []string) {
+			if !covered {
+				elsewhere[ImagePURL(c.Ref, c.Digest)] = true
+			}
+		})
+	}
+	images := map[string][]string{} // by purl of the image: the packages that the exception covers in it
+	var packages []string
+	for i := range part.Containers {
+		c := &part.Containers[i]
+		about(part, c, func(covered bool, ps []string) {
+			if !covered {
+				return
+			}
 			id := ImagePURL(c.Ref, c.Digest)
-			im := images[id]
-			if im == nil {
-				im = &image{}
-				images[id] = im
-			}
-			if !e.Covers(e.VulnID, e.Package, model.AffectedContainer{WorkloadRef: c.WorkloadRef, Container: c.Container, Versions: versions[typ]}) {
-				im.elsewhere = true
-				continue
-			}
 			for _, p := range ps {
-				im.purls = appendUnique(im.purls, packagePURL(p, true))
+				images[id] = appendUnique(images[id], packagePURL(p, true))
 				packages = appendUnique(packages, packagePURL(p, e.MaxVersion != ""))
 			}
-		}
+		})
 	}
 	slices.Sort(packages)
 	if len(packages) == 0 { // nothing runs with it
@@ -68,13 +80,13 @@ func VEXProducts(ds *model.Dataset, e model.Exception) []VEXProduct {
 		return out
 	}
 	partly := false
-	for id, im := range images {
-		if im.elsewhere {
-			partly = partly || len(im.purls) > 0
+	for id, purls := range images {
+		if elsewhere[id] {
+			partly = true
 			continue
 		}
-		slices.Sort(im.purls)
-		out = append(out, VEXProduct{ID: id, Subcomponents: im.purls})
+		slices.Sort(purls)
+		out = append(out, VEXProduct{ID: id, Subcomponents: purls})
 	}
 	slices.SortFunc(out, func(a, b VEXProduct) int { return strings.Compare(a.ID, b.ID) })
 	if partly || len(out) == 0 {

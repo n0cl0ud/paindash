@@ -78,6 +78,23 @@ func TestPomerium(t *testing.T) {
 	if table.writes != writes {
 		t.Errorf("%d writes for the same groups within a minute", table.writes-writes)
 	}
+	// Out of their last group: refused, and noted, for their API tokens to stop.
+	ctx := context.Background()
+	tokens := NewTokens(table, "pomerium", Policy{Allowed: []string{"sec", "dev"}}, nil, testLog)
+	token, _, err := tokens.Create(ctx, model.User{Email: "alice@example.com", Subject: "pomerium|u-1", Groups: []string{"dev"}}, TokenRequest{Name: "ci", Days: 1})
+	if u, _, _ := tokens.user(ctx, token); err != nil || u == nil {
+		t.Fatalf("the token of somebody who is let in: %+v, %v", u, err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/meta", nil)
+	req.Header.Set(header, f.sign(claims(map[string]any{"groups": []string{"hr"}})))
+	rec := httptest.NewRecorder()
+	p.Middleware(echo).ServeHTTP(rec, req)
+	if got := table.seen["pomerium|u-1"]; rec.Code != http.StatusForbidden || len(got.Groups) != 0 || table.writes != writes+1 {
+		t.Errorf("after the last group is gone: %d, noted %v after %d writes", rec.Code, got.Groups, table.writes-writes)
+	}
+	if u, asleep, err := tokens.user(ctx, token); u != nil || asleep || err != nil {
+		t.Errorf("the token of somebody who is refused: %+v, asleep %t, %v", u, asleep, err)
+	}
 }
 
 func TestPomeriumIssuerWarning(t *testing.T) {

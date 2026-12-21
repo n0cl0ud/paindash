@@ -276,7 +276,8 @@ spec:
         configMap:
           name: {{ . }}
           items:
-          - key: {{ ternary ($.Values.auth.access.key | default "access.json") "access.json" (not (empty $.Values.auth.access.existingConfigMap)) }}
+          {{- $access := $.Values.auth.access | default dict }}
+          - key: {{ ternary ($access.key | default "access.json") "access.json" (not (empty $access.existingConfigMap)) }}
             path: access.json
       {{- end }}
       {{- with .Values.extraVolumes }}

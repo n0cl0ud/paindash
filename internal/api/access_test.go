@@ -57,7 +57,7 @@ func newSiteWith(t *testing.T, policy string) *site {
 	x := &site{T: t, st: storetest.Open(t), policy: access.NewSource(p), at: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}
 	x.s = testServer(nil)
 	x.s.Store, x.s.fixClaims = x.st, nil
-	x.s.Envs, x.s.Promotion, x.s.GitOpsRepo = []string{"prod", "dev"}, []string{"dev", "prod"}, "acme/gitops"
+	x.s.Envs, x.s.Promotion, x.s.GitOpsRepo = []string{"prod", "dev", "staging"}, []string{"dev", "prod"}, "acme/gitops"
 	x.s.FirstParty = view.FirstParty{Owners: []string{"acme"}, Registries: []string{"registry.example"}}
 	x.s.now = func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC) }
 	x.s.Policy = x.policy.Policy
@@ -68,6 +68,8 @@ func newSiteWith(t *testing.T, policy string) *site {
 		})
 	}
 	x.h = x.s.Handler()
+	// The facts of this paindash begin before those of anybody (migration 020).
+	x.must(x.st.SetStateTime(context.Background(), store.StateFactsSince, x.at.Add(-time.Hour)))
 	return x
 }
 
@@ -201,7 +203,7 @@ func TestAccessNonInterference(t *testing.T) {
 	const pay, shop = "/prod-1/pay/Deployment/api", "/prod-1/shop-zzb/Deployment/web"
 	gets := []string{
 		"/api/meta", "/api/v1/meta",
-		"/api/summary", "/api/summary?env=prod", "/api/summary?env=dev", "/api/summary?env=lab", "/api/summary?env=prod&ns=pay", "/api/summary?env=prod&ns=shop-zzb",
+		"/api/summary", "/api/summary?env=prod", "/api/summary?env=dev", "/api/summary?env=lab", "/api/summary?env=staging", "/api/findings?env=staging", "/api/events?env=staging", "/api/history?days=7&ns=pay", "/api/summary?env=prod&ns=pay", "/api/summary?env=prod&ns=shop-zzb",
 		"/api/summary?env=prod&wl=shop-zzb/web", "/api/summary?env=prod&exp=internet", "/api/v1/summary?env=prod", "/api/v1/summary?env=dev&ns=pay",
 		"/api/findings?env=prod&limit=5000", "/api/findings?env=prod&include=suspect,excepted,not-linked", "/api/findings?env=dev", "/api/findings?env=lab",
 		"/api/findings?env=prod&ns=shop-zzb", "/api/findings?env=prod&q=zzb", "/api/findings?env=prod&q=CVE-ZZB-0001", "/api/findings?env=prod&kev=1", "/api/findings?env=prod&fixable=1&severity=Critical,High",
@@ -302,6 +304,13 @@ func TestAccessNonInterference(t *testing.T) {
 	x.runs("prod", "prod-1", "shop-zzb", "cache", "library/redis:7.0.1", "sha256:redis701", model.ExposureNone, redis)
 	x.runs("dev", "dev-1", "shop-zzb", "web", "acme/shop-zzb-web:2.1", "sha256:shopzzbweb21", model.ExposureNone)
 	x.runs("lab", "lab-1", "lab-zzb", "job", "acme/lab-zzb-job:1", "sha256:labzzbjob", model.ExposureNone, theirs)
+	// An environment that everybody knows of, where only the others run something:
+	// the team reaches it, and learns nothing of what happens there, nor when.
+	x.runs("staging", "staging-1", "shop-zzb", "web", "acme/shop-zzb-stage:1", "sha256:shopzzbstage", model.ExposureNone, theirs)
+	x.point("staging", 1, "Deployment shop-zzb/web deployed")
+	// The package of the exception for all workloads, as another distribution
+	// ships it, and in a version of its own: theirs to name, not for the others.
+	x.runs("prod", "prod-1", "shop-zzb", "alpine", "acme/shop-zzb-alpine:3", "sha256:shopzzbalpine", model.ExposureNone, vuln("CVE-2099-0002", model.High, "zlib", "apk", "1.3.1-r0", ""))
 	x.runs("lab", "lab-1", "lab-zzb", "broken", "acme/lab-zzb-broken:1", "sha256:labzzbbroken", model.ExposureNone)
 	_, err = x.st.FailScan(ctx, "sha256:labzzbbroken", "pull denied with the token zzb-secret", 0)
 	x.must(err)
@@ -360,6 +369,19 @@ func TestAccessNonInterference(t *testing.T) {
 	same("the team of pay", "after the others", teamSecond, teamThird)
 	without("a reader of pay in prod", prodThird, "zzb", "zzdev")
 	without("the team of pay", teamThird, "zzb")
+	// The history of a part is recounted from its own facts, since those of this
+	// paindash began: the vulnerability of pay that has a fix, and nothing before.
+	for who, got := range map[string]map[string]answer{"a reader of pay in prod": prodThird, "the team of pay": teamThird} {
+		var history struct {
+			Envs        map[string][]model.HistoryPoint
+			ScopedSince map[string]time.Time
+		}
+		x.must(json.Unmarshal([]byte(got["/api/history"].body), &history))
+		prod := history.Envs["prod"]
+		if len(prod) < 2 || prod[0].CriticalFixable != 0 || prod[len(prod)-1].CriticalFixable != 1 || !history.ScopedSince["prod"].Equal(time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC)) {
+			t.Errorf("the history of %s: %+v since %v", who, prod, history.ScopedSince)
+		}
+	}
 	// Somebody who counts everything and reads a part: what they read is that part.
 	mixed := answers("cto", "pay-prod")
 	without("who counts everything and reads pay in prod", mixed, "zzb", "zzdev")
@@ -388,7 +410,7 @@ func TestAccessNonInterference(t *testing.T) {
 	without("the direction", direction, "zzb", "zzdev", "pay-api", "openssl", "cve-", "sec@example.com", "deployed", "pull denied")
 	var counted model.Summary
 	x.must(json.Unmarshal([]byte(direction["/api/summary?env=prod"].body), &counted))
-	if counted.BySeverity[model.Critical] != 1 || counted.BySeverity[model.High] != 1 || counted.Excepted != 2 || counted.WorkloadsTotal != 5 || counted.NotLinked != 2 || counted.Images.Failed != 1 {
+	if counted.BySeverity[model.Critical] != 1 || counted.BySeverity[model.High] != 1 || counted.Excepted != 3 || counted.WorkloadsTotal != 6 || counted.NotLinked != 2 || counted.Images.Failed != 1 {
 		t.Errorf("the numbers of prod for the direction: %+v", counted)
 	}
 	// By namespace or by workload, the numbers tell of them: only where it reads.
@@ -513,6 +535,52 @@ func TestAccessNonInterference(t *testing.T) {
 	}
 	if both == 0 { // those of pay alone are excused by now
 		t.Errorf("%d tasks of pay alone, %d of pay and of the others: %s", own, both, body)
+	}
+	// A claim is kept place by place: security claims that task, the team gives
+	// back what is its own of it, and the rest stays claimed.
+	ofRedis := func() (id, by string) {
+		t.Helper()
+		var list struct {
+			Items []struct {
+				ID, Image string
+				Claim     *struct{ By string }
+			}
+		}
+		_, body := x.call(http.MethodGet, "/api/v1/fix-tasks?env=prod&scope=fixable", "")
+		x.must(json.Unmarshal([]byte(body), &list))
+		for _, task := range list.Items {
+			if strings.Contains(task.Image, "redis") {
+				if id = task.ID; task.Claim != nil {
+					by = task.Claim.By
+				}
+			}
+		}
+		return id, by
+	}
+	x.as("sec")
+	task, _ := ofRedis()
+	if code, answer := x.call(http.MethodPost, "/api/v1/fix-tasks/"+task+"/claim", `{}`); code != http.StatusOK || task == "" {
+		t.Fatalf("security claims the task of redis %q: %d %s", task, code, answer)
+	}
+	x.as("team-pay")
+	// The part of the task that the team reads is a task of its own, with another
+	// id: the one of security is unknown to it. The claim is the same, by its place.
+	part, by := ofRedis()
+	if part == "" || part == task || by != "sec@example.com" {
+		t.Errorf("the team reads the task %q (security: %q) claimed by %q", part, task, by)
+	}
+	if code, answer := x.call(http.MethodPost, "/api/v1/fix-tasks/"+task+"/release", `{}`); code != http.StatusNotFound {
+		t.Errorf("the team releases the task by the id that security has of it: %d %s", code, answer)
+	}
+	if code, answer := x.call(http.MethodPost, "/api/v1/fix-tasks/"+part+"/release", `{}`); code != http.StatusOK {
+		t.Errorf("an editor of pay releases what is of pay in the claim of security: %d %s", code, answer)
+	}
+	if _, by := ofRedis(); by != "" {
+		t.Errorf("after the release, claimed by %q for the team", by)
+	}
+	x.as("sec")
+	if _, by := ofRedis(); by != "sec@example.com" {
+		t.Errorf("after the release of the part of pay, claimed by %q for security", by)
 	}
 	// What an exception excuses is told from all that runs: the image of redis
 	// also runs where an exception for pay does not apply, and no statement of
@@ -660,19 +728,27 @@ func TestAccessStream(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	x.s.Hub.Publish(&events[6])
+	// Told as the policy was when the event came: wait for it before the change.
+	var told []byte
+	for chunk := make([]byte, 1024); !strings.Contains(string(told), "its own"); {
+		n, err := res.Body.Read(chunk)
+		if told = append(told, chunk[:n]...); err != nil {
+			t.Fatalf("told %q, then %v", told, err)
+		}
+	}
 	without, _, err := access.Parse([]byte(strings.Replace(teamsPolicy, `"envs": ["prod"], "namespaces": ["pay"]`, `"envs": ["dev"], "namespaces": ["pay"]`, 1)))
 	x.must(err)
 	x.policy.Set(without)
 	x.s.Hub.Publish(&model.LiveEvent{ID: 8, Env: "prod", Type: model.EventDeployed, Title: "after the change zzb", Workload: &api})
 	ended := make(chan string)
 	go func() {
-		told, _ := io.ReadAll(res.Body)
-		ended <- string(told)
+		rest, _ := io.ReadAll(res.Body)
+		ended <- string(rest)
 	}()
 	select {
-	case told := <-ended:
-		if !strings.Contains(told, "its own") || strings.Contains(told, "after the change") {
-			t.Errorf("told %q", told)
+	case rest := <-ended:
+		if strings.Contains(rest, "after the change") {
+			t.Errorf("told %q after the change", rest)
 		}
 	case <-time.After(10 * time.Second):
 		t.Error("the stream of somebody who lost prod goes on")
@@ -684,7 +760,7 @@ func TestAccessStream(t *testing.T) {
 // leave out: limited to what a group reads, it is answered as that group is.
 func TestAccessTokens(t *testing.T) {
 	x := newSiteWith(t, strings.Replace(teamsPolicy, `"bindings": [`, `"bindings": [
-	{"name": "tokens", "groups": ["sec", "team-pay", "cto", "pay-prod"], "grant": ["tokens:create"]},
+	{"name": "tokens", "groups": ["sec", "team-pay", "cto", "pay-prod", "hr"], "grant": ["tokens:create"]},
 	{"name": "administration of the tokens", "groups": ["sec"], "grant": ["tokens:admin"]},`, 1))
 	x.s.Tokens = auth.NewTokens(x.st, "oidc", auth.Policy{Access: x.policy}, nil, x.s.Log)
 	x.h = x.s.Handler()
@@ -885,6 +961,7 @@ func TestAccessTokens(t *testing.T) {
 		`{"name": "a", "days": 1, "scope": {"namespaces": ["pay ns"]}}`:                     `namespaces: \"pay ns\"`,
 		`{"name": "a", "days": 1, "scope": {"workloads": ["api"]}}`:                         `a workload is namespace/name`,
 		`{"name": "a", "days": 1, "scope": {"namespace": ["pay"]}}`:                         `unknown field`,
+		`{"name": "a", "days": 1, "scope": {"namespaces": []}}`:                             `namespaces: an empty list`,
 		`{"name": "a", "days": 1, "scope": {"envs": ["` + strings.Repeat("e", 300) + `"]}}`: `envs: `,
 	} {
 		if code, body := x.call(http.MethodPost, "/api/tokens", ask); code != http.StatusBadRequest || !strings.Contains(body, want) {
@@ -898,6 +975,13 @@ func TestAccessTokens(t *testing.T) {
 	x.as("stranger")
 	if code, body := x.call(http.MethodPost, "/api/tokens", `{"name": "a", "days": 1}`); code != http.StatusForbidden {
 		t.Errorf("somebody without a binding: %d %s", code, body)
+	}
+	// A grant alone lets nobody in: nothing to read, no token to make.
+	x.as("hr")
+	for _, path := range []string{"/api/meta", "/api/tokens"} {
+		if code, body := x.call(http.MethodGet, path, ""); code != http.StatusForbidden || !strings.Contains(body, "no access") {
+			t.Errorf("somebody with a grant and no role gets %s: %d %s", path, code, body)
+		}
 	}
 	// Who reads everything, and is not granted the making of tokens.
 	x.as("audit")
@@ -920,5 +1004,44 @@ func TestAccessTokens(t *testing.T) {
 	if want := map[string]string{"pay in prod": "reader on envs prod, in namespaces pay, claims: false", "everything": "reader on everything, claims: false",
 		"wall": "summary on everything, claims: false", "agent": "fixer on namespaces pay, claims: true"}; !reflect.DeepEqual(told, want) {
 		t.Errorf("listed as %v", told)
+	}
+}
+
+// The events of somebody who reads a part of an environment are found behind
+// those of the others, however many these are, as far as maxEventsRead.
+func TestEventsFarBehind(t *testing.T) {
+	x := newSite(t)
+	api := model.WorkloadRef{Cluster: "prod-1", Namespace: "pay", Kind: "Deployment", Name: "api"}
+	web := model.WorkloadRef{Cluster: "prod-1", Namespace: "shop-zzb", Kind: "Deployment", Name: "web"}
+	x.event(model.LiveEvent{Env: "prod", Type: model.EventDeployed, Title: "the first of pay", Workload: &api})
+	x.event(model.LiveEvent{Env: "prod", Type: model.EventDeployed, Title: "the second of pay", Workload: &api})
+	for i := range eventsBatch + eventsBatch/2 {
+		if i == eventsBatch/2+1 { // the last one of the first batch that is read, from the end
+			x.event(model.LiveEvent{Env: "prod", Type: model.EventDeployed, Title: "the third of pay", Workload: &api})
+		}
+		x.event(model.LiveEvent{Env: "prod", Type: model.EventDeployed, Title: fmt.Sprint("of the others zzb ", i), Workload: &web})
+	}
+	titles := func(path string) (titles []string) {
+		t.Helper()
+		var list struct{ Items []model.LiveEvent }
+		code, body := x.call(http.MethodGet, path, "")
+		if err := json.Unmarshal([]byte(body), &list); err != nil || code != http.StatusOK || strings.Contains(body, "zzb") && x.who.Groups[0] != "sec" {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		for _, ev := range list.Items {
+			titles = append(titles, ev.Title)
+		}
+		return titles
+	}
+	x.as("pay-prod")
+	if got := titles("/api/events?env=prod"); !slices.Equal(got, []string{"the third of pay", "the second of pay", "the first of pay"}) {
+		t.Errorf("a reader of pay is told %q", got)
+	}
+	if got := titles("/api/events?env=prod&limit=2"); !slices.Equal(got, []string{"the third of pay", "the second of pay"}) {
+		t.Errorf("the last ones for a reader of pay: %q", got)
+	}
+	x.as("sec")
+	if got := titles("/api/events?env=prod&limit=500"); len(got) != 500 || got[0] != fmt.Sprint("of the others zzb ", eventsBatch+eventsBatch/2-1) {
+		t.Errorf("security is told %d events, the last one %q", len(got), got[0])
 	}
 }

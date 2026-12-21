@@ -332,7 +332,7 @@ the editor groups record exceptions. With one, the same pages show each person t
 | Badge | Role | What changes |
 |---|---|---|
 | none | `editor` of everything | nothing: the whole of paindash |
-| `Partial view` | any role, on a part of what runs | every list and number is the one of that part: the environments where you read nothing are not listed, zero means zero in what you read, and the history, recounted for your part, has no change markers ("Partial · since …") |
+| `Partial view` | any role, on a part of what runs | every list and number is the one of that part: the environments that no binding of yours reaches are not listed, zero means zero in what you read, and the history, recounted for your part, has no change markers ("Partial · since …") |
 | `Read-only` | `reader` or `fixer` | no "Mark as not affected", no "Revoke". A `reader` does not reserve fix tasks either |
 | `Numbers only` | `summary` | one tab, **Environments**: the tiles, the history and the environments side by side. No vulnerability, workload or image is named |
 

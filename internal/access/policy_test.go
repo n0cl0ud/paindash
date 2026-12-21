@@ -72,6 +72,19 @@ func TestParse(t *testing.T) {
 		"a workload with a kind": {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "workloads": ["pay/Deployment/api"]}]}`, "namespace/name"},
 		"too many patterns":      {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "namespaces": ` + patterns(MaxPatterns+1) + `}]}`, "50 at most"},
 		"too many groups":        {`{"version": 1, "bindings": [{"name": "a", "groups": ` + patterns(MaxPatterns+1) + `, "role": "reader"}]}`, "50 at most"},
+		// A list that lost its names would name everything, as a list left out does.
+		"no namespace in a list": {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "namespaces": []}]}`, "namespaces: an empty list: leave it out"},
+		"no env in a list":       {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "envs": [], "namespaces": ["pay"]}]}`, "envs: an empty list"},
+		"no workload in a list":  {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "workloads": []}]}`, "workloads: an empty list"},
+		// What the decoder of Go lets through.
+		"a field twice":           {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "summary", "role": "editor"}]}`, `the field "role" is there twice`},
+		"the bindings twice":      {`{"version": 1, "bindings": [` + one + `], "bindings": [{"name": "b", "authenticated": true, "role": "editor"}]}`, `the field "bindings" is there twice`},
+		"a field in capitals":     {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "Role": "editor"}]}`, `unknown field "Role"`},
+		"the version in capitals": {`{"Version": 1, "bindings": [` + one + `]}`, `unknown field "Version"`},
+		"a brace too many":        {`{"version": 1, "bindings": [` + one + `]}}`, "not a policy"},
+		"a bracket too many":      {`{"version": 1, "bindings": [` + one + `]}]`, "not a policy"},
+		"a comment":               {`{"version": 1, "bindings": [` + one + `]} // for the team`, "not a policy"},
+		"cut short":               {`{"version": 1, "bindings": [` + one, "not a policy"},
 	} {
 		if p, _, err := Parse([]byte(tc.file)); err == nil || p != nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
@@ -89,6 +102,22 @@ func TestParse(t *testing.T) {
 	}
 	if _, warnings, _ := Parse([]byte(`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "workloads": ["pay*/api", "pay/*", "*/*"]}]}`)); len(warnings) != 1 {
 		t.Errorf("workloads: %q", warnings)
+	}
+	// Anyone who signs in, as a reader or more: allowed, and told.
+	for role, warned := range map[string]bool{"summary": false, "reader": true, "editor": true} {
+		_, warnings, err := Parse([]byte(`{"version": 1, "bindings": [{"name": "everybody", "authenticated": true, "role": "` + role + `", "envs": ["dev"]}]}`))
+		if err != nil || (len(warnings) == 1) != warned || warned && warnings[0] != `binding "everybody": gives the role `+role+` to anyone who signs in, on envs dev` {
+			t.Errorf("%s for anyone: %v, warnings %q", role, err, warnings)
+		}
+	}
+	// The fields of a file are the ones that are read, and no other.
+	for _, f := range fields {
+		if _, _, err := Parse([]byte(`{"version": 1, "bindings": [` + one + `], "x": {"` + f + `": 1}}`)); err == nil || !strings.Contains(err.Error(), `unknown field "x"`) {
+			t.Errorf("%s under an unknown field: %v", f, err)
+		}
+	}
+	if err := strictKeys([]byte(`{"version": 1, "bindings": [{"name": "version", "groups": ["role", "name"], "role": "reader", "namespaces": ["bindings"]}]}`)); err != nil {
+		t.Errorf("the names of fields as values: %v", err)
 	}
 }
 
@@ -240,5 +269,14 @@ func TestRootBounded(t *testing.T) {
 	}
 	if root.held > maxHeld*len(all.Containers) || len(root.parts) > 2*maxHeld {
 		t.Errorf("%d datasets kept, %d containers in all", len(root.parts), root.held)
+	}
+	// The parts that hold no container are bounded too, by their number: the
+	// tokens whose scope reaches nothing.
+	sec := policy(t, `{"name": "security", "groups": ["sec"], "role": "editor"}`)
+	for i := range 3 * maxParts {
+		root.For(sec.For([]string{"sec"}, &Restriction{Level: Reader, Selector: Selector{Namespaces: []string{fmt.Sprintf("nothing-%d", i)}}}), Reader)
+	}
+	if len(root.parts) > maxParts {
+		t.Errorf("%d datasets kept for scopes that reach nothing", len(root.parts))
 	}
 }

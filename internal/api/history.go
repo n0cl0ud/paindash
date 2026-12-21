@@ -269,6 +269,15 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		if scopedSince == nil {
 			scopedSince = map[string]time.Time{}
 		}
+		// For who reads a part of the env, the facts begin when those of this
+		// paindash do: when the first fact of the env was recorded tells of the
+		// others, and so would an env without any.
+		if !a.WholeEnv(e.Name, access.Reader) {
+			first = time.Time{}
+			if begun := stateTime(ds, store.StateFactsSince); begun != nil {
+				first = *begun
+			}
+		}
 		if first.IsZero() {
 			points[e.Name], nothing[e.Name] = []model.HistoryPoint{}, true
 			continue

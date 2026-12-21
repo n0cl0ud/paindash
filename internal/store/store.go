@@ -43,6 +43,8 @@ const (
 	StateInitialScan   = "initial_scan_done"
 	StateMatchRules    = "match_rules_version"
 	StateExposure      = "exposure_available"
+	// When the history facts begin, for the whole instance (migration 020).
+	StateFactsSince = "history_facts_since"
 	// Exception markers recorded on every env's history were pruned.
 	StateExceptionMarkers = "history_exception_markers_pruned"
 )
@@ -308,9 +310,11 @@ func (s *Store) Prune(ctx context.Context, retention time.Duration) (images int6
 		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days'`); err != nil {
 			return err
 		}
-		// Who has no token anymore: nothing reads their groups from here.
+		// Who has no token, and was not seen for as long as a token can last: nothing
+		// reads their groups from here. Not sooner: a token made late in a long
+		// session needs the groups of its sign-in.
 		if _, err := tx.Exec(ctx, `DELETE FROM principals p WHERE NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.subject = p.subject)
-			AND p.seen_at < now() - interval '1 day'`); err != nil {
+			AND p.seen_at < now() - interval '90 days'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE expires_at < now()`); err != nil {
@@ -927,8 +931,14 @@ func (s *Store) AddEvent(ctx context.Context, ev *model.LiveEvent) error {
 }
 
 func (s *Store) Events(ctx context.Context, env string, limit int) ([]model.LiveEvent, error) {
+	return s.EventsBefore(ctx, env, 0, limit)
+}
+
+// EventsBefore returns the last events of an env that are older than the one
+// of an id (0: the last ones), to read further back.
+func (s *Store) EventsBefore(ctx context.Context, env string, before int64, limit int) ([]model.LiveEvent, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+`
-		FROM events WHERE env = $1 OR env = '*' ORDER BY id DESC LIMIT $2`, env, limit)
+		FROM events WHERE (env = $1 OR env = '*') AND ($3 = 0 OR id < $3) ORDER BY id DESC LIMIT $2`, env, limit, before)
 	if err != nil {
 		return nil, err
 	}

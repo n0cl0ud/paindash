@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -49,13 +50,15 @@ func Parse(data []byte) (p *Policy, warnings []string, err error) {
 		Version  int       `json:"version"`
 		Bindings []Binding `json:"bindings"`
 	}
+	// What encoding/json lets through: a field written twice (the last one would
+	// win), in another case, or something after the document.
+	if err := strictKeys(data); err != nil {
+		return nil, nil, fmt.Errorf("not a policy: %w", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, nil, fmt.Errorf("not a policy: %w", err)
-	}
-	if dec.More() {
-		return nil, nil, errors.New("not a policy: something follows it")
 	}
 	switch {
 	case f.Version != 1:
@@ -115,6 +118,9 @@ func (b Binding) check() (c *binding, warnings []string, err error) {
 			return nil, nil, fmt.Errorf("role %q: one of %s", b.Role, strings.Join(Roles, ", "))
 		}
 	}
+	if b.Authenticated && c.level >= Reader {
+		warnings = append(warnings, fmt.Sprintf("gives the role %s to anyone who signs in, on %s", c.level, b.Selector.describe()))
+	}
 	for _, g := range b.Grant {
 		if !slices.Contains(Grants, g) {
 			return nil, nil, fmt.Errorf("grant %q: one of %s", g, strings.Join(Grants, ", "))
@@ -125,6 +131,11 @@ func (b Binding) check() (c *binding, warnings []string, err error) {
 		patterns []string
 		workload bool
 	}{{"envs", b.Envs, false}, {"clusters", b.Clusters, false}, {"namespaces", b.Namespaces, false}, {"workloads", b.Workloads, true}} {
+		if d.patterns != nil && len(d.patterns) == 0 {
+			// Left out, a dimension names everything: an empty list would too, which
+			// is not what a generated file that lost its names means.
+			return nil, nil, fmt.Errorf("%s: an empty list: leave it out to name all of them", d.name)
+		}
 		if len(d.patterns) > MaxPatterns {
 			return nil, nil, fmt.Errorf("%s: %d patterns, %d at most", d.name, len(d.patterns), MaxPatterns)
 		}
@@ -139,6 +150,64 @@ func (b Binding) check() (c *binding, warnings []string, err error) {
 		}
 	}
 	return c, warnings, nil
+}
+
+// The fields of a policy file, as they are written.
+var fields = []string{"version", "bindings", "name", "groups", "authenticated", "role", "grant", "envs", "clusters", "namespaces", "workloads"}
+
+// strictKeys refuses what the decoder accepts and that is no policy: a field
+// in another case than its own, the same field twice in an object, and
+// anything after the document.
+func strictKeys(data []byte) error {
+	type object struct {
+		keys map[string]bool // nil for an array
+		key  bool            // the next string is a key
+	}
+	var open []object
+	valued := func() { // a value ended: in an object, a key comes next
+		if n := len(open); n > 0 && open[n-1].keys != nil {
+			open[n-1].key = true
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for started := false; ; started = true {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if started && len(open) == 0 {
+			return errors.New("something follows it")
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				open = append(open, object{keys: map[string]bool{}, key: true})
+			case '[':
+				open = append(open, object{})
+			default:
+				open = open[:len(open)-1]
+				valued()
+			}
+		case string:
+			if n := len(open); n > 0 && open[n-1].key {
+				switch {
+				case !slices.Contains(fields, t):
+					return fmt.Errorf("unknown field %q", t)
+				case open[n-1].keys[t]:
+					return fmt.Errorf("the field %q is there twice", t)
+				}
+				open[n-1].keys[t], open[n-1].key = true, false
+				continue
+			}
+			valued()
+		default:
+			valued()
+		}
+	}
 }
 
 // checkPattern accepts a name with * for any run of characters, and nothing

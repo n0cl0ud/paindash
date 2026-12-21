@@ -173,7 +173,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	srv.Policy = policy.Policy // what the ones who get in read and do
 	if accessFile != nil {
-		srv.AccessValid = accessFile.Valid
+		// Looked at for the metrics too: without a request, nothing else would.
+		srv.AccessValid = func() bool { accessFile.Policy(); return accessFile.Valid() }
 	}
 	switch mode := env("PAINDASH_AUTH", "pomerium"); mode {
 	case "pomerium":

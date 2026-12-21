@@ -59,6 +59,16 @@ func TestFile(t *testing.T) {
 		len(logged) != 1 || !strings.Contains(logged[0], "access policy read again") || !strings.Contains(logged[0], "editors, tokens") || !strings.Contains(logged[0], "readers") {
 		t.Errorf("after a change: %q", logged)
 	}
+	// The same names on other roles: said too.
+	step(func() {
+		write(`{"name": "editors", "groups": ["team-a*"], "role": "fixer", "namespaces": ["pay-*"]}, {"name": "tokens", "authenticated": true, "grant": ["tokens:create"]}`)
+	})
+	if f.Policy().For([]string{"team-a*"}, nil).Level("prod", "eu-1", "pay-eu", "api") != Fixer || len(logged) != 1 || !strings.Contains(logged[0], "addededitors") || !strings.Contains(logged[0], "removededitors") {
+		t.Errorf("after a change of role: %q", logged)
+	}
+	step(func() {
+		write(`{"name": "editors", "groups": ["team-a*"], "role": "editor", "namespaces": ["pay-*"]}, {"name": "tokens", "authenticated": true, "grant": ["tokens:create"]}`)
+	})
 	// Broken, then gone: the last one that was read stays, and it is said at each look.
 	for _, broken := range []func(){
 		func() { write(`{"name": "everybody", "authenticated": true, "role": "owner"}`) },
@@ -97,7 +107,7 @@ func TestDescribeAndExplain(t *testing.T) {
 		t.Errorf("described as\n%s", got)
 	}
 	for groups, want := range map[string][]string{
-		"nobody": {"bindings: tokens", "highest role: none", "grants: tokens:create"},
+		"nobody": {"no binding gives these groups a role: they do not get in"},
 		"team-pay": {"bindings: payments, tokens", "  editor on namespaces pay, pay-* (payments)", "highest role: editor", "grants: tokens:create",
 			"exceptions: records and revokes them for namespaces pay, pay-* (payments)", "on prod/eu-1/pay/api: editor"},
 		"sec":      {"highest role: editor", "grants: tokens:create, tokens:admin", "exceptions: records and revokes them for all workloads"},
@@ -114,5 +124,68 @@ func TestDescribeAndExplain(t *testing.T) {
 	closed := Nobody()
 	if got := closed.Explain([]string{"sec"}, "", "", "", ""); len(got) != 1 || !strings.Contains(got[0], "do not get in") || closed.For([]string{"sec"}, nil).Enters() {
 		t.Errorf("without a policy: %q", got)
+	}
+}
+
+// Kubernetes replaces the files of a ConfigMap by turning a link to another
+// directory: the policy follows, by the time of the file that the link reaches.
+func TestFileBehindALink(t *testing.T) {
+	dir := t.TempDir()
+	version := func(name, role string, at time.Time) {
+		t.Helper()
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, name, "access.json")
+		if err := os.WriteFile(file, []byte(`{"version": 1, "bindings": [{"name": "readers", "groups": ["g"], "role": "`+role+`"}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn := func(to string) {
+		t.Helper()
+		next := filepath.Join(dir, "..data_tmp")
+		if err := os.Symlink(to, next); err != nil {
+			t.Skip("no symbolic links here:", err)
+		}
+		if err := os.Rename(next, filepath.Join(dir, "..data")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now().Add(-time.Hour)
+	version("..2026_12_21_1", "reader", start)
+	turn("..2026_12_21_1")
+	if err := os.Symlink(filepath.Join("..data", "access.json"), filepath.Join(dir, "access.json")); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	log := func(string, ...any) {}
+	f, err := FromFile(filepath.Join(dir, "access.json"), log, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Now()
+	f.now = func() time.Time { return clock }
+	max := func() Level { return f.Policy().For([]string{"g"}, nil).Max() }
+	if max() != Reader {
+		t.Fatal("the policy behind the link is not read")
+	}
+	version("..2026_12_21_2", "editor", start.Add(time.Minute))
+	turn("..2026_12_21_2")
+	if clock = clock.Add(fileCheck); max() != Editor || !f.Valid() {
+		t.Errorf("after the link turned: %s", max())
+	}
+	// Turned to a directory without the file, as between two writes: nothing changes.
+	if err := os.Mkdir(filepath.Join(dir, "..empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	turn("..empty")
+	if clock = clock.Add(fileCheck); max() != Editor || f.Valid() {
+		t.Errorf("with the file gone behind the link: %s, valid=%t", max(), f.Valid())
+	}
+	turn("..2026_12_21_1")
+	if clock = clock.Add(fileCheck); max() != Reader || !f.Valid() {
+		t.Errorf("after the link turned back: %s", max())
 	}
 }

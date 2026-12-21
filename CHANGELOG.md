@@ -4,9 +4,11 @@
 
 When upgrading, with `oidc` or `pomerium`: an API token now has the groups that paindash last read for
 its owner, and sleeps (a 401 that says so) when that was more than seven days ago, until the owner
-signs in again. The owners of the tokens of today count as read at the upgrade. For a script that
-runs longer than its owner comes by, raise `PAINDASH_TOKEN_GROUPS_MAX_AGE` (`auth.tokenGroupsMaxAge`).
-Nothing else changes without an access policy. The database is migrated at startup (tokens, claims):
+signs in again. The owners of the tokens of today count as read at the upgrade, with the groups of
+their latest token. For a script that runs longer than its owner comes by, raise
+`PAINDASH_TOKEN_GROUPS_MAX_AGE` (`auth.tokenGroupsMaxAge`); there is no "never". Without an access
+policy nothing else changes, but the words of the 403 answers and a new tab, **Environments**. With
+`helm upgrade --reuse-values`, the chart renders as before. The database is migrated at startup (tokens, claims):
 a 0.8.0 does not run on it afterwards.
 
 - **Who reads what:** an access policy gives groups a role, `summary`, `reader`, `fixer` or `editor`, on
@@ -23,7 +25,8 @@ a 0.8.0 does not run on it afterwards.
   `summary` sees, with the tiles and the history.
 - **API tokens** get a role when they are made, "Numbers only", "Reads" or "Reads and reserves" (the
   checkbox of before), and can be limited to environments, clusters, namespaces and workloads. Both
-  only take away from what their owner may, now: somebody who leaves a group takes their tokens along.
+  only take away from what their owner may, now: somebody who leaves a group takes their tokens along,
+  at the next reading of their groups.
   The grant `tokens:admin` lists and revokes the tokens of everyone in the UI.
 - The policy file is read again when it changes, without a restart; one that became invalid changes
   nothing and opens nothing: the previous policy stays, `paindash_access_file_valid` goes to 0 and the

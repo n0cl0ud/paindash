@@ -696,7 +696,8 @@ docker run --rm -v "$PWD:/policy:ro" ghcr.io/n0cl0ud/paindash access check /poli
 
 Moving from the two lists: the allowed groups become a binding with the role `fixer` and one with the
 grant `tokens:create` (`authenticated: true` in place of `groups` when the list was empty), the editor
-groups a binding with the role `editor`.
+groups a binding with the role `editor`. Empty the two lists (`auth.editorGroups: []`): with
+`--reuse-values`, a `null` does not remove what the release has.
 
 ### Sessions
 
@@ -711,7 +712,7 @@ only accepts posts from that origin.
 | Signs out | at once, for every copy of that session |
 | Removed or locked in the accounts file, or given a new password (`local`) | within 10 seconds of the file reaching the pod (a Secret takes about a minute) |
 | Removed from the identity provider, or from a group (`oidc`) | when the session expires: `auth.sessionTtl`, 1 hour by default |
-| A binding of the access policy changes (`auth.access`) | at the next request, once the file reached the pod: no session to end |
+| A binding of the access policy changes (`auth.access`) | at the next request, once the file reached the pod: no session to end. A group that the policy newly names: at the next sign-in (`oidc`) |
 | Everyone, now | replace the session key (below) |
 
 **API tokens** outlive sessions. Those of a `local` account end with it. In `oidc` and `pomerium` modes

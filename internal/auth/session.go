@@ -160,18 +160,26 @@ func (a *Sessions) current(r *http.Request) *model.User {
 		}
 		groups = acc.groups
 	}
+	if a.oidc != nil {
+		// Read from the identity provider when the session was opened. Noted
+		// before they are checked: the tokens of somebody who is not let in
+		// anymore must learn it.
+		a.policy.Principals.Seen(r.Context(), s.Subject, groups, time.Unix(s.SignedIn, 0))
+	}
 	if !a.policy.allows(groups) {
 		return nil
-	}
-	if a.oidc != nil {
-		// Read from the identity provider when the session was opened.
-		a.policy.Principals.Seen(r.Context(), s.Subject, groups, time.Unix(s.SignedIn, 0))
 	}
 	return a.policy.user(s.Email, s.Subject, groups)
 }
 
 // signIn opens the session of an authenticated user and goes back to rd.
 func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd string) {
+	now := a.now()
+	if a.oidc != nil {
+		// Also when the sign-in is refused: somebody who left their last group
+		// takes their API tokens along.
+		a.policy.Principals.Seen(r.Context(), s.Subject, a.policy.relevant(s.Groups), time.Unix(now.Unix(), 0))
+	}
 	if !a.policy.allows(s.Groups) {
 		a.log.Warn("sign-in refused: in none of the allowed groups", "user", s.Email)
 		a.render(w, http.StatusForbidden, page{Title: "Access denied", Message: "Your account is not allowed in paindash. Ask an administrator to add you to an allowed group."})
@@ -180,7 +188,6 @@ func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd 
 	if a.local != nil {
 		s.Groups = nil // read from the accounts file on every request
 	}
-	now := a.now()
 	s.ID, s.Groups, s.SignedIn, s.Expires = rand.Text(), a.policy.relevant(s.Groups), now.Unix(), now.Add(a.ttl).Unix()
 	v, err := a.seal(s, a.sessionPurpose())
 	if err != nil {

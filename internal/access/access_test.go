@@ -99,7 +99,7 @@ func TestLevels(t *testing.T) {
 		"team-pay": {true, true, Editor, None, true, false, "payments, tokens"},
 		"sec":      {true, false, Editor, Editor, true, true, "security, tokens, administrators"},
 		"sec,cto":  {true, false, Editor, Editor, true, true, "direction, security, tokens, administrators"},
-		"stranger": {true, true, None, None, true, false, "tokens"}, // signed in: makes tokens, that read nothing
+		"stranger": {false, true, None, None, true, false, "tokens"}, // a grant alone lets nobody in
 	} {
 		a := p.For(strings.Split(groups, ","), nil)
 		all := None

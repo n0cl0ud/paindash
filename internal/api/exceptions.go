@@ -216,30 +216,20 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 		"timestamp": now,
 		"version":   1,
 	}
-	// What an exception excuses is told from everything that runs: an image that
-	// also runs where the exception does not apply is not excused, wherever
-	// that is. Then the caller gets the images that it reads.
+	// A statement names the images and the packages that the caller reads. Whether
+	// an image is excused is told from everything that runs: one that also runs
+	// where the exception does not apply is not, wherever that is.
 	whole, err := s.everything(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
-	}
-	reads := map[string]bool{}
-	for _, c := range ds.Containers {
-		reads[view.ImagePURL(c.Ref, c.Digest)] = true
 	}
 	stmts := []statement{}
 	for _, e := range ds.Exceptions {
 		if st := e.StateAt(now); st != "active" && st != "expiring" {
 			continue
 		}
-		excused := view.VEXProducts(whole, e)
-		if whole != ds {
-			excused = slices.DeleteFunc(excused, func(p view.VEXProduct) bool { return strings.HasPrefix(p.ID, "pkg:oci/") && !reads[p.ID] })
-		}
-		if len(excused) == 0 {
-			continue // nothing that the caller reads
-		}
+		excused := view.VEXProducts(whole, ds, e)
 		stmts = append(stmts, statement{
 			Vulnerability: map[string]string{"name": e.VulnID}, Products: products(excused),
 			Status: "not_affected", Justification: e.Justification,

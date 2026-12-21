@@ -721,7 +721,7 @@ every committed write that changes what readers see (inventory syncs that change
 6. **Access.** The loaded dataset is held by `access.Root`, which gives each caller the one of what it
    reads: the whole dataset, as it is, to who reads everything, else a copy without the containers,
    findings, image statuses and exceptions that are out of its reach, built once per access and role
-   and kept while the dataset lasts (bounded to 8 times its containers, all callers together). The
+   and kept while the dataset lasts (bounded to 8 times its containers and to 256 copies, all callers together). The
    views are computed on that copy, and cached with it: the numbers, the fix tasks and the promotion
    hints of a caller are those of its part by construction. Nothing but the metrics, the history
    writer and the OpenVEX export (which then filters) asks for the whole.
@@ -867,8 +867,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   - Access: `PAINDASH_ALLOWED_GROUPS` decides who gets in, `PAINDASH_EDITOR_GROUPS` who may record and
     revoke exceptions; or `PAINDASH_ACCESS_FILE` gives roles on environments, clusters, namespaces and
     workloads ([access policy](configuration.md#access-policy)). Both are one policy for the code
-    (`internal/access`), evaluated at each request from the groups of the caller: nothing of it is in
-    a cookie. Every route is declared with the role it takes (`internal/api/access.go`); a handler reads
+    (`internal/access`), evaluated at each request from the groups of the caller: no role is in a cookie,
+    which holds the groups that the policy looked at when the session was opened. Every route is declared with the role it takes (`internal/api/access.go`); a handler reads
     the dataset of its caller (above), and what it reads beside it, events, the live stream, history,
     exceptions, claims, is filtered by the same access. What is out of reach is answered as what does
     not exist, so that an identifier tells nothing; 403 is for a missing role. Tests hold it: the same

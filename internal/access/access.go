@@ -131,8 +131,11 @@ func Open() Access { return Access{key: "open", open: true} }
 // the same bindings and the same restriction share what is computed for it.
 func (a Access) Key() string { return a.key }
 
-// Enters tells whether the access is one at all.
-func (a Access) Enters() bool { return a.open || len(a.bindings) > 0 }
+// Enters tells whether the access is one at all: a role, on something. A
+// grant alone lets nobody in.
+func (a Access) Enters() bool {
+	return a.open || slices.ContainsFunc(a.bindings, func(b *binding) bool { return b.level > None })
+}
 
 // Level is what the access may do with a container, at most.
 func (a Access) Level(env, cluster, namespace, name string) Level {

@@ -329,3 +329,38 @@ func TestStringsAt(t *testing.T) {
 		}
 	}
 }
+
+// Somebody who left their last group is refused at their next sign-in, and
+// their API tokens stop then: not seven days later.
+func TestOIDCLastGroupLeft(t *testing.T) {
+	f := newFakeIdP(t)
+	table := newTable(time.Now)
+	policy := Policy{Allowed: []string{"paindash"}, Principals: NewPrincipals(table, testLog)}
+	a, b := oidcSite(t, f, policy, "")
+	f.set(map[string]any{"email": "alice@example.com", "email_verified": true, "groups": []string{"paindash", "staff"}})
+	f.login(t, b, "/")
+	u := b.user(t)
+	if u == nil {
+		t.Fatal("not signed in")
+	}
+	u.Subject = opened(t, a, b).Subject // not in what the API says of a user
+	ctx := context.Background()
+	tokens := NewTokens(table, "oidc", policy, nil, testLog)
+	token, _, err := tokens.Create(ctx, *u, TokenRequest{Name: "ci", Days: 30})
+	if got, _, _ := tokens.user(ctx, token); err != nil || got == nil || strings.Join(got.Groups, ",") != "paindash" {
+		t.Fatalf("the token of somebody who is let in: %+v, %v", got, err)
+	}
+	a.now = func() time.Time { return time.Now().Add(time.Minute) }
+	f.set(map[string]any{"email": "alice@example.com", "email_verified": true, "groups": []string{"staff"}})
+	other := newBrowser(a.Middleware(echo), site)
+	if res := f.login(t, other, "/"); res.StatusCode != http.StatusForbidden || other.user(t) != nil {
+		t.Fatalf("out of the allowed groups: %d", res.StatusCode)
+	}
+	if got, asleep, err := tokens.user(ctx, token); got != nil || asleep || err != nil {
+		t.Errorf("the token of somebody who is refused: %+v, asleep %t, %v", got, asleep, err)
+	}
+	// The session of before lasts until it expires, and does not undo it.
+	if b.user(t); len(table.seen) != 1 || len(table.seen[u.Subject].Groups) != 0 {
+		t.Errorf("noted: %+v", table.seen)
+	}
+}

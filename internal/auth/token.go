@@ -225,8 +225,8 @@ func (q *TokenRequest) check() error {
 			q.Role = access.Fixer.String()
 		}
 	}
-	if q.Scope != nil && len(q.Scope.Envs)+len(q.Scope.Clusters)+len(q.Scope.Namespaces)+len(q.Scope.Workloads) == 0 {
-		q.Scope = nil
+	if q.Scope != nil && q.Scope.Envs == nil && q.Scope.Clusters == nil && q.Scope.Namespaces == nil && q.Scope.Workloads == nil {
+		q.Scope = nil // limited to nothing in particular
 	}
 	if _, err := access.Restrict(q.Role, access.SelectorOf(q.Scope)); err != nil {
 		return ErrToken(err.Error())

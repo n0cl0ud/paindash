@@ -94,7 +94,7 @@ func TestReadsBesideLoadAreListed(t *testing.T) {
 		"(*Server).Handler":         "Store.FixClaims",                                                                                             // read by claimOf, for the tasks of the caller
 		"(*Server).meta":            "Store.StateTime",                                                                                             // when the inventory was read: the same for all
 		"(*Server).v1Meta":          "Store.StateTime",                                                                                             //
-		"(*Server).events":          "Store.Events",                                                                                                // filtered by readsEvent
+		"(*Server).events":          "Store.EventsBefore",                                                                                          // filtered by readsEvent
 		"(*Server).exceptions":      "Store.Exceptions",                                                                                            // filtered by Access.Sees
 		"(*Server).addException":    "Store.AddException",                                                                                          // after Access.MayExcept
 		"(*Server).revokeException": "Store.Exceptions Store.RevokeException",                                                                      // after Access.Sees and Access.MayExcept
@@ -102,8 +102,8 @@ func TestReadsBesideLoadAreListed(t *testing.T) {
 		"(*Server).history":         "Store.History Store.HistoryFactsSince Store.HistoryStart",                                                    // whole envs for who counts them, else recounted
 		"(*Server).claimTask":       "Store.ClaimFix",                                                                                              // on a task of the caller, after mayOn
 		"(*Server).releaseTask":     "Store.ReleaseFix",                                                                                            // on the places of a task of the caller
-		"(*Server).listTokens":      "Store.Tokens",                                                                                                // of the caller
-		"(*Server).revokeToken":     "Store.RevokeToken",                                                                                           // of the caller
+		"(*Server).listTokens":      "Store.Tokens",                                                                                                // of the caller, or of everybody with the grant tokens:admin
+		"(*Server).revokeToken":     "Store.RevokeToken",                                                                                           // of the caller, or of anybody with the grant tokens:admin
 		"(*historian).observe":      "Store.AddHistory Store.EventsSince Store.LastHistory Store.PruneExceptionMarkers Store.SetState Store.State", // records, for all
 		"(*factRecorder).record":    "Store.OpenHistoryFacts Store.UpdateHistoryFacts",
 	}

@@ -43,6 +43,10 @@ func (r *Root) Unrestricted() *model.Dataset { return r.all }
 // computed again when it was dropped.
 const maxHeld = 8
 
+// maxParts bounds their number: a part without a container, for a scope that
+// reaches nothing, still holds the exceptions for all workloads.
+const maxParts = 256
+
 // For is the dataset of an access: the containers on which it has that level
 // at least, their findings, the status of their images, and the exceptions
 // that can concern them. The whole itself when nothing is left out.
@@ -70,7 +74,7 @@ func (r *Root) For(a Access, level Level) *model.Dataset {
 	}
 	r.parts[k] = &part{ds: ds, used: r.uses}
 	r.held += len(ds.Containers)
-	for r.held > maxHeld*max(len(r.all.Containers), 1) && len(r.parts) > 1 {
+	for (r.held > maxHeld*max(len(r.all.Containers), 1) || len(r.parts) > maxParts) && len(r.parts) > 1 {
 		var oldest partKey
 		for key, p := range r.parts {
 			if o, ok := r.parts[oldest]; !ok || p.used < o.used {
