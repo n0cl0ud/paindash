@@ -120,7 +120,8 @@ auth:
     jwksUrl: ""
     # Expected JWT audience: the route host, e.g. paindash.example.com; required in pomerium mode.
     audience: ""
-    # Expected JWT issuer (its iss claim); empty skips the check, with a warning at startup.
+    # Expected JWT issuer (its iss claim): the route host too since Pomerium 0.21.3, e.g. paindash.example.com;
+    # empty skips the check, with a warning at startup.
     issuer: ""
   # Groups allowed in (the groups claim, or the groups of local accounts); empty allows any authenticated user.
   allowedGroups: []

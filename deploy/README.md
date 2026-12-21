@@ -567,9 +567,13 @@ auth:
   pomerium:
     jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
     audience: paindash.example.com   # the route host
-    issuer: authenticate.example.com # the iss claim; empty skips the check, with a warning
+    issuer: paindash.example.com     # the iss claim: the route host too; empty skips the check, with a warning
   allowedGroups: []                  # optional app-side check on the "groups" claim
 ```
+
+The issuer is the host of the route since Pomerium 0.21.3, `https://paindash.example.com/` if the route sets
+`jwt_issuer_format: uri`, and was the authenticate host before. With another one, everybody gets
+"invalid Pomerium identity", and the log of paindash says which one it expected and which one came.
 
 <a id="scripts-behind-pomerium"></a>
 **Scripts and agents** have no browser to sign in with: they send an

@@ -146,7 +146,7 @@ syft and grype (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the prox
 | `PAINDASH_AUTH`<br><sub>`auth.mode`</sub> | `pomerium` | `pomerium`, `oidc`, `local` or `disabled` |
 | `PAINDASH_POMERIUM_JWKS_URL`<br><sub>`auth.pomerium.jwksUrl`</sub> | | `pomerium` (required): the JWKS that signs the `X-Pomerium-Jwt-Assertion` header |
 | `PAINDASH_POMERIUM_AUDIENCE`<br><sub>`auth.pomerium.audience`</sub> | | `pomerium` (required): the expected audience, the route host |
-| `PAINDASH_POMERIUM_ISSUER`<br><sub>`auth.pomerium.issuer`</sub> | | `pomerium`: the expected issuer (the `iss` claim of the assertion); empty skips the check, with a warning at startup |
+| `PAINDASH_POMERIUM_ISSUER`<br><sub>`auth.pomerium.issuer`</sub> | | `pomerium`: the expected issuer (the `iss` claim of the assertion): the route host since Pomerium 0.21.3, the authenticate host before; empty skips the check, with a warning at startup |
 | `PAINDASH_PUBLIC_URL`<br><sub>`auth.publicUrl`</sub> | | `oidc` and `local` (required): the URL browsers use (redirect URI, cookies, origin of the sign-in form); https, plain http only on localhost |
 | `PAINDASH_OIDC_ISSUER`<br><sub>`auth.oidc.issuer`</sub> | | `oidc` (required): the provider |
 | `PAINDASH_OIDC_CLIENT_ID`<br><sub>`auth.oidc.clientId`</sub> | | `oidc` (required): the client |
