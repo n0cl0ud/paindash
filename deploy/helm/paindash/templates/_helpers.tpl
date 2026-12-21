@@ -117,6 +117,18 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/* Fails rendering on configurations the binary would reject at startup. */}}
+{{/*
+The ConfigMap of the access policy: the one of the chart for auth.access.bindings,
+or an existing one. Empty without a policy.
+*/}}
+{{- define "paindash.accessConfigMap" -}}
+{{- if .Values.auth.access.existingConfigMap -}}
+{{ .Values.auth.access.existingConfigMap }}
+{{- else if .Values.auth.access.bindings -}}
+{{ include "paindash.fullname" . }}-access
+{{- end -}}
+{{- end }}
+
 {{- define "paindash.validate" -}}
 {{- $pgEnv := false }}
 {{- $promEnv := false }}
@@ -159,6 +171,22 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- if and (eq .Values.auth.mode "local") (not .Values.auth.local.existingSecret) }}
 {{- fail "auth.mode local needs auth.local.existingSecret: a Secret holding the accounts file (paindash hash-password)" }}
+{{- end }}
+{{- if and .Values.auth.access.bindings .Values.auth.access.existingConfigMap }}
+{{- fail "auth.access.bindings and auth.access.existingConfigMap are both set: the policy is in the values, or in a ConfigMap of yours" }}
+{{- end }}
+{{- if include "paindash.accessConfigMap" . }}
+{{- if or .Values.auth.allowedGroups .Values.auth.editorGroups }}
+{{- fail "auth.access replaces auth.allowedGroups and auth.editorGroups: remove them, and give their groups a binding (role fixer for the allowed groups, editor for the editor groups)" }}
+{{- end }}
+{{- if eq .Values.auth.mode "disabled" }}
+{{- fail "auth.access needs to know who asks: not with auth.mode disabled" }}
+{{- end }}
+{{- range .Values.extraEnv }}
+{{- if has .name (list "PAINDASH_ACCESS_FILE" "PAINDASH_ALLOWED_GROUPS" "PAINDASH_EDITOR_GROUPS") }}
+{{- fail (printf "the chart sets PAINDASH_ACCESS_FILE for auth.access, which replaces the lists of groups: remove %s from extraEnv" .name) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if .Values.networkPolicy.enabled }}
 {{- if not .Values.networkPolicy.httpFrom }}

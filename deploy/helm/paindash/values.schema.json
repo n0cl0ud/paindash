@@ -104,7 +104,35 @@
           }
         },
         "allowedGroups": {"type": "array", "items": {"type": "string"}},
-        "editorGroups": {"type": "array", "items": {"type": "string"}}
+        "editorGroups": {"type": "array", "items": {"type": "string"}},
+        "access": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1},
+                  "groups": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                  "authenticated": {"type": "boolean"},
+                  "role": {"enum": ["summary", "reader", "fixer", "editor"]},
+                  "grant": {"type": "array", "items": {"enum": ["tokens:create", "tokens:admin"]}},
+                  "envs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                  "clusters": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                  "namespaces": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                  "workloads": {"type": "array", "items": {"type": "string", "pattern": "^[^/]+/[^/]+$"}}
+                }
+              }
+            },
+            "existingConfigMap": {"type": "string"},
+            "key": {"type": "string"}
+          }
+        },
+        "tokenGroupsMaxAge": {"type": "string"}
       }
     },
     "registry": {

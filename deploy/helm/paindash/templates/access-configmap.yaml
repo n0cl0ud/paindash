@@ -1,0 +1,14 @@
+{{- if and .Values.auth.access.bindings (not .Values.auth.access.existingConfigMap) }}
+# Who reads and does what: mounted as a directory, so that a change reaches the
+# pod, where paindash reads it again without a restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "paindash.fullname" . }}-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "paindash.labels" . | nindent 4 }}
+data:
+  access.json: |
+    {{- dict "version" 1 "bindings" .Values.auth.access.bindings | toPrettyJson | nindent 4 }}
+{{- end }}

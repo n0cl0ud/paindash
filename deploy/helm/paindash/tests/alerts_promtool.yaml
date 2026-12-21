@@ -73,6 +73,22 @@ tests:
       exp_annotations:
         summary: "The scans of paindash wait for its scanner, or for the vulnerability database"
         runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#scans-are-on-hold
+- name: an access policy that cannot be read
+  interval: 1m
+  input_series:
+  # A file that is being written (invalid from 6 to 9 min), then one that stays invalid (from 21 min on).
+  - {series: 'paindash_access_file_valid{instance="a"}', values: '1x5 0x3 1x11 0x30'}
+  - {series: 'paindash_stream_clients', values: '1x50'}
+  alert_rule_test:
+  - {eval_time: 9m, alertname: PaindashAccessPolicyInvalid}
+  - {eval_time: 29m, alertname: PaindashAccessPolicyInvalid}
+  - eval_time: 32m
+    alertname: PaindashAccessPolicyInvalid
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "The access policy of paindash cannot be read: the previous one stays in force"
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-access-policy-is-not-read
 - name: gone
   interval: 1m
   input_series:

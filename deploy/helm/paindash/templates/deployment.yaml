@@ -42,6 +42,8 @@
   "PAINDASH_POMERIUM_AUDIENCE" .Values.auth.pomerium.audience
   "PAINDASH_POMERIUM_ISSUER" .Values.auth.pomerium.issuer
   "PAINDASH_ALLOWED_GROUPS" (join "," .Values.auth.allowedGroups)
+  "PAINDASH_ACCESS_FILE" (include "paindash.accessConfigMap" . | empty | ternary "" "/etc/paindash/access/access.json")
+  "PAINDASH_TOKEN_GROUPS_MAX_AGE" .Values.auth.tokenGroupsMaxAge
   "PAINDASH_ECR_REGISTRIES" (ternary "" (join "," .Values.registry.ecrRegistries) $scannerPod)
   "PAINDASH_REGISTRY_ALLOW" (join "," .Values.registry.allow)
   "PAINDASH_SCAN_CONCURRENCY" .Values.scanner.concurrency
@@ -219,6 +221,12 @@ spec:
           mountPath: /etc/paindash/session
           readOnly: true
         {{- end }}
+        {{- if include "paindash.accessConfigMap" . }}
+        # And the access policy: read again when the ConfigMap changes.
+        - name: access
+          mountPath: /etc/paindash/access
+          readOnly: true
+        {{- end }}
         {{- with .Values.extraVolumeMounts }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -262,6 +270,14 @@ spec:
           items:
           - key: {{ $.Values.auth.sessionKey.key | default "session-keys" }}
             path: keys
+      {{- end }}
+      {{- with include "paindash.accessConfigMap" . }}
+      - name: access
+        configMap:
+          name: {{ . }}
+          items:
+          - key: {{ ternary ($.Values.auth.access.key | default "access.json") "access.json" (not (empty $.Values.auth.access.existingConfigMap)) }}
+            path: access.json
       {{- end }}
       {{- with .Values.extraVolumes }}
       {{- toYaml . | nindent 6 }}

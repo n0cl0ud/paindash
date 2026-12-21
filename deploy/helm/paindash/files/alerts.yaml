@@ -57,6 +57,15 @@ groups:
     annotations:
       summary: "paindash has not read what runs for {{ $value | humanizeDuration }}"
       runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-inventory-is-frozen
+  # A change of who reads what is not in force: the policy of before still is.
+  - alert: PaindashAccessPolicyInvalid
+    expr: min(paindash_access_file_valid) == 0
+    for: 10m
+    labels:
+      severity: warning
+    annotations:
+      summary: "The access policy of paindash cannot be read: the previous one stays in force"
+      runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-access-policy-is-not-read
   # None of the rules above can fire without its metrics.
   - alert: PaindashAbsent
     expr: absent(paindash_stream_clients)

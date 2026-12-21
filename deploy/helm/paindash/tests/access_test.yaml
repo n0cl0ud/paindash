@@ -1,0 +1,120 @@
+suite: access policy
+templates: [deployment.yaml, access-configmap.yaml]
+values: [../ci/pomerium.yaml]
+tests:
+- it: has no policy file by default, and leaves the lists of groups to the binary
+  asserts:
+  - hasDocuments: {count: 0}
+    template: access-configmap.yaml
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ACCESS_FILE}}
+    template: deployment.yaml
+  - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_TOKEN_GROUPS_MAX_AGE}}
+    template: deployment.yaml
+  - notContains: {path: "spec.template.spec.volumes", any: true, content: {name: access}}
+    template: deployment.yaml
+- it: writes the bindings as the policy file, and mounts it as a directory
+  set:
+    auth.access.bindings:
+    - {name: security, groups: [sec], role: editor}
+    - {name: payments, groups: [team-pay], role: fixer, envs: [prod], namespaces: [pay, "pay-*"]}
+    - {name: tokens, authenticated: true, grant: ["tokens:create"]}
+    auth.tokenGroupsMaxAge: 720h
+  asserts:
+  - equal:
+      path: data["access.json"]
+      value: |
+        {
+          "bindings": [
+            {
+              "groups": [
+                "sec"
+              ],
+              "name": "security",
+              "role": "editor"
+            },
+            {
+              "envs": [
+                "prod"
+              ],
+              "groups": [
+                "team-pay"
+              ],
+              "name": "payments",
+              "namespaces": [
+                "pay",
+                "pay-*"
+              ],
+              "role": "fixer"
+            },
+            {
+              "authenticated": true,
+              "grant": [
+                "tokens:create"
+              ],
+              "name": "tokens"
+            }
+          ],
+          "version": 1
+        }
+    template: access-configmap.yaml
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ACCESS_FILE, value: /etc/paindash/access/access.json}}
+    template: deployment.yaml
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_TOKEN_GROUPS_MAX_AGE, value: 720h}}
+    template: deployment.yaml
+  - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: access, mountPath: /etc/paindash/access, readOnly: true}}
+    template: deployment.yaml
+  - contains:
+      path: "spec.template.spec.volumes"
+      content: {name: access, configMap: {name: RELEASE-NAME-paindash-access, items: [{key: access.json, path: access.json}]}}
+    template: deployment.yaml
+- it: mounts a ConfigMap of the user instead, by its key
+  set:
+    auth.access: {existingConfigMap: paindash-access, key: policy.json}
+  asserts:
+  - hasDocuments: {count: 0}
+    template: access-configmap.yaml
+  - contains:
+      path: "spec.template.spec.volumes"
+      content: {name: access, configMap: {name: paindash-access, items: [{key: policy.json, path: access.json}]}}
+    template: deployment.yaml
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_ACCESS_FILE, value: /etc/paindash/access/access.json}}
+    template: deployment.yaml
+- it: refuses a policy with the lists of groups that it replaces
+  set:
+    auth.access.bindings: [{name: security, groups: [sec], role: editor}]
+    auth.editorGroups: [sec]
+  asserts:
+  - failedTemplate: {errorPattern: "auth.access replaces auth.allowedGroups and auth.editorGroups"}
+    template: deployment.yaml
+- it: refuses the lists of groups given through extraEnv as well
+  set:
+    auth.access.existingConfigMap: paindash-access
+    extraEnv: [{name: PAINDASH_ALLOWED_GROUPS, value: staff}]
+  asserts:
+  - failedTemplate: {errorPattern: "remove PAINDASH_ALLOWED_GROUPS from extraEnv"}
+    template: deployment.yaml
+- it: refuses a policy without authentication
+  set:
+    auth.mode: disabled
+    auth.access.existingConfigMap: paindash-access
+  asserts:
+  - failedTemplate: {errorPattern: "not with auth.mode disabled"}
+    template: deployment.yaml
+- it: refuses a policy given twice
+  set:
+    auth.access: {existingConfigMap: paindash-access, bindings: [{name: security, groups: [sec], role: editor}]}
+  asserts:
+  - failedTemplate: {errorPattern: "auth.access.bindings and auth.access.existingConfigMap are both set"}
+    template: deployment.yaml
+- it: refuses a role that is none
+  set:
+    auth.access.bindings: [{name: security, groups: [sec], role: admin}]
+  asserts:
+  - failedTemplate: {}
+    template: deployment.yaml
+- it: refuses a workload without its namespace
+  set:
+    auth.access.bindings: [{name: one, groups: [sec], role: reader, workloads: [checkout]}]
+  asserts:
+  - failedTemplate: {}
+    template: deployment.yaml

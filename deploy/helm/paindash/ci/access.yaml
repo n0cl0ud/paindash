@@ -1,0 +1,20 @@
+database: {existingSecret: paindash-db}
+prometheus: {url: "http://prometheus:9090"}
+auth:
+  mode: oidc
+  publicUrl: https://paindash.example.com
+  sessionKey: {existingSecret: paindash-session}
+  oidc:
+    issuer: https://keycloak.example.com/realms/main
+    clientId: paindash
+    existingSecret: paindash-oidc
+  access:
+    bindings:
+    - {name: security, groups: [sec], role: editor}
+    - {name: payments, groups: [team-pay], role: editor, namespaces: [pay, "pay-*"]}
+    - {name: payments on call, groups: [pay-oncall], role: fixer, envs: [prod], namespaces: [pay, "pay-*"]}
+    - {name: one workload, groups: [vendor], role: reader, clusters: [prod-1], workloads: [shop/checkout]}
+    - {name: direction, groups: [cto], role: summary}
+    - {name: tokens, authenticated: true, grant: ["tokens:create"]}
+  tokenGroupsMaxAge: 720h
+prometheusRule: {enabled: true}

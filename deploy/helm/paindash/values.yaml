@@ -126,6 +126,27 @@ auth:
   allowedGroups: []
   # Groups that may record and revoke exceptions; empty: anyone allowed in, others are read-only.
   editorGroups: []
+  # Who reads and does what, by group, in place of allowedGroups and editorGroups (set these or those): each
+  # binding gives a role to groups on what it names. Roles: summary (the numbers only), reader, fixer (claims fix
+  # tasks), editor (records exceptions). envs, clusters, namespaces and workloads (namespace/name) take names,
+  # with * for any run of characters; what a binding leaves out, it does not limit. A grant is about the
+  # instance: tokens:create to make API tokens, tokens:admin. Nobody gets in without a binding.
+  # See docs/configuration.md#access-policy.
+  access:
+    #   - {name: security, groups: [sec], role: editor}
+    #   - {name: payments, groups: [team-pay], role: editor, namespaces: [pay, "pay-*"]}
+    #   - {name: payments on call, groups: [pay-oncall], role: fixer, envs: [prod], namespaces: [pay, "pay-*"]}
+    #   - {name: direction, groups: [cto], role: summary}
+    #   - {name: tokens, authenticated: true, grant: ["tokens:create"]}
+    bindings: []
+    # Existing ConfigMap holding the policy file instead ({"version": 1, "bindings": [...]}), and its key. Either
+    # way the file is read again when it changes, without a restart: an invalid one changes nothing, and
+    # paindash_access_file_valid goes to 0 (alert PaindashAccessPolicyInvalid).
+    existingConfigMap: ""
+    key: access.json
+  # How old the groups of a user can be for their API tokens to work, in oidc and pomerium modes: past it the
+  # tokens sleep until their owner signs in again (binary default 168h).
+  tokenGroupsMaxAge: ""
 
 registry:
   # Existing kubernetes.io/dockerconfigjson Secret used to pull the scanned images.
