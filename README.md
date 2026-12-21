@@ -165,7 +165,7 @@ The details, from data model to security model: [How paindash works](docs/archit
 Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.8.0@sha256:67678f2abc8a3471e16d79aeeb444a822314822b4af391f0134548687dd29ce3 \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.0 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -202,7 +202,7 @@ kubectl -n paindash create secret generic paindash-db \
   --from-literal=url="$DATABASE_URL"
 kubectl -n paindash create secret generic paindash-oidc \
   --from-literal=client-secret="$CLIENT_SECRET"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.8.0 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.0 \
   -n paindash -f values.yaml
 ```
 

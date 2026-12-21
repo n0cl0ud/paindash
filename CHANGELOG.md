@@ -1,15 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
-When upgrading, with `oidc` or `pomerium`: an API token now has the groups that paindash last read for
-its owner, and sleeps (a 401 that says so) when that was more than seven days ago, until the owner
-signs in again. The owners of the tokens of today count as read at the upgrade, with the groups of
-their latest token. For a script that runs longer than its owner comes by, raise
-`PAINDASH_TOKEN_GROUPS_MAX_AGE` (`auth.tokenGroupsMaxAge`); there is no "never". Without an access
-policy nothing else changes, but the words of the 403 answers and a new tab, **Environments**. With
-`helm upgrade --reuse-values`, the chart renders as before. The database is migrated at startup (tokens, claims, when the history facts begin):
-a 0.8.0 does not run on it afterwards.
+Who reads what: an access policy gives each group a role on a part of what runs, and the same paindash
+shows a team its namespaces, and a direction the numbers.
+
+When upgrading: back up the database first. It is migrated at startup, and there is no way back without
+that backup: a 0.8.0 starts on a migrated database, then fails on every API token, lists no fix task, and
+counts vulnerabilities that your binaries do not link.
+
+- Upgrade with your values file (`-f values.yaml`), or with `--reset-then-reuse-values` (Helm 3.14 or
+  later). `--reuse-values` keeps the defaults of the chart of before, the digest of its image included:
+  this chart refuses that digest, rather than run 0.8.0 under the name of 0.9.0. If your values pin
+  `image.digest` or `image.tag`, change them too; the others are good as they are.
+- Every image is matched again, once, with new matching rules: the scanner is busy for a while.
+- With `oidc` or `pomerium`, an API token now sleeps, a 401 that says so, when paindash has not read the
+  groups of its owner for seven days: it does at their sign-in with `oidc`, at any of their requests with
+  `pomerium`, and the token wakes up. The owners of the tokens of today count as seen at the upgrade: a
+  script whose owner never comes by stops a week later. Raise `PAINDASH_TOKEN_GROUPS_MAX_AGE`
+  (`auth.tokenGroupsMaxAge`) for it; there is no "never".
+- A scanner of your own (`scanner.pod.enabled=false` and `PAINDASH_SCANNER_URL`) is to upgrade too: the
+  scans wait until both have the same matching rules. The chart and the plain manifests hold both: apply
+  the whole file.
+- Without an access policy nothing else changes, but the words of the 403 answers and a new tab,
+  **Environments**. When you write one and it names other groups than your two lists did, the tokens of
+  their members are refused until paindash reads these groups: at their next sign-in, or request.
+
+What is new:
 
 - **Who reads what:** an access policy gives groups a role, `summary`, `reader`, `fixer` or `editor`, on
   the environments, clusters, namespaces and workloads that it names: a team reads and fixes its
@@ -30,7 +47,9 @@ a 0.8.0 does not run on it afterwards.
   The grant `tokens:admin` lists and revokes the tokens of everyone in the UI.
 - The policy file is read again when it changes, without a restart; one that became invalid changes
   nothing and opens nothing: the previous policy stays, `paindash_access_file_valid` goes to 0 and the
-  alert `PaindashAccessPolicyInvalid` fires. paindash does not start with an invalid one.
+  alert `PaindashAccessPolicyInvalid` fires. paindash does not start with an invalid one. Nor does the pod
+  of the chart with an image of before 0.9.0, pinned in your values, which would ignore the policy and let
+  everybody in: an init container checks the policy with the image that is about to run.
 - `paindash access check FILE` tells whether a file is a policy and what it says, `paindash access
   explain FILE GROUPS [ENV CLUSTER NAMESPACE/WORKLOAD]` what these groups may do and why.
   `paindash token list` shows the role and the scope of each token.
@@ -56,6 +75,9 @@ a 0.8.0 does not run on it afterwards.
 - The docs said that `govulncheck -mode=binary` tells what a binary links: not when it is stripped, as
   the binaries of this image are. It then reports by module, which errs on the safe side
   ([tools](tools/README.md#checking-the-binaries)). `contribs/audit-scanners` says what it counts.
+- The install guide gave the authenticate host as the issuer of Pomerium (`auth.pomerium.issuer`). It is the
+  host of the route since Pomerium 0.21.3, and with another one everybody gets a 401
+  ([Pomerium](deploy/README.md#pomerium)).
 
 ## 0.8.0
 
