@@ -39,7 +39,7 @@ func parseOne(t *testing.T, vuln map[string]any, fix map[string]any, suggested s
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := parseGrype(doc, nil, nil)
+	res, _, err := parseGrype(doc, nil, nil, nil)
 	if err != nil || len(res.Matches) != 1 {
 		t.Fatalf("%d matches, %v", len(res.Matches), err)
 	}

@@ -225,7 +225,7 @@ func (s *Store) ContainersForDigest(ctx context.Context, digest string) ([]model
 
 func (s *Store) ContainersForVuln(ctx context.Context, vulnID string) ([]model.Container, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+containerCols+` FROM containers c JOIN images i USING (digest)
-		WHERE c.digest IN (SELECT digest FROM findings WHERE vuln_id = $1)`, vulnID)
+		WHERE c.digest IN (SELECT digest FROM findings WHERE vuln_id = $1 AND linked)`, vulnID)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +470,7 @@ func (s *Store) SBOM(ctx context.Context, digest string) ([]byte, error) {
 
 // FoundIn returns the ones of vulns that at least one of the images has.
 func (s *Store) FoundIn(ctx context.Context, digests, vulns []string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT vuln_id FROM findings WHERE digest = ANY($1) AND vuln_id = ANY($2)`, digests, vulns)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT vuln_id FROM findings WHERE digest = ANY($1) AND vuln_id = ANY($2) AND linked`, digests, vulns)
 	if err != nil {
 		return nil, err
 	}
@@ -530,10 +530,15 @@ func (s *Store) SetProvenance(ctx context.Context, provs map[string]Provenance) 
 	return nil
 }
 
+// ScanChange tells what a scan changed among the vulnerabilities that an image
+// links: the ones that are not linked (model.Match.NotLinked) count nowhere.
 type ScanChange struct {
 	Added   []model.VulnRef // vulns that were not on this image before
 	Removed []model.VulnRef
 	NewKEV  []string // known vulns that just became KEV
+	// NotLinked are the vulns that were not on this image before either, and
+	// that it does not link: to enrich like the others, not to announce.
+	NotLinked []string
 }
 
 // SaveMatches replaces the findings of an image and marks it scanned. sbom is
@@ -553,7 +558,8 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 		gz = buf.Bytes()
 	}
 
-	vulns := map[string]model.Vuln{} // with the worst severity on this image
+	vulns := map[string]model.Vuln{}      // with the worst severity on this image
+	linked := map[string]model.Severity{} // the ones that a package links, with the worst severity of these
 	type fkey struct{ vuln, purl string }
 	news := map[fkey]model.Match{}
 	for _, m := range res.Matches {
@@ -562,8 +568,18 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 			v.Severity = o.Severity
 		}
 		vulns[v.ID] = v
+		if sev, ok := linked[v.ID]; !m.NotLinked && (!ok || m.Vuln.Severity.Rank() > sev.Rank()) {
+			linked[v.ID] = m.Vuln.Severity
+		}
 		k := fkey{m.Vuln.ID, m.Pkg.PURL}
-		m.Symbols = model.MergeSymbols(news[k].Symbols, m.Symbols) // the same package in two binaries
+		// The same package in two binaries: linked when one of them links it,
+		// with the functions of the ones that agree.
+		switch o, ok := news[k]; {
+		case ok && o.NotLinked == m.NotLinked:
+			m.Symbols = model.MergeSymbols(o.Symbols, m.Symbols)
+		case ok && m.NotLinked:
+			continue
+		}
 		news[k] = m
 	}
 	// In the same order for every image: the ones saved at the same time lock
@@ -594,18 +610,19 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 
 		// Previous findings of the image.
 		old := map[fkey]bool{}
-		oldVulns := map[string]bool{}
-		rows, err = tx.Query(ctx, `SELECT vuln_id, purl FROM findings WHERE digest = $1`, digest)
+		oldVulns := map[string]bool{} // true: linked
+		rows, err = tx.Query(ctx, `SELECT vuln_id, purl, linked FROM findings WHERE digest = $1`, digest)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var k fkey
-			if err := rows.Scan(&k.vuln, &k.purl); err != nil {
+			var was bool
+			if err := rows.Scan(&k.vuln, &k.purl, &was); err != nil {
 				return err
 			}
 			old[k] = true
-			oldVulns[k.vuln] = true
+			oldVulns[k.vuln] = oldVulns[k.vuln] || was // also made for the ones that were not
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -646,16 +663,17 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 			}
 		}
 		for k, m := range news {
-			b.Queue(`INSERT INTO findings (digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, source, location, severity, fix_state, fix_target, url, symbols)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			b.Queue(`INSERT INTO findings (digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, source, location, severity, fix_state, fix_target, url, symbols, linked)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 				ON CONFLICT (digest, vuln_id, purl) DO UPDATE SET
 					pkg_name = excluded.pkg_name, pkg_version = excluded.pkg_version,
 					pkg_type = excluded.pkg_type, fixed_in = excluded.fixed_in,
 					source = excluded.source, location = excluded.location,
 					severity = excluded.severity, fix_state = excluded.fix_state,
-					fix_target = excluded.fix_target, url = excluded.url, symbols = excluded.symbols`,
+					fix_target = excluded.fix_target, url = excluded.url, symbols = excluded.symbols, linked = excluded.linked,
+					first_seen = CASE WHEN excluded.linked = findings.linked THEN findings.first_seen ELSE now() END`,
 				digest, k.vuln, m.Pkg.Name, m.Pkg.Version, m.Pkg.Type, k.purl, nonNil(m.FixedIn), m.Source, m.Location,
-				string(m.Vuln.Severity), m.FixState, m.FixTarget, m.Vuln.URL, nonNil(m.Symbols))
+				string(m.Vuln.Severity), m.FixState, m.FixTarget, m.Vuln.URL, nonNil(m.Symbols), !m.NotLinked)
 		}
 		b.Queue(`UPDATE images SET status = 'scanned', error = NULL, retry_at = NULL,
 				sbom = COALESCE($2, sbom), sbom_at = CASE WHEN $2::bytea IS NULL THEN sbom_at ELSE now() END,
@@ -665,14 +683,20 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 			return err
 		}
 
-		for id, v := range vulns {
-			if !oldVulns[id] {
-				ch.Added = append(ch.Added, model.VulnRef{ID: id, Severity: v.Severity, KEV: (v.KEV != nil && *v.KEV) || wasKEV[id]})
+		for id, sev := range linked {
+			if v := vulns[id]; !oldVulns[id] {
+				ch.Added = append(ch.Added, model.VulnRef{ID: id, Severity: sev, KEV: (v.KEV != nil && *v.KEV) || wasKEV[id]})
+			}
+		}
+		for _, id := range ids {
+			_, links := linked[id]
+			if _, was := oldVulns[id]; !links && !was {
+				ch.NotLinked = append(ch.NotLinked, id)
 			}
 		}
 		var gone []string
-		for id := range oldVulns {
-			if _, ok := vulns[id]; !ok {
+		for id, was := range oldVulns {
+			if _, still := linked[id]; was && !still {
 				gone = append(gone, id)
 			}
 		}
@@ -725,7 +749,7 @@ const findingSeverity = `COALESCE(NULLIF(f.severity, ''), v.severity)`
 // running images.
 func (s *Store) VulnRefs(ctx context.Context, ids []string) (map[string]model.VulnRef, error) {
 	rows, err := s.pool.Query(ctx, `SELECT v.id, `+findingSeverity+`, v.kev FROM vulns v
-		LEFT JOIN findings f ON f.vuln_id = v.id AND f.digest IN (SELECT digest FROM containers) WHERE v.id = ANY($1)`, ids)
+		LEFT JOIN findings f ON f.vuln_id = v.id AND f.linked AND f.digest IN (SELECT digest FROM containers) WHERE v.id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -752,7 +776,7 @@ func (s *Store) DeployedBefore(ctx context.Context, c model.Container) (bool, er
 
 // ImageVulns lists the distinct vulns of a scanned image.
 func (s *Store) ImageVulns(ctx context.Context, digest string) ([]model.VulnRef, error) {
-	rows, err := s.pool.Query(ctx, `SELECT v.id, `+findingSeverity+`, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id WHERE f.digest = $1`, digest)
+	rows, err := s.pool.Query(ctx, `SELECT v.id, `+findingSeverity+`, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id WHERE f.digest = $1 AND f.linked`, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -766,7 +790,7 @@ func (s *Store) CompareImages(ctx context.Context, oldDigest, newDigest string) 
 		return nil, nil, false, err
 	}
 	const q = `SELECT v.id, ` + findingSeverity + `, v.kev FROM findings f JOIN vulns v ON v.id = f.vuln_id
-		WHERE f.digest = $1 AND f.vuln_id NOT IN (SELECT vuln_id FROM findings WHERE digest = $2)`
+		WHERE f.digest = $1 AND f.linked AND f.vuln_id NOT IN (SELECT vuln_id FROM findings WHERE digest = $2 AND linked)`
 	rows, err := s.pool.Query(ctx, q, newDigest, oldDigest)
 	if err != nil {
 		return nil, nil, false, err
@@ -946,7 +970,7 @@ func (s *Store) ExceptionEnvs(ctx context.Context, e model.Exception) ([]string,
 	// One row per type of package, as in the findings.
 	rows, err := s.pool.Query(ctx, `SELECT c.env, c.cluster, c.namespace, c.kind, c.name, c.container, f.versions
 		FROM containers c JOIN (SELECT digest, array_agg(pkg_version) AS versions FROM findings
-			WHERE vuln_id = $1 AND pkg_name = $2 GROUP BY digest, pkg_type) f USING (digest)`, e.VulnID, e.Package)
+			WHERE vuln_id = $1 AND pkg_name = $2 AND linked GROUP BY digest, pkg_type) f USING (digest)`, e.VulnID, e.Package)
 	if err != nil {
 		return nil, err
 	}
@@ -1412,6 +1436,7 @@ func (s *Store) StateTime(ctx context.Context, key string) (time.Time, error) {
 func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 	ds := &model.Dataset{
 		Findings:    map[string][]model.FindingRow{},
+		NotLinked:   map[string][]model.FindingRow{},
 		Vulns:       map[string]model.Vuln{},
 		ImageStatus: map[string]string{},
 		ImageErrors: map[string]model.ImageError{},
@@ -1435,7 +1460,7 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 	}
 
 	rows, err = tx.Query(ctx, `SELECT digest, vuln_id, pkg_name, pkg_version, pkg_type, purl, fixed_in, first_seen, source, location,
-			severity, fix_state, fix_target, url, array_to_string(symbols[1:$1], E'\n'), cardinality(symbols)
+			severity, fix_state, fix_target, url, array_to_string(symbols[1:$1], E'\n'), cardinality(symbols), linked
 		FROM findings WHERE digest IN (SELECT digest FROM containers)`, model.ShownSymbols)
 	if err != nil {
 		return nil, err
@@ -1444,8 +1469,9 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 	for rows.Next() {
 		var digest, sev, syms string
 		var f model.FindingRow
+		var linked bool
 		if err := rows.Scan(&digest, &f.VulnID, &f.Pkg.Name, &f.Pkg.Version, &f.Pkg.Type, &f.Pkg.PURL, &f.FixedIn, &f.FirstSeen, &f.Source, &f.Location,
-			&sev, &f.FixState, &f.FixTarget, &f.URL, &syms, &f.SymbolCount); err != nil {
+			&sev, &f.FixState, &f.FixTarget, &f.URL, &syms, &f.SymbolCount, &linked); err != nil {
 			return nil, err
 		}
 		if f.SymbolCount > 0 {
@@ -1456,6 +1482,10 @@ func (s *Store) Dataset(ctx context.Context) (*model.Dataset, error) {
 		}
 		if sev != "" {
 			f.Severity = model.ParseSeverity(sev)
+		}
+		if !linked {
+			ds.NotLinked[digest] = append(ds.NotLinked[digest], f)
+			continue
 		}
 		ds.Findings[digest] = append(ds.Findings[digest], f)
 	}

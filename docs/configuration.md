@@ -83,7 +83,8 @@ syft and grype do not get paindash's environment, which holds its secrets: only 
 `scanner.pod.extraEnv` (`extraEnv` with `scanner.pod.enabled=false`). One of them has another default here: `SYFT_GOLANG_CAPTURE_SYMBOLS` is `all`, to report
 the vulnerabilities of Go binaries [by the functions they
 link](guide.md#go-binaries-the-functions-they-link). `extended-stdlib` (the standard library and
-`golang.org/x`) makes the stored SBOMs of Go images 2 to 5 times smaller, and slightly less precise. It
+`golang.org/x`) makes the stored SBOMs of Go images 2 to 5 times smaller, and slightly less precise: the
+other modules are matched by their version, and never told [not linked](guide.md#not-linked). It
 applies to the next scans.
 
 ### A scanner in its own process

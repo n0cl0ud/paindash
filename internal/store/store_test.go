@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -345,6 +348,208 @@ func TestSymbols(t *testing.T) {
 	}
 	if ds, err = st.Dataset(ctx); err != nil || ds.Findings["sha256:api"][0].SymbolCount != 0 {
 		t.Errorf("after a rematch: %+v %v", ds.Findings["sha256:api"], err)
+	}
+}
+
+// The vulnerabilities whose functions a Go binary does not link are kept apart:
+// no reader of the ones to fix sees them, and a scan that only moves them
+// changes nothing.
+func TestNotLinked(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	apply(t, st, []model.Container{container("prod", "api", "sha256:api"), container("prod", "web", "sha256:web")}, nil)
+	match := func(id string, sev model.Severity, linked bool, symbols ...string) model.Match {
+		return model.Match{Vuln: model.Vuln{ID: id, Severity: sev}, Symbols: symbols, NotLinked: !linked, Source: model.SourceBuildInfo,
+			Pkg: model.Package{Name: "golang.org/x/net", Version: "v0.10.0", Type: "go-module", PURL: "pkg:golang/golang.org/x/net@v0.10.0"}}
+	}
+	var notLinked string // the ones that the last scan found, to enrich without a word
+	save := func(digest string, ms ...model.Match) (added, removed string) {
+		t.Helper()
+		ch, err := st.SaveMatches(ctx, digest, nil, model.ScanResult{Matches: ms, DBBuilt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(ch.NotLinked)
+		notLinked = strings.Join(ch.NotLinked, ", ")
+		ids := func(refs []model.VulnRef) string {
+			var out []string
+			for _, r := range refs {
+				out = append(out, r.ID+" "+string(r.Severity))
+			}
+			slices.Sort(out)
+			return strings.Join(out, ", ")
+		}
+		return ids(ch.Added), ids(ch.Removed)
+	}
+	rows := func(of map[string][]model.FindingRow, digest string) string {
+		var out []string
+		for _, f := range of[digest] {
+			out = append(out, fmt.Sprintf("%s %s %v/%d", f.VulnID, f.Severity, f.Symbols, f.SymbolCount))
+		}
+		slices.Sort(out)
+		return strings.Join(out, ", ")
+	}
+	dataset := func() *model.Dataset {
+		t.Helper()
+		ds, err := st.Dataset(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+
+	added, removed := save("sha256:api",
+		match("CVE-2099-0001", model.High, true, "golang.org/x/net/http2.Transport.RoundTrip"),
+		match("CVE-2099-0002", model.Critical, false, "golang.org/x/net/html.Render", "golang.org/x/net/html.render1"),
+		// The same module in two binaries: one links it.
+		match("CVE-2099-0003", model.Critical, false, "golang.org/x/net/idna.ToASCII", "golang.org/x/net/idna.ToUnicode"),
+		match("CVE-2099-0003", model.Medium, true, "golang.org/x/net/idna.ToASCII"),
+		match("CVE-2099-0003", model.Critical, false, "golang.org/x/net/idna.ToASCII"),
+		// None does, by two records of the advisory.
+		match("CVE-2099-0004", model.High, false, "golang.org/x/net/websocket.Dial"),
+		match("CVE-2099-0004", model.High, false, "golang.org/x/net/websocket.NewClient"))
+	if added != "CVE-2099-0001 High, CVE-2099-0003 Medium" || removed != "" || notLinked != "CVE-2099-0002, CVE-2099-0004" {
+		t.Errorf("the first scan added %q, removed %q, found without linking them %q", added, removed, notLinked)
+	}
+	ds := dataset()
+	if got, want := rows(ds.Findings, "sha256:api"), "CVE-2099-0001 High [golang.org/x/net/http2.Transport.RoundTrip]/1, CVE-2099-0003 Medium [golang.org/x/net/idna.ToASCII]/1"; got != want {
+		t.Errorf("linked:\n got %s\nwant %s", got, want)
+	}
+	if got, want := rows(ds.NotLinked, "sha256:api"), "CVE-2099-0002 Critical [golang.org/x/net/html.Render golang.org/x/net/html.render1]/2, "+
+		"CVE-2099-0004 High [golang.org/x/net/websocket.Dial golang.org/x/net/websocket.NewClient]/2"; got != want {
+		t.Errorf("not linked:\n got %s\nwant %s", got, want)
+	}
+	if len(ds.Vulns) != 4 || len(ds.NotLinked["sha256:web"])+len(ds.Findings["sha256:web"]) != 0 {
+		t.Errorf("%d vulnerabilities, web: %v %v", len(ds.Vulns), ds.Findings["sha256:web"], ds.NotLinked["sha256:web"])
+	}
+
+	// What tells the changes of the ones to fix does not see them.
+	all := []string{"CVE-2099-0001", "CVE-2099-0002", "CVE-2099-0003", "CVE-2099-0004"}
+	if found, err := st.FoundIn(ctx, []string{"sha256:api"}, all); err != nil || !slices.Equal(slices.Sorted(slices.Values(found)), []string{"CVE-2099-0001", "CVE-2099-0003"}) {
+		t.Errorf("found in the image: %v %v", found, err)
+	}
+	if refs, err := st.ImageVulns(ctx, "sha256:api"); err != nil || len(refs) != 2 {
+		t.Errorf("vulnerabilities of the image: %v %v", refs, err)
+	}
+	for id, want := range map[string]int{"CVE-2099-0001": 1, "CVE-2099-0002": 0} {
+		if cs, err := st.ContainersForVuln(ctx, id); err != nil || len(cs) != want {
+			t.Errorf("%s: %d containers, %v", id, len(cs), err)
+		}
+	}
+	if refs, err := st.VulnRefs(ctx, all); err != nil || refs["CVE-2099-0003"].Severity != model.Medium || refs["CVE-2099-0002"].ID == "" {
+		t.Errorf("%+v %v", refs, err)
+	}
+	if envs, err := st.ExceptionEnvs(ctx, model.Exception{VulnID: "CVE-2099-0002", Package: "golang.org/x/net"}); err != nil || len(envs) != 0 {
+		t.Errorf("an exception for one of them moves the numbers of %v, %v", envs, err)
+	}
+	if envs, err := st.ExceptionEnvs(ctx, model.Exception{VulnID: "CVE-2099-0001", Package: "golang.org/x/net"}); err != nil || !slices.Equal(envs, []string{"prod"}) {
+		t.Errorf("an exception for a linked one: %v, %v", envs, err)
+	}
+	// The other image links them all: two more than this one.
+	if added, _ := save("sha256:web", match("CVE-2099-0001", model.High, true), match("CVE-2099-0002", model.Critical, true),
+		match("CVE-2099-0003", model.Medium, true), match("CVE-2099-0004", model.Low, true)); added != "CVE-2099-0001 High, CVE-2099-0002 Critical, CVE-2099-0003 Medium, CVE-2099-0004 Low" {
+		t.Errorf("the other image added %q", added)
+	}
+	// A severity is the one of the packages that link it.
+	if refs, err := st.VulnRefs(ctx, all); err != nil || refs["CVE-2099-0004"].Severity != model.Low {
+		t.Errorf("high where it is not linked, low where it is: %+v %v", refs["CVE-2099-0004"], err)
+	}
+	more, less, ok, err := st.CompareImages(ctx, "sha256:api", "sha256:web")
+	if err != nil || !ok || len(more) != 2 || len(less) != 0 {
+		t.Errorf("from the image to the other one: +%v -%v %t %v", more, less, ok, err)
+	}
+	if more, less, ok, err = st.CompareImages(ctx, "sha256:web", "sha256:api"); err != nil || !ok || len(more) != 0 || len(less) != 2 {
+		t.Errorf("and back: +%v -%v %t %v", more, less, ok, err)
+	}
+
+	// The same matches again, then only the ones that are not linked move.
+	first := map[string]time.Time{}
+	for _, f := range append(ds.Findings["sha256:api"], ds.NotLinked["sha256:api"]...) {
+		first[f.VulnID] = f.FirstSeen
+	}
+	added, removed = save("sha256:api",
+		match("CVE-2099-0001", model.High, true, "golang.org/x/net/http2.Transport.RoundTrip"),
+		match("CVE-2099-0003", model.Medium, true, "golang.org/x/net/idna.ToASCII"),
+		match("CVE-2099-0005", model.Critical, false, "golang.org/x/net/html.Parse"))
+	if added != "" || removed != "" || notLinked != "CVE-2099-0005" {
+		t.Errorf("a scan that moved the others only added %q, removed %q, found without linking them %q", added, removed, notLinked)
+	}
+	ds = dataset()
+	if got := rows(ds.NotLinked, "sha256:api"); got != "CVE-2099-0005 Critical [golang.org/x/net/html.Parse]/1" {
+		t.Errorf("not linked after it: %s", got)
+	}
+	first["CVE-2099-0005"] = ds.NotLinked["sha256:api"][0].FirstSeen
+	// The other image does not have that one: this image does not add it.
+	if more, less, ok, err = st.CompareImages(ctx, "sha256:web", "sha256:api"); err != nil || !ok || len(more) != 0 || len(less) != 2 {
+		t.Errorf("to the image, with one more that it does not link: +%v -%v %t %v", more, less, ok, err)
+	}
+
+	// A new DB: one is linked now, another one no more, each since then.
+	time.Sleep(10 * time.Millisecond)
+	added, removed = save("sha256:api",
+		match("CVE-2099-0001", model.High, false, "golang.org/x/net/http2.Server.ServeConn"),
+		match("CVE-2099-0003", model.Medium, true, "golang.org/x/net/idna.ToASCII"),
+		match("CVE-2099-0005", model.Critical, true, "golang.org/x/net/html.Parse"))
+	if added != "CVE-2099-0005 Critical" || removed != "CVE-2099-0001 High" || notLinked != "" {
+		t.Errorf("the new DB added %q, removed %q, found without linking them %q", added, removed, notLinked)
+	}
+	ds = dataset()
+	if got := rows(ds.Findings, "sha256:api"); got != "CVE-2099-0003 Medium [golang.org/x/net/idna.ToASCII]/1, CVE-2099-0005 Critical [golang.org/x/net/html.Parse]/1" {
+		t.Errorf("linked after the new DB: %s", got)
+	}
+	if got := rows(ds.NotLinked, "sha256:api"); got != "CVE-2099-0001 High [golang.org/x/net/http2.Server.ServeConn]/1" {
+		t.Errorf("not linked after the new DB: %s", got)
+	}
+	for _, f := range append(ds.Findings["sha256:api"], ds.NotLinked["sha256:api"]...) {
+		switch was, changed := first[f.VulnID], f.VulnID != "CVE-2099-0003"; {
+		case changed && !f.FirstSeen.After(was):
+			t.Errorf("%s is what it is since %s, when it was not yet", f.VulnID, f.FirstSeen)
+		case !changed && !f.FirstSeen.Equal(was):
+			t.Errorf("%s: first seen %s, was %s", f.VulnID, f.FirstSeen, was)
+		}
+	}
+}
+
+// Every query that reads the findings says what it does of the ones that are
+// not linked: it leaves them out, or it is listed here with why it reads them.
+// A new one that forgets them would count them somewhere.
+func TestQueriesTellLinked(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var src []byte
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = append(src, b...)
+	}
+	reads := map[string]string{
+		"DELETE FROM findings WHERE digest = $1 AND vuln_id = $2 AND purl = $3":        "the rows of an image that its last match no longer has, whatever they were",
+		"FROM vulns WHERE id IN (SELECT vuln_id FROM findings WHERE digest IN (SELECT": "what is known of every vulnerability listed, linked or not",
+	}
+	queries, seen := 0, map[string]bool{}
+	for _, q := range regexp.MustCompile("(?s)`[^`]*`").FindAllString(string(src), -1) {
+		if !regexp.MustCompile(`(?i)\b(from|join|into|update)\s+findings\b`).MatchString(q) {
+			continue
+		}
+		queries++
+		listed := false
+		for part := range reads {
+			if strings.Contains(q, part) {
+				listed, seen[part] = true, true
+			}
+		}
+		if !listed && !regexp.MustCompile(`\blinked\b`).MatchString(regexp.MustCompile(`--[^\n]*`).ReplaceAllString(q, "")) {
+			t.Errorf("a query on findings does not tell linked from not linked:\n%s", q)
+		}
+	}
+	if queries < 10 || len(seen) != len(reads) {
+		t.Errorf("%d queries on findings found in the package, %d of the %d listed ones", queries, len(seen), len(reads))
 	}
 }
 

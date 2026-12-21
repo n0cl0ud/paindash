@@ -13,11 +13,14 @@ import (
 )
 
 // TestMain lets the test binary stand for a scanner that prints its
-// environment.
+// environment, and for grype (fakeGrype).
 func TestMain(m *testing.M) {
-	if os.Getenv("SYFT_TEST_PRINT_ENV") != "" {
+	switch {
+	case os.Getenv("SYFT_TEST_PRINT_ENV") != "":
 		fmt.Println(strings.Join(os.Environ(), "\n"))
 		return
+	case os.Getenv("GRYPE_TEST_FAKE") != "":
+		os.Exit(fakeGrype(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }

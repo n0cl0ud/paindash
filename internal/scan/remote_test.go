@@ -155,6 +155,7 @@ func TestRemote(t *testing.T) {
 		*m.Vuln.CVSS = 7.5
 		m.FixState, m.Source = model.Fixed, model.SourceOS
 	}
+	fake.res.Matches[0].Pkg.Type = goModule
 	r := remote(t, fake, "rules-1", testToken)
 
 	sbom, err := r.SBOM(ctx, testRef)
@@ -172,6 +173,10 @@ func TestRemote(t *testing.T) {
 		}
 		v.KEV, v.KEVAddedAt, v.EPSS, v.EPSSPercentile = nil, nil, nil, nil
 	}
+	if !want.Matches[0].NotLinked || !want.Matches[1].NotLinked {
+		t.Fatal("the scanner did not send it")
+	}
+	want.Matches[1].NotLinked = false // no Go module
 	if err != nil || !reflect.DeepEqual(res, want) {
 		t.Errorf("match: %v\n got %+v\nwant %+v", err, res, want)
 	}
@@ -471,6 +476,27 @@ func TestFromScanner(t *testing.T) {
 		"found by nobody": {
 			change(func(m *model.Match) { m.Source = "me" }),
 			change(func(m *model.Match) { m.Source = model.SourceUnknown })},
+		"functions that a Go binary does not link": {
+			change(func(m *model.Match) { m.Pkg.Type, m.NotLinked = "go-module", true }),
+			change(func(m *model.Match) { m.Pkg.Type, m.NotLinked = "go-module", true })},
+		"functions that a package of a distribution does not link": {
+			change(func(m *model.Match) { m.NotLinked = true }),
+			good},
+		"functions that are a page, or two lines": {
+			change(func(m *model.Match) {
+				m.Symbols = []string{"net/http.Get", strings.Repeat("x", maxSymbol+1), "", "net/http.Get\nnet/http.Post", "a\x00b", string([]byte{0xff}), strings.Repeat("y", maxSymbol)}
+			}),
+			change(func(m *model.Match) { m.Symbols = []string{"net/http.Get", strings.Repeat("y", maxSymbol)} })},
+		"more functions than an advisory names": {
+			change(func(m *model.Match) { m.Symbols = slices.Repeat([]string{"net/http.Get"}, maxSymbols+1) }),
+			change(func(m *model.Match) { m.Symbols = slices.Repeat([]string{"net/http.Get"}, maxSymbols) })},
+		"as many functions as the largest advisory": {
+			change(func(m *model.Match) {
+				m.Symbols = slices.Repeat([]string{"net/http.Client.Do of a generic [go.shape.int]"}, maxSymbols)
+			}),
+			change(func(m *model.Match) {
+				m.Symbols = slices.Repeat([]string{"net/http.Client.Do of a generic [go.shape.int]"}, maxSymbols)
+			})},
 		"found in a binary": {
 			change(func(m *model.Match) { m.Source = model.SourceHeuristic }),
 			change(func(m *model.Match) { m.Source = model.SourceHeuristic })},

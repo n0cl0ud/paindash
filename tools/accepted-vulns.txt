@@ -1,4 +1,4 @@
-# Vulnerabilities linked in syft or grype that contribs/audit-scanners accepts:
+# Vulnerabilities of the modules of syft or grype that contribs/audit-scanners accepts:
 # no fixed version exists, and paindash never runs the vulnerable code.
 # One ID per line, then why. Remove a line as soon as a fix is released.
 

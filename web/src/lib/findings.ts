@@ -1,14 +1,25 @@
 import type { Exposure, Finding, WorkloadRef } from "../api/types";
 import { EXPOSURE_RANK, SEV_RANK } from "./format";
 
-export const findingKey = (f: Finding) =>
-  `${f.vulnId}|${f.package.name}|${f.package.version}|${f.package.type}`;
+/**
+ * The advisory names its vulnerable functions and the Go binaries have none of them. Only what says so
+ * is not linked: a finding that does not tell stays among the ones to fix.
+ */
+export const notLinked = (f: Pick<Finding, "linked">) => f.linked === false;
 
-/** KEV first, then severity, exposure (internet first), EPSS (desc), like the API; then blast radius. */
+// A vulnerability that some containers link and others do not is two findings.
+export const findingKey = (f: Finding) =>
+  `${f.vulnId}|${f.package.name}|${f.package.version}|${f.package.type}${notLinked(f) ? "|not-linked" : ""}`;
+
+/**
+ * KEV first, then severity, what is linked, exposure (internet first), EPSS (desc), like the API; then
+ * blast radius.
+ */
 export function byPriority(a: Finding, b: Finding): number {
   return (
     Number(b.kev) - Number(a.kev) ||
     SEV_RANK[a.severity] - SEV_RANK[b.severity] ||
+    Number(notLinked(a)) - Number(notLinked(b)) ||
     EXPOSURE_RANK[a.exposure] - EXPOSURE_RANK[b.exposure] ||
     (b.epss ?? -1) - (a.epss ?? -1) ||
     b.workloads.length - a.workloads.length ||
@@ -24,23 +35,24 @@ export function mergeFindings(...lists: (Finding[] | undefined)[]): Finding[] {
 }
 
 /**
- * "To fix": what the TODO_FIXABLE and TODO_KEV queries return, merged. Suspect
- * and excepted findings never belong there (the API leaves them out by
- * default; this guards the lists anyway).
+ * "To fix": what the TODO_FIXABLE and TODO_KEV queries return, merged. Suspect,
+ * excepted and not linked findings never belong there (the API leaves them out
+ * by default; this guards the lists anyway).
  */
 export function todoFindings(...lists: (Finding[] | undefined)[]): Finding[] {
-  return mergeFindings(...lists).filter((f) => !f.suspect && !f.exception);
+  return mergeFindings(...lists).filter(live);
 }
+
+/** Neither suspect, nor excepted, nor about functions that the binaries do not link. */
+const live = (f: Finding) => !f.suspect && !f.exception && !notLinked(f);
 
 /** The "To fix" list of a workload: KEV, or Critical/High with a fix. */
 export const isPriority = (f: Finding) =>
-  !f.suspect &&
-  !f.exception &&
-  (f.kev || ((f.severity === "Critical" || f.severity === "High") && f.fixedIn.length > 0));
+  live(f) && (f.kev || ((f.severity === "Critical" || f.severity === "High") && f.fixedIn.length > 0));
 
 /** Findings to work on, in the list of a workload (neither suspect nor excepted). */
 export const toFix = (fs: Finding[]) => fs.filter((f) => isPriority(f) && f.fixedIn.length > 0);
-export const fixable = (fs: Finding[]) => fs.filter((f) => !f.suspect && !f.exception && f.fixedIn.length > 0);
+export const fixable = (fs: Finding[]) => fs.filter((f) => live(f) && f.fixedIn.length > 0);
 
 /**
  * The installed versions by where they go: [["1.5.0", "1.6.0"], "1.10.0"], and

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AffectedContainer, Finding } from "../api/types";
 import { withEnv } from "./env";
 import { daysLeft, exceptionScope, highestVersion } from "./exceptions";
-import { isPriority, mergeFindings, promotionEnvs, todoFindings, uniqueWorkloads, versionsByTarget, workloadPath } from "./findings";
+import { findingKey, fixable, isPriority, mergeFindings, promotionEnvs, todoFindings, uniqueWorkloads, versionsByTarget, workloadPath } from "./findings";
 import { ordinal, pct, plural, relTime, shortDigest } from "./format";
 import { inScope, parseScope, scopeKey, scopeLabel } from "./scope";
 
@@ -45,8 +45,10 @@ describe("findings", () => {
       finding({ vulnId: "critical", severity: "Critical" }),
       finding({ vulnId: "kev", severity: "Medium", kev: true }),
       finding({ vulnId: "high" }),
+      finding({ vulnId: "not linked", exposure: "internet", epss: 1, linked: false }),
+      finding({ vulnId: "kev, not linked", severity: "Medium", kev: true, exposure: "internet", linked: false }),
     ]).map((f) => f.vulnId);
-    expect(ids).toEqual(["kev", "critical", "internet", "epss", "high", "low"]);
+    expect(ids).toEqual(["kev", "kev, not linked", "critical", "internet", "epss", "high", "not linked", "low"]);
   });
 
   it("merges the same finding of two queries", () => {
@@ -61,6 +63,19 @@ describe("findings", () => {
     expect(isPriority(excepted)).toBe(false);
     expect(isPriority(finding({ kev: true, severity: "Low", fixedIn: [] }))).toBe(true);
     expect(isPriority(finding({ fixedIn: [] }))).toBe(false);
+  });
+
+  it("never lists to fix what the binaries do not link", () => {
+    const linked = finding({ kev: true });
+    const not = finding({ kev: true, linked: false });
+    expect(todoFindings([not, linked])).toEqual([linked]);
+    expect(isPriority(not)).toBe(false);
+    expect(fixable([not, linked])).toEqual([linked]);
+    // What does not say whether it is linked is to fix.
+    expect(todoFindings([finding({ linked: undefined })])).toHaveLength(1);
+    // Linked by some containers and not by others: two rows of a list.
+    expect(findingKey(not)).not.toBe(findingKey(linked));
+    expect(mergeFindings([not], [linked], [not])).toHaveLength(2);
   });
 
   it("groups the versions by the one to move to", () => {

@@ -135,7 +135,10 @@ func (s *Server) revokeException(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, e)
 }
 
-// openVEX exports the active exceptions as an OpenVEX document, for auditors.
+// openVEX exports the active exceptions as an OpenVEX document, for auditors
+// and scanners: what somebody answers for. With ?include=not-linked, also the
+// vulnerabilities that the Go binaries of the running images do not link,
+// which the scans found and nobody reviewed.
 func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 	ds, ok := s.load(w, r)
 	if !ok {
@@ -152,9 +155,20 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 		Vulnerability   map[string]string `json:"vulnerability"`
 		Products        []product         `json:"products"`
 		Status          string            `json:"status"`
+		StatusNotes     string            `json:"status_notes,omitempty"` // how it was determined, when nobody did
 		Justification   string            `json:"justification"`
-		ImpactStatement string            `json:"impact_statement"`
+		ImpactStatement string            `json:"impact_statement,omitempty"`
 		Timestamp       time.Time         `json:"timestamp"`
+	}
+	products := func(ps []view.VEXProduct) (out []product) {
+		for _, p := range ps {
+			x := product{ID: p.ID}
+			for _, s := range p.Subcomponents {
+				x.Subcomponents = append(x.Subcomponents, component{s})
+			}
+			out = append(out, x)
+		}
+		return out
 	}
 	now := time.Now().UTC()
 	doc := map[string]any{
@@ -169,24 +183,41 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 		if st := e.StateAt(now); st != "active" && st != "expiring" {
 			continue
 		}
-		var products []product
-		for _, p := range view.VEXProducts(ds, e) {
-			x := product{ID: p.ID}
-			for _, s := range p.Subcomponents {
-				x.Subcomponents = append(x.Subcomponents, component{s})
-			}
-			products = append(products, x)
-		}
 		stmts = append(stmts, statement{
-			Vulnerability: map[string]string{"name": e.VulnID}, Products: products,
+			Vulnerability: map[string]string{"name": e.VulnID}, Products: products(view.VEXProducts(ds, e)),
 			Status: "not_affected", Justification: e.Justification,
 			ImpactStatement: fmt.Sprintf("%s%s (by %s, expires %s)", e.Statement, e.Scope(), e.Author, e.ExpiresAt.UTC().Format(time.RFC3339)),
 			Timestamp:       e.CreatedAt.UTC(),
 		})
 	}
+	if slices.Contains(csv(r.URL.Query().Get("include")), includeNotLinked) {
+		for _, n := range view.NotLinkedVEX(ds) {
+			stmts = append(stmts, statement{
+				Vulnerability: map[string]string{"name": n.VulnID}, Products: products(n.Products),
+				Status: "not_affected", Justification: notLinkedJustification, StatusNotes: notLinkedNotes(n),
+				Timestamp: n.Since.UTC(),
+			})
+		}
+	}
 	doc["statements"] = stmts
 	w.Header().Set("Content-Disposition", `attachment; filename="paindash.openvex.json"`)
 	writeJSON(w, http.StatusOK, doc)
+}
+
+// What OpenVEX calls a vulnerability whose functions a binary does not have.
+const notLinkedJustification = "vulnerable_code_not_present"
+
+// notLinkedNotes tells how paindash knows, and that nobody reviewed it.
+func notLinkedNotes(n view.VEXNotLinked) string {
+	functions := "the functions that the advisory names as vulnerable"
+	if len(n.Symbols) > 0 {
+		functions += " (" + strings.Join(n.Symbols, ", ")
+		if more := n.SymbolCount - len(n.Symbols); more > 0 {
+			functions += fmt.Sprintf(" and %d more", more)
+		}
+		functions += ")"
+	}
+	return "Found by paindash, reviewed by nobody: syft read the functions of the Go binary, grype compared them with " + functions + ", and the binary has none of them."
 }
 
 // sameSiteJSON guards state-changing requests against cross-site requests:

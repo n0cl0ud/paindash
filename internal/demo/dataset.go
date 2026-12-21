@@ -18,7 +18,7 @@ func Dataset(at time.Time) (*model.Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
-	ds := &model.Dataset{Findings: map[string][]model.FindingRow{}, Vulns: map[string]model.Vuln{}, ImageStatus: map[string]string{}}
+	ds := &model.Dataset{Findings: map[string][]model.FindingRow{}, NotLinked: map[string][]model.FindingRow{}, Vulns: map[string]model.Vuln{}, ImageStatus: map[string]string{}}
 	for _, c := range containers {
 		img := s.images[c.Digest]
 		c.FirstSeen = at
@@ -39,7 +39,11 @@ func Dataset(at time.Time) (*model.Dataset, error) {
 		}
 		for _, m := range res.Matches {
 			ds.Vulns[m.Vuln.ID] = m.Vuln
-			ds.Findings[c.Digest] = append(ds.Findings[c.Digest], model.FindingRow{
+			rows := ds.Findings
+			if m.NotLinked {
+				rows = ds.NotLinked
+			}
+			rows[c.Digest] = append(rows[c.Digest], model.FindingRow{
 				VulnID: m.Vuln.ID, Pkg: m.Pkg, Severity: m.Vuln.Severity, FixedIn: m.FixedIn, FixTarget: m.FixTarget, FixState: m.FixState,
 				URL: m.Vuln.URL, FirstSeen: at, Source: m.Source, Location: m.Location,
 				Symbols: m.Symbols[:min(len(m.Symbols), model.ShownSymbols)], SymbolCount: len(m.Symbols),

@@ -172,6 +172,7 @@ const finding = (f: Finding): Finding => ({
   location: f.location ?? "",
   symbols: arr(f.symbols),
   symbolCount: f.symbolCount ?? 0,
+  linked: f.linked ?? true,
   suspect: Boolean(f.suspect),
   exception: f.exception ?? null,
 });
@@ -188,8 +189,8 @@ const workload = (w: Workload): Workload => ({
 /** Images listed by /api/images: "pending" also returns the ones being scanned. */
 export type ScanFilter = "failed" | "pending";
 
-/** Findings left out of /api/findings unless asked for (include=suspect,excepted). */
-export type FindingInclude = "suspect" | "excepted";
+/** Findings left out of /api/findings unless asked for (include=suspect,excepted,not-linked). */
+export type FindingInclude = "suspect" | "excepted" | "not-linked";
 
 export interface FindingsFilter {
   include?: FindingInclude[];
@@ -225,6 +226,7 @@ export const api = {
       suspect: s.suspect ?? 0,
       excepted: s.excepted ?? 0,
       exceptionsExpiring: s.exceptionsExpiring ?? 0,
+      notLinked: s.notLinked ?? 0,
     })),
   findings: (env: string, f: FindingsFilter, scope: Scope, signal?: AbortSignal) =>
     getJson<FindingsResponse>(
@@ -403,6 +405,8 @@ export const TODO_KEV: FindingsFilter = { kev: true, limit: TODO_LIMIT };
 
 /** For auditors: every exception as one OpenVEX document. */
 export const OPENVEX_URL = "/api/exceptions/openvex";
+/** The same, with what the Go binaries of the running images do not link: found by the scans, reviewed by nobody. */
+export const OPENVEX_NOT_LINKED_URL = `${OPENVEX_URL}?include=not-linked`;
 
 /**
  * After creating or revoking an exception: what it hides (or shows again)

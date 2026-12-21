@@ -109,6 +109,11 @@ added. `internal/api/testdata/v1` shows what a change does to it.
   (`holdReload`). A JSON 403 is a read-only user (outside `PAINDASH_EDITOR_GROUPS`), not an ended
   session.
 - **Single replica**: the scan queue, history writer and RWO grype cache assume one pod (Recreate).
+- **Not linked**: a Go vulnerability whose functions the binary does not have is a row with
+  `findings.linked = false` (`model.Match.NotLinked`), kept in `Dataset.NotLinked`, apart from
+  `Dataset.Findings`. Nothing must count it: a new store query over `findings` that feeds events,
+  deltas or counts needs `AND linked`, and only `view.NotLinked` and the OpenVEX export read
+  `Dataset.NotLinked` (`TestNotLinkedCountNowhere`, in `view` and `api`, guards it).
 - **Scanner pod** (the default of the chart, `scanner.pod.enabled`): a second Deployment of the same image
   (`templates/scanner-deployment.yaml`), with the settings of the scans and nothing of paindash (database,
   auth, `extraEnv`). A new setting of the scans goes to both templates, or to the right one, and to

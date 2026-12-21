@@ -17,7 +17,8 @@ type grypeOutput struct {
 		RelatedVulnerabilities []grypeVuln `json:"relatedVulnerabilities"`
 		MatchDetails           []struct {
 			Found struct {
-				MatchedSymbols []string `json:"matchedSymbols"` // Go binaries
+				MatchedSymbols    []string `json:"matchedSymbols"` // Go binaries
+				VersionConstraint string   `json:"versionConstraint"`
 			} `json:"found"`
 			Fix *struct {
 				SuggestedVersion string `json:"suggestedVersion"`
@@ -84,12 +85,16 @@ func cve(v grypeVuln, related []grypeVuln) (id string, aliases []string) {
 // its identification source. twins are the packages also matched on the version
 // of their project (addUpstream): what it finds is about them, and replaces
 // what the distribution says of the same vulnerability, in versions of its own.
-func parseGrype(data []byte, foundBy map[string]string, twins map[string]sbomPackage) (Result, error) {
+// unlinked are the Go modules also matched without their functions
+// (addUnlinked): what it finds for them alone is not linked, and its advisories
+// are returned, for their functions (advisorySymbols).
+func parseGrype(data []byte, foundBy map[string]string, twins, unlinked map[string]sbomPackage) (Result, []advisory, error) {
 	var out grypeOutput
 	if err := json.Unmarshal(data, &out); err != nil {
-		return Result{}, fmt.Errorf("parse grype output: %w", err)
+		return Result{}, nil, fmt.Errorf("parse grype output: %w", err)
 	}
 	var res Result
+	var advisories []advisory
 	if t, ok := findBuilt(out.Descriptor.DB); ok {
 		res.DBBuilt = t
 	}
@@ -99,11 +104,13 @@ func parseGrype(data []byte, foundBy map[string]string, twins map[string]sbomPac
 		}
 	}
 	type key struct{ vuln, pkg string }
-	upstream := map[key]bool{}
+	upstream, linked := map[key]bool{}, map[key]bool{}
 	for _, m := range out.Matches {
+		id, _ := cve(m.Vulnerability, m.RelatedVulnerabilities)
 		if p, ok := twins[m.Artifact.ID]; ok {
-			id, _ := cve(m.Vulnerability, m.RelatedVulnerabilities)
 			upstream[key{id, p.ID}] = true
+		} else if _, ok := unlinked[m.Artifact.ID]; !ok {
+			linked[key{id, m.Artifact.ID}] = true
 		}
 	}
 	for _, m := range out.Matches {
@@ -113,6 +120,13 @@ func parseGrype(data []byte, foundBy map[string]string, twins map[string]sbomPac
 			continue
 		}
 		if p, ok := twins[m.Artifact.ID]; ok {
+			m.Artifact = p
+		}
+		p, notLinked := unlinked[m.Artifact.ID]
+		if notLinked {
+			if linked[key{id, p.ID}] {
+				continue // matched with its functions too
+			}
 			m.Artifact = p
 		}
 
@@ -152,6 +166,13 @@ func parseGrype(data []byte, foundBy map[string]string, twins map[string]sbomPac
 		for _, d := range m.MatchDetails {
 			symbols = model.MergeSymbols(symbols, d.Found.MatchedSymbols)
 		}
+		if notLinked {
+			a := advisory{match: len(res.Matches), id: v.ID, pkg: m.Artifact.Name}
+			if len(m.MatchDetails) > 0 {
+				a.constraint = constraintOf(m.MatchDetails[0].Found.VersionConstraint)
+			}
+			advisories, symbols = append(advisories, a), nil
+		}
 		location := ""
 		if len(m.Artifact.Locations) > 0 {
 			location = m.Artifact.Locations[0].Path
@@ -173,9 +194,10 @@ func parseGrype(data []byte, foundBy map[string]string, twins map[string]sbomPac
 			Source:    SourceOf(foundBy[m.Artifact.ID], m.Artifact.Type),
 			Location:  location,
 			Symbols:   symbols,
+			NotLinked: notLinked,
 		})
 	}
-	return res, nil
+	return res, advisories, nil
 }
 
 // SourceOf classifies how a package was identified, from the syft cataloger

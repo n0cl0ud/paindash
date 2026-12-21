@@ -2,6 +2,7 @@ import type { Exception, Exposure, Finding, Severity } from "../api/types";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
 import { JUSTIFICATION_LABEL } from "../lib/exceptions";
+import { notLinked } from "../lib/findings";
 import { absDate, day, plural, SEV_BG, SEV_LABEL } from "../lib/format";
 import { Icon } from "./Icon";
 
@@ -115,6 +116,20 @@ export function SuspectBadge() {
   );
 }
 
+export const NOT_LINKED_HINT =
+  "The advisory names its vulnerable functions and none of them was found in the Go binary: counted nowhere";
+
+export function NotLinkedBadge() {
+  return (
+    <span
+      className="rounded border border-line-strong px-1.5 py-px text-[11px] font-medium whitespace-nowrap text-ink-2"
+      title={NOT_LINKED_HINT}
+    >
+      Not linked
+    </span>
+  );
+}
+
 /** Only for the heuristic source: the other ones come from package metadata. */
 export function HeuristicBadge() {
   return (
@@ -127,10 +142,11 @@ export function HeuristicBadge() {
   );
 }
 
-/** Markers of a doubtful identification; nothing for a well-identified finding. */
-export function IdentificationBadges({ f }: { f: Pick<Finding, "suspect" | "source"> }) {
+/** Markers of what is not to fix as it is, or of a doubtful identification; nothing otherwise. */
+export function IdentificationBadges({ f }: { f: Pick<Finding, "suspect" | "source" | "linked"> }) {
   return (
     <>
+      {notLinked(f) && <NotLinkedBadge />}
       {f.suspect && <SuspectBadge />}
       {f.source === "heuristic" && <HeuristicBadge />}
     </>

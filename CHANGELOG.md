@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **Not linked, instead of gone:** for a Go binary, a vulnerability whose advisory names functions that
+  the binary does not have was dropped without a trace. It is now kept as a finding that is not linked:
+  in no count, tile, metric, history point nor fix task, as before, and listed in **All
+  vulnerabilities** with **Show not linked**, under a badge, with the functions of the advisory. A
+  vulnerability known to be exploited that your images do not link can be reviewed, and found again by
+  its ID ([what it means](docs/guide.md#not-linked)).
+- The OpenVEX export can state them, `not_affected` with `vulnerable_code_not_present`, for each image
+  by its digest: paindash says it, no exception to record
+  ([why](docs/decisions.md#32-not-linked-kept-apart-and-said-by-paindash-in-openvex)). On request:
+  **with not linked** on the Exceptions page, `/api/exceptions/openvex?include=not-linked`. The export
+  of the exceptions does not change.
+- `/api/v1`: findings have `linked`, the summary has `notLinked`, and `include=not-linked` lists them.
+  The answers to a script that does not ask for them only have these two fields more.
+- Every image is matched again once after the upgrade (new matching rules). A match of an image with
+  Go binaries takes 0.2 to 0.6 s more, and its findings take more rows in the database: measured on
+  images of Prometheus and Grafana, in [the architecture](docs/architecture.md#matching).
+- `paindash scan` tells how many matches are not linked, and which.
+- The docs said that `govulncheck -mode=binary` tells what a binary links: not when it is stripped, as
+  the binaries of this image are. It then reports by module, which errs on the safe side
+  ([tools](tools/README.md#checking-the-binaries)). `contribs/audit-scanners` says what it counts.
+
 ## 0.8.0
 
 The token that paindash and its scanner share no longer crosses the network: the link between the two

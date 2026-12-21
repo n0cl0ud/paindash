@@ -68,6 +68,13 @@ type envView struct {
 	workloads []model.Workload
 
 	todo, fixable taskList // of the whole env
+
+	// The findings, and the ones whose functions the Go binaries do not link
+	// (view.NotLinked): made for the few requests that ask for them.
+	withNotLinked struct {
+		once     sync.Once
+		findings []model.Finding
+	}
 }
 
 type taskList struct {
@@ -107,6 +114,22 @@ func (s *Server) envView(ds *model.Dataset, env string, sc scope) *envView {
 		v.workloads = view.WorkloadsFrom(sds, env, v.findings)
 	})
 	return v
+}
+
+// findingsOf returns the findings of env under a scope, most urgent first: the
+// ones to count and to fix, or with notLinked all of them, each telling which
+// it is (model.Finding.Linked).
+func (s *Server) findingsOf(ds *model.Dataset, env string, sc scope, notLinked bool) []model.Finding {
+	v := s.envView(ds, env, sc)
+	if !notLinked {
+		return v.findings
+	}
+	v.withNotLinked.once.Do(func() {
+		all := slices.Concat(v.findings, view.NotLinked(sc.apply(ds), env))
+		view.SortByUrgency(all)
+		v.withNotLinked.findings = all
+	})
+	return v.withNotLinked.findings
 }
 
 // env returns the ?env= of a request, the first configured one by default. ok

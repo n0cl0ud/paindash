@@ -1,10 +1,12 @@
 package view
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/n0cl0ud/paindash/internal/model"
 )
@@ -87,6 +89,78 @@ func VEXProducts(ds *model.Dataset, e model.Exception) []VEXProduct {
 			out = append(out, VEXProduct{ID: p + q})
 		}
 	}
+	return out
+}
+
+// VEXNotLinked is a vulnerability that the Go binaries of images do not link:
+// what an OpenVEX statement says of it, without anybody's exception.
+type VEXNotLinked struct {
+	VulnID string
+	// The vulnerable functions that the advisory names (model.ShownSymbols at
+	// most, of SymbolCount), none of which is in the binaries.
+	Symbols     []string
+	SymbolCount int
+	Products    []VEXProduct // the images, with the packages in them
+	Since       time.Time    // when the last of them was first found so
+}
+
+// NotLinkedVEX lists the vulnerabilities that images running anywhere do not
+// link (NotLinked) and whose missing functions are known, each with the
+// images where the same functions are missing, and that do not link it in
+// another package. An image names what it is about exactly: its digest does
+// not change, and the next build is another one, matched again.
+func NotLinkedVEX(ds *model.Dataset) []VEXNotLinked {
+	type key struct{ vuln, symbols string }
+	type entry struct {
+		VEXNotLinked
+		images map[string]int // purl of the image -> index in Products
+	}
+	entries := map[key]*entry{}
+	done := map[string]bool{}
+	for _, c := range ds.Containers {
+		id := imagePURL(c.Ref, c.Digest)
+		if done[id] {
+			continue
+		}
+		done[id] = true
+		// Not for a vulnerability that the image links in another package: a
+		// reader of products alone would take the whole image for unaffected.
+		linked := map[string]bool{}
+		for _, r := range ds.Findings[c.Digest] {
+			linked[r.VulnID] = true
+		}
+		for _, r := range ds.NotLinked[c.Digest] {
+			// Nor without the functions that the binary lacks: they are what the
+			// statement rests on, and the DB that names them could not be read.
+			if linked[r.VulnID] || r.SymbolCount == 0 {
+				continue
+			}
+			k := key{r.VulnID, fmt.Sprint(r.SymbolCount, r.Symbols)}
+			e := entries[k]
+			if e == nil {
+				e = &entry{VEXNotLinked{VulnID: r.VulnID, Symbols: r.Symbols, SymbolCount: r.SymbolCount}, map[string]int{}}
+				entries[k] = e
+			}
+			i, ok := e.images[id]
+			if !ok {
+				i = len(e.Products)
+				e.images[id], e.Products = i, append(e.Products, VEXProduct{ID: id})
+			}
+			e.Products[i].Subcomponents = appendUnique(e.Products[i].Subcomponents, packagePURL(r.Pkg.PURL, true))
+			e.Since = latest(e.Since, r.FirstSeen)
+		}
+	}
+	out := make([]VEXNotLinked, 0, len(entries))
+	for _, e := range entries {
+		for i := range e.Products {
+			slices.Sort(e.Products[i].Subcomponents)
+		}
+		slices.SortFunc(e.Products, func(a, b VEXProduct) int { return strings.Compare(a.ID, b.ID) })
+		out = append(out, e.VEXNotLinked)
+	}
+	slices.SortFunc(out, func(a, b VEXNotLinked) int {
+		return cmp.Or(strings.Compare(a.VulnID, b.VulnID), slices.Compare(a.Symbols, b.Symbols), cmp.Compare(a.SymbolCount, b.SymbolCount))
+	})
 	return out
 }
 

@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import type { Finding } from "../api/types";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
-import { findingKey, promotionEnvs, uniqueWorkloads, versionsByTarget, workloadKey, workloadPath } from "../lib/findings";
+import { findingKey, notLinked, promotionEnvs, uniqueWorkloads, versionsByTarget, workloadKey, workloadPath } from "../lib/findings";
 import { ageMs, NO_FIX, pct, scoredBy, SEV_BG } from "../lib/format";
 import { useArrivals } from "../lib/useArrivals";
 import {
@@ -71,7 +71,7 @@ function FindingRow({ f, fresh, onOpen }: { f: Finding; fresh: boolean; onOpen: 
       className={cx(
         "relative cursor-pointer border-b border-line py-3 pr-4 pl-5 last:border-b-0 hover:bg-surface-2",
         fresh && "animate-arrive",
-        f.exception && "opacity-60",
+        (f.exception || notLinked(f)) && "opacity-60",
       )}
       onClick={onOpen}
     >

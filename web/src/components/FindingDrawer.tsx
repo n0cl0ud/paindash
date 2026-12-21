@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { queries } from "../api/client";
+import { OPENVEX_NOT_LINKED_URL, queries } from "../api/client";
 import type { Exception, Finding } from "../api/types";
 import { useEnv } from "../lib/env";
 import { exceptionScope, JUSTIFICATION_LABEL, SOURCE_LABEL } from "../lib/exceptions";
-import { findingKey, workloadPath } from "../lib/findings";
+import { findingKey, notLinked, workloadPath } from "../lib/findings";
 import type { Scope } from "../lib/scope";
 import { absDate, day, ordinal, pct, relTime, scoredBy, scorer, shortDigest } from "../lib/format";
 import { EolBadge, ExperimentalBadge, ExposureBadge, IdentificationBadges, KevBadge, SeverityBadge, SUSPECT_HINT } from "./Badges";
@@ -146,6 +146,7 @@ export function FindingDrawer({
   const { href, canEdit, scope: pageScope } = useEnv();
   const aliases = f.aliases.filter((a) => a !== f.vulnId);
   const several = f.package.version.includes(", "); // then each container says its own
+  const linked = !notLinked(f);
   const [form, setForm] = useState(false);
   // The exception just recorded from here (the list refresh may drop the finding).
   const [created, setCreated] = useState<Exception | null>(null);
@@ -186,6 +187,26 @@ export function FindingDrawer({
         </p>
       )}
 
+      {!linked && (
+        <p className="flex gap-2 rounded-lg border border-line-strong bg-page px-3 py-2 text-sm text-ink-2">
+          <Icon name="check" className="mt-0.5 size-4 shrink-0" />
+          <span>
+            <span className="font-semibold text-ink">Not linked.</span> The advisory names its vulnerable functions, and
+            the Go {f.workloads.length === 1 ? "binary of this container has" : "binaries of these containers have"} none
+            of them, as far as the scan can tell: nothing to fix here. It is in no count and no fix task, and an{" "}
+            <a
+              href={OPENVEX_NOT_LINKED_URL}
+              download="paindash.openvex.json"
+              className="font-medium text-accent hover:underline"
+            >
+              OpenVEX export
+            </a>{" "}
+            can say so to other scanners. A build that links one of them brings it back among the vulnerabilities to
+            fix.
+          </span>
+        </p>
+      )}
+
       {f.promotion.length > 0 && (
         <section className="rounded-lg border border-good/40 bg-good/10 p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-good-text">
@@ -207,7 +228,7 @@ export function FindingDrawer({
         </section>
       )}
 
-      {!gone && !created && !f.exception && f.fixedIn.length > 0 && <FixPrompt f={f} scope={scope ?? pageScope} />}
+      {!gone && !created && !f.exception && linked && f.fixedIn.length > 0 && <FixPrompt f={f} scope={scope ?? pageScope} />}
 
       {created ? (
         <p className="flex gap-2 rounded-lg border border-line-strong bg-page px-3 py-2 text-sm text-ink-2">
@@ -228,7 +249,7 @@ export function FindingDrawer({
         </p>
       ) : f.exception ? (
         <ExceptionInfo e={f.exception} onClose={onClose} />
-      ) : !canEdit ? (
+      ) : !linked ? null : !canEdit ? (
         <p className="text-sm text-muted">Read-only access: exceptions are recorded by editors.</p>
       ) : form ? (
         <ExceptionForm f={f} onDone={setCreated} onCancel={() => setForm(false)} />
@@ -277,7 +298,7 @@ export function FindingDrawer({
       </Section>
 
       {f.package.type === "go-module" && f.source === "build-info" && (
-        <Section title="Vulnerable functions linked">
+        <Section title={linked ? "Vulnerable functions linked" : "Vulnerable functions, none of them linked"}>
           {f.symbols.length > 0 ? (
             <>
               <ul className="space-y-0.5 font-mono text-xs break-all text-ink-2">
@@ -289,11 +310,13 @@ export function FindingDrawer({
                 <p className="mt-1 text-xs text-muted">and {f.symbolCount - f.symbols.length} more</p>
               )}
             </>
-          ) : (
+          ) : linked ? (
             <p className="text-sm text-muted">
               Not known: matched by the version of the module alone. The advisory names no function, or the binary has
               none of this module.
             </p>
+          ) : (
+            <p className="text-sm text-muted">They could not be read from the vulnerability database: see the advisory.</p>
           )}
         </Section>
       )}
@@ -318,7 +341,7 @@ export function FindingDrawer({
         </div>
       </Section>
 
-      <Section title={`Affected containers (${f.workloads.length})`}>
+      <Section title={`${linked ? "Affected containers" : "Containers that do not link it"} (${f.workloads.length})`}>
         <ul className="divide-y divide-line rounded-lg border border-line">
           {f.workloads.map((w) => (
             <li key={`${w.cluster}/${w.namespace}/${w.kind}/${w.name}/${w.container}`} className="px-3 py-2.5">

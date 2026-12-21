@@ -44,13 +44,26 @@ func Scope(ds *model.Dataset, namespaces, workloads, exposures []string) *model.
 // package are one row to fix, so they are merged ("1.4.0, 1.5.0"); what each
 // version and each container has of its own is kept.
 func Findings(ds *model.Dataset, env string) []model.Finding {
+	return newFinder(ds).find(env, containersOf(ds, env), true)
+}
+
+// NotLinked lists what Findings leaves out because the Go binaries have none
+// of the functions that the advisory names: grouped the same way, with these
+// functions, for whoever reviews that. A vulnerability that some containers
+// link and others do not is in both lists, each with its containers. Nothing
+// else reads them: they are in no count, no history and no fix task.
+func NotLinked(ds *model.Dataset, env string) []model.Finding {
+	return newFinder(ds).find(env, containersOf(ds, env), false)
+}
+
+func containersOf(ds *model.Dataset, env string) []*model.Container {
 	var cs []*model.Container
 	for i := range ds.Containers {
 		if ds.Containers[i].Env == env {
 			cs = append(cs, &ds.Containers[i])
 		}
 	}
-	return newFinder(ds).find(env, cs)
+	return cs
 }
 
 // EachWorkload yields the workloads of env with their own findings (neither
@@ -80,7 +93,7 @@ func EachWorkload(ds *model.Dataset, env string, chain []string, fp FirstParty) 
 				d.Workload.Containers = append(d.Workload.Containers, model.WorkloadContainer{Name: c.Container, Image: c.Image, Digest: c.Digest, Distro: c.Distro, DistroEOL: c.DistroEOL, Origin: &o})
 			}
 			sort.SliceStable(d.Workload.Containers, func(i, j int) bool { return d.Workload.Containers[i].Name < d.Workload.Containers[j].Name })
-			d.Findings = slices.DeleteFunc(finder.find(env, containers[ref]), func(f model.Finding) bool { return !(Filter{}).Match(f) })
+			d.Findings = slices.DeleteFunc(finder.find(env, containers[ref], true), func(f model.Finding) bool { return !(Filter{}).Match(f) })
 			KeepPromotions(d.Findings, env, chain)
 			if !yield(d) {
 				return
@@ -98,13 +111,18 @@ type finder struct {
 
 func newFinder(ds *model.Dataset) finder { return finder{ds, vulnIndex(ds), promotionIndex(ds)} }
 
-// find returns the findings of containers of env, most urgent first.
-func (fd finder) find(env string, containers []*model.Container) []model.Finding {
+// find returns the findings of containers of env, most urgent first: the ones
+// that they link, or the others (NotLinked).
+func (fd finder) find(env string, containers []*model.Container, linked bool) []model.Finding {
 	type key struct{ vuln, pkg, typ string }
 	groups := map[key]*group{}
 	var order []key
+	of := fd.ds.Findings
+	if !linked {
+		of = fd.ds.NotLinked
+	}
 	for _, c := range containers {
-		rows := fd.ds.Findings[c.Digest]
+		rows := of[c.Digest]
 		for i := range rows {
 			f := &rows[i]
 			k := key{f.VulnID, f.Pkg.Name, f.Pkg.Type}
@@ -121,6 +139,7 @@ func (fd finder) find(env string, containers []*model.Container) []model.Finding
 	out := make([]model.Finding, 0, len(order))
 	for _, k := range order {
 		f := groups[k].finding(fd.ds.Vulns[k.vuln])
+		f.Linked = linked
 		applyExceptions(&f, fd.ds.Exceptions)
 		f.Exposure, f.Severity = model.ExposureNone, f.Workloads[0].Severity
 		for _, w := range f.Workloads {
@@ -129,7 +148,9 @@ func (fd finder) find(env string, containers []*model.Container) []model.Finding
 				f.Severity = w.Severity
 			}
 		}
-		f.Promotion = promotionHints(env, &f, fd.promo, fd.hasVuln)
+		if linked { // nothing to ship for the others
+			f.Promotion = promotionHints(env, &f, fd.promo, fd.hasVuln)
+		}
 		sort.Slice(f.Workloads, func(i, j int) bool {
 			return f.Workloads[i].WorkloadRef.Key()+f.Workloads[i].Container < f.Workloads[j].WorkloadRef.Key()+f.Workloads[j].Container
 		})
@@ -435,7 +456,8 @@ func KeepPromotions(fs []model.Finding, env string, chain []string) {
 }
 
 // SortByUrgency orders findings: KEV, then severity, then exposure (internet
-// first), then EPSS, then fixable.
+// first), then EPSS, then fixable. In a list that has them, the ones that are
+// not linked come after the others of the same severity.
 func SortByUrgency(fs []model.Finding) {
 	sort.SliceStable(fs, func(i, j int) bool {
 		a, b := fs[i], fs[j]
@@ -444,6 +466,9 @@ func SortByUrgency(fs []model.Finding) {
 		}
 		if ra, rb := a.Severity.Rank(), b.Severity.Rank(); ra != rb {
 			return ra > rb
+		}
+		if a.Linked != b.Linked {
+			return a.Linked
 		}
 		if ea, eb := model.ExposureRank(a.Exposure), model.ExposureRank(b.Exposure); ea != eb {
 			return ea > eb
@@ -548,13 +573,19 @@ func Summary(ds *model.Dataset, env string, findings []model.Finding) model.Summ
 	s.HighFixableInternet = len(highFixNet)
 
 	all, digests := map[string]bool{}, map[string]bool{}
+	notLinked := map[[3]string]bool{} // the ones that NotLinked lists, suspect and excepted included
 	for _, c := range ds.Containers {
 		if c.Env == env {
 			all[c.WorkloadRef.Key()] = true
+			if !digests[c.Digest] {
+				for _, r := range ds.NotLinked[c.Digest] {
+					notLinked[[3]string{r.VulnID, r.Pkg.Name, r.Pkg.Type}] = true
+				}
+			}
 			digests[c.Digest] = true
 		}
 	}
-	s.WorkloadsTotal = len(all)
+	s.WorkloadsTotal, s.NotLinked = len(all), len(notLinked)
 	now := time.Now()
 	for _, e := range ds.Exceptions {
 		if e.StateAt(now) == "expiring" {

@@ -604,7 +604,7 @@ func (w *Worker) rematch(ctx context.Context, built time.Time, rules, updated bo
 // the vulnerabilities that appeared (after the title added), else the ones
 // that are gone (after removed).
 func (w *Worker) announceChanges(ctx context.Context, changes map[string]store.ScanChange, addedTitle, removedTitle string) error {
-	var newIDs []string
+	var newIDs, notLinked []string
 	newKEV := map[string]bool{}
 	for _, ch := range changes {
 		for _, v := range ch.Added {
@@ -613,9 +613,11 @@ func (w *Worker) announceChanges(ctx context.Context, changes map[string]store.S
 		for _, id := range ch.NewKEV {
 			newKEV[id] = true
 		}
+		notLinked = append(notLinked, ch.NotLinked...)
 	}
 	if w.Enricher != nil {
-		w.Enricher.Apply(ctx, newIDs)
+		// The ones that no image links too: listed on request with what is known of them.
+		w.Enricher.Apply(ctx, slices.Concat(newIDs, notLinked))
 	}
 	refs, _ := w.Store.VulnRefs(ctx, newIDs) // KEV flags after enrichment
 

@@ -202,6 +202,9 @@ type Match struct {
 	Source    string
 	Location  string   // file the package was found in
 	Symbols   []string // vulnerable Go functions found in the binary (MergeSymbols), none when unknown
+	// NotLinked: the advisory names its vulnerable functions and the Go binary
+	// has none of them. Symbols are then the ones of the advisory.
+	NotLinked bool
 }
 
 // ScanResult is what matching the SBOM of an image gives.
@@ -243,8 +246,11 @@ type VulnRef struct {
 
 // Dataset is everything the read API needs, loaded in one go and cached.
 type Dataset struct {
-	Containers  []Container             // all envs
-	Findings    map[string][]FindingRow // by image digest
+	Containers []Container             // all envs
+	Findings   map[string][]FindingRow // by image digest
+	// The rows of Match.NotLinked, by image digest. Apart: nothing counts them,
+	// and only the findings asked for with them show them.
+	NotLinked   map[string][]FindingRow
 	Vulns       map[string]Vuln
 	ImageStatus map[string]string // digest -> pending|scanning|scanned|failed
 	ImageErrors map[string]ImageError
@@ -359,6 +365,10 @@ type Summary struct {
 	Suspect            int `json:"suspect"`
 	Excepted           int `json:"excepted"`
 	ExceptionsExpiring int `json:"exceptionsExpiring"`
+	// Findings whose vulnerable functions are not in the Go binary (Finding.Linked),
+	// suspect and excepted ones included: in no count above, and in the findings
+	// list only when asked for.
+	NotLinked int `json:"notLinked"`
 }
 
 type AffectedContainer struct {
@@ -413,10 +423,14 @@ type Finding struct {
 	// Go binaries: the vulnerable functions they link (ShownSymbols at most), and
 	// how many in the one that has the most. Without any, the module matched by
 	// its version alone.
-	Symbols     []string   `json:"symbols"`
-	SymbolCount int        `json:"symbolCount"`
-	Suspect     bool       `json:"suspect"`
-	Exception   *Exception `json:"exception"`
+	Symbols     []string `json:"symbols"`
+	SymbolCount int      `json:"symbolCount"`
+	// Linked is false when the advisory names its vulnerable functions and the Go
+	// binaries of these containers have none of them: Symbols are then the ones
+	// of the advisory. Such a finding is in no count and no fix task.
+	Linked    bool       `json:"linked"`
+	Suspect   bool       `json:"suspect"`
+	Exception *Exception `json:"exception"`
 }
 
 // VEX justifications (OpenVEX "not_affected").

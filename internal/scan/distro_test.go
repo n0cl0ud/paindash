@@ -51,7 +51,7 @@ func TestEndOfLifeAlert(t *testing.T) {
 		`{"matches":[],"alertsByPackage":[{"package":{"name":"a"},"alerts":[{"type":"something-else"}]}]}`:             false,
 		`{"matches":[]}`: false,
 	} {
-		if res, err := parseGrype([]byte(doc), nil, nil); err != nil || res.DistroEOL != want {
+		if res, _, err := parseGrype([]byte(doc), nil, nil, nil); err != nil || res.DistroEOL != want {
 			t.Errorf("%s: %v %v", doc, res.DistroEOL, err)
 		}
 	}

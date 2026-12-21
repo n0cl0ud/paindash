@@ -21,9 +21,22 @@ Dependabot (gomod, one entry per module) proposes the bumps of each program once
 weeks old, and the security updates at once. On a bump, drop the overrides that upstream has
 caught up with.
 
+On a bump of grype, also check what [not linked](../docs/guide.md#not-linked) rests on: paindash gives
+it each Go module twice, with its functions and without, and expects the second to change nothing for
+the first. With the new grype and its database at hand, on the SBOM of an image with Go binaries, and
+of one whose Go binaries belong to a package of its distribution:
+
+```sh
+SYFT_GOLANG_CAPTURE_SYMBOLS=all syft scan registry:registry.access.redhat.com/ubi9/skopeo -o syft-json > sbom.json
+PAINDASH_TEST_SBOM=$PWD/sbom.json go test ./internal/scan -run TestTwinsAgainstGrype -v
+```
+
 ## Checking the binaries
 
 `contribs/audit-scanners <image>` runs govulncheck in binary mode on these programs in a built
-image: it only reports vulnerabilities whose functions are linked in. CI runs it on every build and
-fails on any that [`accepted-vulns.txt`](accepted-vulns.txt) does not list. Accept one only when no
+image. They are stripped (`-ldflags="-s -w"`): govulncheck cannot read which functions they link, and
+[reports](https://github.com/golang/vuln/blob/v1.9.0/internal/vulncheck/binary.go#L107-L111) every
+vulnerability of their modules whose advisory names functions, linked or not. That errs on the safe
+side: paindash itself tells [what a binary links](../docs/guide.md#not-linked). CI runs it on every
+build and fails on any that [`accepted-vulns.txt`](accepted-vulns.txt) does not list. Accept one only when no
 fixed version exists and paindash never runs the vulnerable code, and say why on its line.

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Link } from "react-router";
-import { api, invalidateExceptionViews, OPENVEX_URL, queries } from "../api/client";
+import { api, invalidateExceptionViews, OPENVEX_NOT_LINKED_URL, OPENVEX_URL, queries } from "../api/client";
 import type { Exception } from "../api/types";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { Icon } from "../components/Icon";
@@ -140,13 +140,19 @@ export function ExceptionsView() {
             {expiring > 0 && <span className="font-medium text-warn-text"> · {int(expiring)} expiring soon</span>}
           </p>
         )}
-        <a
-          href={OPENVEX_URL}
-          download="paindash.openvex.json"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline sm:ml-auto"
-        >
-          <Icon name="download" className="size-3.5" /> Download OpenVEX
-        </a>
+        <span className="inline-flex flex-wrap items-center gap-x-3 text-sm font-medium sm:ml-auto">
+          <a href={OPENVEX_URL} download="paindash.openvex.json" className="inline-flex items-center gap-1.5 text-accent hover:underline">
+            <Icon name="download" className="size-3.5" /> Download OpenVEX
+          </a>
+          <a
+            href={OPENVEX_NOT_LINKED_URL}
+            download="paindash.openvex.json"
+            title="Also what the Go binaries of the running images do not link: found by the scans, reviewed by nobody"
+            className="text-accent hover:underline"
+          >
+            with not linked
+          </a>
+        </span>
       </div>
       <p className="mb-3 max-w-3xl text-sm text-ink-2">
         Findings marked as not affected. They stay out of the lists and counts until they expire or are revoked,

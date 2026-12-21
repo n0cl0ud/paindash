@@ -59,6 +59,36 @@ Kubernetes cluster: its own components, Prometheus and a few common images).
 `SYFT_GOLANG_CAPTURE_SYMBOLS=extended-stdlib` keeps the functions of the standard library and
 `golang.org/x` only: 2 to 5 times less, for most of the benefit.
 
+### 32. Not linked: kept apart, and said by paindash in OpenVEX
+**Decision.** A Go vulnerability that grype drops because the binary has none of the functions of its
+advisory (decision 24) is kept as a finding that is not linked: in no count, tile, metric, history or
+fix task, listed on request with the functions of the advisory. On request too, the OpenVEX export
+states it as `not_affected`, `vulnerable_code_not_present`, by paindash itself.
+**Why.** Dropped, it vanished without a trace: a vulnerability known to be exploited, listed the day
+before, was gone the day the database named its functions, and nobody could review nor record why.
+**How.** One grype run, where each Go module that has functions also stands as a twin without them,
+with the relationships of the module: what grype finds for the twin alone is what the functions made
+it drop. A second run on a copy of the SBOM without functions found the same matches on the three
+images tried (one of them with binaries that a package of the distribution owns), and doubles the time
+of a match; the twins add 0.2 s to a run of 0.8 s (Prometheus 2.45.0) and of 1.4 s (Grafana 10.0.0).
+The functions of the advisories come from `grype db search`: 0.3 s, once per advisory and database.
+They only tell the reader why: a match does not fail for them. Only SBOMs with Go functions pay.
+**Why paindash says it, rather than an exception in one click.** An exception is a person's judgment
+about a package, for a workload, a namespace or everywhere, until it expires: it does not follow an
+image. Not linked is a fact about one image, read from its binary at each scan. An exception recorded
+from it would go on hiding the vulnerability in the next build of the workload, which may link the
+function, and it would take a click per finding (70 on one Prometheus image) every 180 days. The
+statement of paindash names the image by its digest, so it ends with that image, and says in
+`status_notes` that nobody reviewed it. `vulnerable_code_not_present` is what OpenVEX calls a component
+that is in the artifact, built in a way that left the vulnerable code out.
+**Implies.** The export has these statements when asked (`?include=not-linked`), not by default: it
+was made of what people answer for, and nobody reviewed these. They rest on the comparison of grype,
+which so far only decided what paindash left out of its own lists: telling other scanners goes
+further, and `status_notes` is for readers. Not for an image that links the vulnerability in another
+module, nor without the functions that the binary lacks. A bump of grype can change what the twins
+rest on: `TestTwinsAgainstGrype` checks it against the real one ([tools](../tools/README.md)). `findings` has more rows (one per vulnerability and package of an image) for images
+of Go binaries: 70 more for 121 on that Prometheus image, 58 for 450 on the Grafana one.
+
 ### 25. Upstream builds matched on the version of the project
 **Decision.** Give grype, next to each package known to be built by its project rather than by the
 distribution, a twin that it matches by CPE on the project's version.

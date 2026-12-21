@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/n0cl0ud/paindash/internal/model"
 )
@@ -127,8 +129,34 @@ func fromScanner(res Result) (Result, error) {
 		if !slices.Contains([]string{model.SourceOS, model.SourceBuildInfo, model.SourceManifest, model.SourceHeuristic}, m.Source) {
 			m.Source = model.SourceUnknown
 		}
+		m.NotLinked = m.NotLinked && m.Pkg.Type == goModule // only a Go binary tells what it links
+		m.Symbols = boundedSymbols(m.Symbols)
 	}
 	return res, nil
+}
+
+// The functions of a match are shown, and said to other scanners in the
+// OpenVEX export: at most these, each a name on one line. The advisories with
+// the most functions name a few hundred of them.
+const (
+	maxSymbols = 2048
+	maxSymbol  = 512
+)
+
+func boundedSymbols(symbols []string) []string {
+	name := func(s string) bool {
+		return s != "" && len(s) <= maxSymbol && utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
+	}
+	if len(symbols) <= maxSymbols && !slices.ContainsFunc(symbols, func(s string) bool { return !name(s) }) {
+		return symbols
+	}
+	kept := make([]string, 0, min(len(symbols), maxSymbols))
+	for _, s := range symbols {
+		if name(s) && len(kept) < maxSymbols {
+			kept = append(kept, s)
+		}
+	}
+	return kept
 }
 
 func (r *Remote) UpdateDB(ctx context.Context) (time.Time, error) {

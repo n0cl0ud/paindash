@@ -102,12 +102,12 @@ func TestUpstreamMatches(t *testing.T) {
 		{"vulnerability": {"id": "CVE-2099-0002", "namespace": "debian:distro:debian:12", "severity": "Negligible", "fix": {"state": "wont-fix"}}, ` + real + `},
 		{"vulnerability": {"id": "CVE-2099-0001", "namespace": "nvd:cpe", "severity": "High", "fix": {"versions": ["1.26.2", "1.27.1"], "state": "fixed"}}, "matchDetails": [{"fix": {"suggestedVersion": "1.26.2"}}], ` + twin + `},
 		{"vulnerability": {"id": "CVE-2099-0003", "namespace": "nvd:cpe", "severity": "Medium"}, ` + twin + `}]}`
-	res, err := parseGrype([]byte(doc), map[string]string{"a1": "dpkg-db-cataloger"}, map[string]sbomPackage{"upstream-a1": {
+	res, _, err := parseGrype([]byte(doc), map[string]string{"a1": "dpkg-db-cataloger"}, map[string]sbomPackage{"upstream-a1": {
 		ID: "a1", Name: "nginx", Version: "1.25.3-1~bookworm", Type: "deb", PURL: "pkg:deb/debian/nginx@1.25.3-1~bookworm",
 		Locations: []struct {
 			Path string `json:"path"`
 		}{{"/var/lib/dpkg/status"}},
-	}})
+	}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

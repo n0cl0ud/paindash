@@ -283,6 +283,21 @@ container daemon involved.
   are not in the SBOM, and lists the ones that are: `findings.symbols`, public APIs first. Without names
   in the advisory, or without any function of the module in the binary, it falls back to the module
   version. The read model only loads the first 6 and their number.
+- **Not linked.** What grype drops that way is kept, apart. Each Go module that has functions gets a
+  twin without them in the SBOM given to grype (`addUnlinked`, never stored), with the relationships of
+  the module: what grype finds for the twin alone is what the functions made it drop, not what it
+  ignores because the package of the distribution that owns the binary fixed it. These matches are
+  saved with `findings.linked = false` and, as `symbols`, the functions that the advisory names, read
+  from the vulnerability DB with `grype db search` and kept in memory for the images that follow, until
+  the next DB. A match whose advisory names none is dropped, as before; when the DB cannot be searched
+  within a minute, the matches are kept without their functions, a warning says so once for that DB,
+  and the OpenVEX export leaves them out. Nothing counts them: the store
+  queries behind events and deltas read linked rows only (`TestQueriesTellLinked`), the dataset keeps
+  the others in `NotLinked`, and only `view.NotLinked` (the findings list with `include=not-linked`)
+  and the OpenVEX export asked with them read them. On two images with large Go binaries (Prometheus
+  2.45.0, Grafana 10.0.0), it adds 0.5 to 0.6 s to a match of 0.8 and 1.4 s, 0.2 s once the functions
+  of the advisories are in memory, and rows to `findings` (one per vulnerability and package of an
+  image): 70 to 121, 58 to 450.
 - **End of life.** grype says when the distribution of the image is past its end of life, from the dates
   of its database. It looks them up by the exact release: an image that reports a minor version
   (Debian 11.7, from `/etc/debian_version`) finds none when the database dates major versions only.
@@ -586,7 +601,8 @@ erDiagram
         text fix_target "lowest fix above the version"
         text fix_state "fixed, not-fixed, wont-fix, unknown"
         text url "advisory matched"
-        text_array symbols "vulnerable Go functions linked"
+        text_array symbols "vulnerable Go functions linked, or the ones of the advisory"
+        boolean linked "false: the binary has none of them"
         timestamptz first_seen
         text source "os, build-info, manifest, heuristic"
         text location "file in the image"
@@ -684,7 +700,8 @@ every committed write that changes what readers see (inventory syncs that change
 
 1. **Dataset.** The API loads everything the views need in one read-only, repeatable-read
    transaction: running containers with their image provenance, the findings and vulnerabilities of
-   running digests, image statuses and errors, active exceptions, and the state keys.
+   running digests, image statuses and errors, active exceptions, and the state keys. The findings
+   that are not linked are loaded apart (`Dataset.NotLinked`): the views that count never see them.
 2. **Reload.** The dataset is reloaded only when the store version changed, and at most every 2
    seconds: while scans write every second or so, a burst of requests (an invalidation reaching
    every browser) costs one load.
@@ -885,6 +902,9 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Fix prompts.** GitHub repositories only.
 - **Rematch scope.** Images that stopped running are not rematched until they run again, then within
   the hour.
+- **Not linked.** It is said of Go binaries only, for the advisories that name functions, and as far as
+  grype compares them: it may not recognize a method of a generic type instantiated with another
+  generic type, and the vulnerability is then told not linked.
 
 ## Debugging commands
 

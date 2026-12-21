@@ -1,0 +1,50 @@
+{
+  "artifacts": [
+    {
+      "id": "net", "name": "golang.org/x/net", "version": "v0.10.0", "type": "go-module", "foundBy": "go-module-binary-cataloger",
+      "locations": [{"path": "/usr/local/bin/app"}], "language": "go", "purl": "pkg:golang/golang.org/x/net@v0.10.0",
+      "metadataType": "go-module-buildinfo-entry",
+      "metadata": {
+        "goCompiledVersion": "go1.20.5", "architecture": "amd64", "mainModule": "example.org/acme/app",
+        "symbols": {
+          "golang.org/x/net/http2": ["(*Transport).RoundTrip", "(*Transport).RoundTrip-fm", "ConfigureTransport"],
+          "golang.org/x/net/idna": ["ToASCII"]
+        }
+      }
+    },
+    {
+      "id": "compress", "name": "github.com/klauspost/compress", "version": "v1.16.5", "type": "go-module", "foundBy": "go-module-binary-cataloger",
+      "locations": [{"path": "/usr/local/bin/app"}], "language": "go", "purl": "pkg:golang/github.com/klauspost/compress@v1.16.5",
+      "metadataType": "go-module-buildinfo-entry",
+      "metadata": {
+        "goCompiledVersion": "go1.20.5", "architecture": "amd64", "mainModule": "example.org/acme/app",
+        "symbols": {"github.com/klauspost/compress/zstd": ["(*Encoder).EncodeAll", "NewWriter"]}
+      }
+    },
+    {
+      "id": "yaml", "name": "gopkg.in/yaml.v3", "version": "v3.0.0", "type": "go-module", "foundBy": "go-module-binary-cataloger",
+      "locations": [{"path": "/usr/local/bin/app"}], "language": "go", "purl": "pkg:golang/gopkg.in/yaml.v3@v3.0.0",
+      "metadataType": "go-module-buildinfo-entry",
+      "metadata": {"goCompiledVersion": "go1.20.5", "architecture": "amd64", "mainModule": "example.org/acme/app"}
+    },
+    {
+      "id": "app", "name": "acme-app", "version": "1.2.3-1", "type": "deb", "foundBy": "dpkg-db-cataloger",
+      "locations": [{"path": "/var/lib/dpkg/status"}], "language": "", "purl": "pkg:deb/debian/acme-app@1.2.3-1?arch=amd64&distro=debian-12",
+      "metadataType": "dpkg-db-entry", "metadata": {"package": "acme-app", "files": [{"path": "/usr/local/bin/app"}]}
+    },
+    {
+      "id": "zlib", "name": "zlib1g", "version": "1:1.2.13.dfsg-1", "type": "deb", "foundBy": "dpkg-db-cataloger",
+      "locations": [{"path": "/var/lib/dpkg/status"}], "language": "", "purl": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64&distro=debian-12",
+      "metadataType": "dpkg-db-entry", "metadata": {"package": "zlib1g", "symbols": {"not": ["of a Go binary"]}}
+    }
+  ],
+  "artifactRelationships": [
+    {"parent": "zlib", "child": "f-status", "type": "contains"},
+    {"parent": "app", "child": "net", "type": "ownership-by-file-overlap"},
+    {"parent": "app", "child": "compress", "type": "ownership-by-file-overlap"},
+    {"parent": "app", "child": "yaml", "type": "ownership-by-file-overlap"},
+    {"parent": "net", "child": "f-app", "type": "evident-by", "metadata": {"kind": "primary"}}
+  ],
+  "source": {"id": "s", "type": "image", "metadata": {"userInput": "registry.example/acme/app@sha256:1"}},
+  "distro": {"id": "debian", "versionID": "12"}
+}

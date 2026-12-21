@@ -66,7 +66,7 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 |---|---|---|
 | `/api/v1/meta` | environments and their clusters, promotion chain, GitOps repository, age of the vulnerability database and of the inventory, who is asking | |
 | `/api/v1/summary` | the numbers of an environment | `env`, scope filters |
-| `/api/v1/findings` | `items`, most urgent first, and `total` | `env`, scope filters, `severity=Critical,High`, `kev=1`, `fixable=1`, `q=` (vulnerability, package, workload or image), `include=suspect,excepted`, `limit` (100, at most 5000) |
+| `/api/v1/findings` | `items`, most urgent first, and `total` | `env`, scope filters, `severity=Critical,High`, `kev=1`, `fixable=1`, `q=` (vulnerability, package, workload or image), `include=suspect,excepted,not-linked`, `limit` (100, at most 5000) |
 | `/api/v1/workloads/{cluster}/{namespace}/{kind}/{name}` | one running workload: containers, where their images come from, findings | |
 | `/api/v1/fix-tasks` | `items`, most urgent first, without their prompts | `env`, `scope`, `repo=owner/name`, `kind`, `urgent=1` |
 | `/api/v1/fix-tasks/{id}` | one task, with its `prompt` | |
@@ -170,6 +170,13 @@ A finding is a vulnerability in a package, for every container of the environmen
 them. `severity` is the worst among `containers`, each of which has its own. `fixedElsewhere` are the
 images that earlier environments run without it. `exceptedUntil` is set when an exception covers every
 container (only with `include=excepted`).
+
+`symbols` are the vulnerable functions that the Go binaries of these containers link, six at most; empty
+when the module is matched by its version alone. `linked` is `false` when the advisory names its
+vulnerable functions and the binaries have none of them: `symbols` are then the ones of the advisory.
+Such a finding is listed only with `include=not-linked`, is in no number of the summary but its own
+(`notLinked`), and in no fix task ([what it means](guide.md#not-linked)). A vulnerability that some
+containers link and others do not is two findings, each with its `containers`.
 
 ## Examples
 

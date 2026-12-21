@@ -9,6 +9,7 @@ import {
   ExposureMark,
   IdentificationBadges,
   KevBadge,
+  NOT_LINKED_HINT,
   PromotionHint,
   SeverityBadge,
   SUSPECT_HINT,
@@ -21,11 +22,14 @@ import { Card, EmptyState, ErrorState, SkeletonRows } from "../components/States
 import { Toggle } from "../components/Toggle";
 import { cx } from "../lib/cx";
 import { useEnv } from "../lib/env";
-import { byPriority, findingKey, promotionEnvs, uniqueWorkloads, versionsByTarget } from "../lib/findings";
+import { byPriority, findingKey, notLinked, promotionEnvs, uniqueWorkloads, versionsByTarget } from "../lib/findings";
 import { absDate, compact, int, pct, plural, relTime, scoredBy, SEV_BG, SEV_LABEL, useNow } from "../lib/format";
 import { isScoped } from "../lib/scope";
 
 const LIMIT = 1000;
+
+// What the list leaves out unless asked for: each is a toggle, and a parameter of the page.
+const INCLUDES = ["suspect", "excepted", "not-linked"] as const;
 
 function Row({ f, now, onOpen }: { f: Finding; now: number; onOpen: () => void }) {
   const workloads = uniqueWorkloads(f);
@@ -36,7 +40,7 @@ function Row({ f, now, onOpen }: { f: Finding; now: number; onOpen: () => void }
       onClick={onOpen}
       className={cx(
         "cursor-pointer border-b border-line align-top last:border-0 hover:bg-surface-2",
-        f.exception && "opacity-60",
+        (f.exception || notLinked(f)) && "opacity-60",
       )}
     >
       <td className="px-4 py-2.5">
@@ -108,7 +112,7 @@ export function FindingsView() {
       kev: params.get("kev") === "1",
       fixable: params.get("fixable") === "1",
       q: params.get("q") ?? "",
-      include: (["suspect", "excepted"] as const).filter((k) => params.get(k) === "1"),
+      include: INCLUDES.filter((k) => params.get(k) === "1"),
       limit: LIMIT,
     }),
     [params],
@@ -160,6 +164,11 @@ export function FindingsView() {
   const hidden = [
     !shows("suspect") && summary.data?.suspect ? `${int(summary.data.suspect)} suspect` : "",
     !shows("excepted") && summary.data?.excepted ? `${int(summary.data.excepted)} excepted` : "",
+    !shows("not-linked") && summary.data?.notLinked ? `${int(summary.data.notLinked)} not linked` : "",
+  ].filter(Boolean);
+  const hiddenHint = [
+    !shows("suspect") && summary.data?.suspect ? `Suspect: ${SUSPECT_HINT}` : "",
+    !shows("not-linked") && summary.data?.notLinked ? `Not linked: ${NOT_LINKED_HINT}` : "",
   ].filter(Boolean);
 
   return (
@@ -174,9 +183,9 @@ export function FindingsView() {
             {plural(data.total, "result")}
             {data.total > data.items.length && ` · ${int(data.items.length)} shown, refine the filters`}
             {hidden.length > 0 && (
-              <span title={!shows("suspect") && summary.data?.suspect ? `Suspect: ${SUSPECT_HINT}` : undefined}>
+              <span title={hiddenHint.join(". ") || undefined}>
                 {" "}
-                · {hidden.join(" and ")} hidden
+                · {hidden.join(", ")} hidden
               </span>
             )}
           </p>
@@ -209,11 +218,12 @@ export function FindingsView() {
         <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
         {(
           [
-            { k: "suspect", label: "Show suspect", count: summary.data?.suspect },
-            { k: "excepted", label: "Show excepted", count: summary.data?.excepted },
+            { k: "suspect", label: "Show suspect", count: summary.data?.suspect, hint: SUSPECT_HINT },
+            { k: "excepted", label: "Show excepted", count: summary.data?.excepted, hint: undefined },
+            { k: "not-linked", label: "Show not linked", count: summary.data?.notLinked, hint: NOT_LINKED_HINT },
           ] as const
-        ).map(({ k, label, count }) => (
-          <Toggle key={k} on={shows(k)} onClick={() => update({ [k]: shows(k) ? null : "1" })}>
+        ).map(({ k, label, count, hint }) => (
+          <Toggle key={k} on={shows(k)} onClick={() => update({ [k]: shows(k) ? null : "1" })} title={hint}>
             {label}
             {count !== undefined && (
               <span className={cx("text-xs tabular-nums", shows(k) ? "opacity-80" : "text-muted")}>{compact(count)}</span>
@@ -236,7 +246,7 @@ export function FindingsView() {
             type="button"
             onClick={() => {
               setText("");
-              update({ severity: null, kev: null, fixable: null, q: null, suspect: null, excepted: null });
+              update({ severity: null, kev: null, fixable: null, q: null, suspect: null, excepted: null, "not-linked": null });
             }}
             className="text-sm font-medium text-accent hover:underline"
           >

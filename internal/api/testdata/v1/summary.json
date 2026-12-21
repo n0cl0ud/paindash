@@ -20,5 +20,6 @@
     "failed": 0
   },
   "suspect": 1,
-  "excepted": 0
+  "excepted": 0,
+  "notLinked": 3
 }

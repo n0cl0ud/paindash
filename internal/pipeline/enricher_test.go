@@ -14,6 +14,7 @@ import (
 	"github.com/n0cl0ud/paindash/internal/enrich"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store"
+	"github.com/n0cl0ud/paindash/internal/view"
 )
 
 type feed struct {
@@ -94,6 +95,69 @@ func (b *bench) flagged() (ids []string) {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// With a new DB, or the matching rules of a new version, an image is found to
+// have a vulnerability that it does not link: known to be exploited as soon as
+// it is listed, when the catalog has it, and without an event, since nothing
+// to fix moved.
+func TestRematchNotLinked(t *testing.T) {
+	b, e, f := newEnricher(t)
+	b.Enricher = e
+	if err := b.Store.SetState(b.ctx, store.StateKEVSize, "40"); err != nil {
+		t.Fatal(err)
+	}
+	f.kev = func(w http.ResponseWriter) { catalog(w, 40) }
+	if err := e.refreshKEV(b.ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.refresh(false)
+	b.run("api")
+	b.scanner.match = func(string) ([]model.Match, error) { return []model.Match{match(cveID(1))}, nil }
+	for b.scanNext() {
+	}
+	if got := strings.Join(b.flagged(), " "); got != "1" {
+		t.Fatalf("after the scan: flagged %s", got)
+	}
+	notLinked := match(cveID(2))
+	notLinked.Pkg = model.Package{Name: "golang.org/x/net", Version: "v0.10.0", Type: "go-module", PURL: "pkg:golang/golang.org/x/net@v0.10.0"}
+	notLinked.NotLinked, notLinked.Symbols = true, []string{"golang.org/x/net/html.Render"}
+	b.scanner.match = func(string) ([]model.Match, error) { return []model.Match{match(cveID(1)), notLinked}, nil }
+	b.scanner.built = b.scanner.built.Add(24 * time.Hour)
+	b.refresh(false)
+
+	if got := strings.Join(b.flagged(), " "); got != "1 2" {
+		t.Errorf("after the new DB: flagged %s, want the one that is not linked too", got)
+	}
+	ds, err := b.Store.Dataset(b.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := view.Summary(ds, "prod", view.Findings(ds, "prod"))
+	if len(ds.NotLinked["sha256:api"]) != 1 || sum.KEV != 1 || sum.NotLinked != 1 || len(view.HistoryFacts(ds, "prod")) != 1 {
+		t.Errorf("not linked: %v, summary %+v", ds.NotLinked["sha256:api"], sum)
+	}
+	if nl := view.NotLinked(ds, "prod"); len(nl) != 1 || !nl[0].KEV {
+		t.Errorf("listed on request: %+v", nl)
+	}
+	// And its score is asked for with the others.
+	if err := e.flushEPSS(b.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ds, err = b.Store.Dataset(b.ctx); err != nil || ds.Vulns[cveID(2)].EPSS == nil {
+		t.Errorf("EPSS of the one that is not linked: %v, asked for %v, %v", ds.Vulns[cveID(2)].EPSS, f.asked, err)
+	}
+	if n := b.events("added to the KEV catalog") + b.events("New CVEs published") + b.events("no longer apply"); n != 0 || b.events("Vulnerability DB updated") != 1 {
+		t.Errorf("%d events about vulnerabilities, %d about the DB", n, b.events("Vulnerability DB updated"))
+	}
+	// It enters the catalog later: no news either, for what nothing links.
+	b.exec(`UPDATE vulns SET kev = false, kev_added = NULL WHERE id = $1`, cveID(2))
+	if err := e.refreshKEV(b.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(b.flagged(), " "); got != "1 2" || b.events("added to the KEV catalog") != 0 {
+		t.Errorf("after the catalog: flagged %s, %d events", got, b.events("added to the KEV catalog"))
+	}
 }
 
 // The flags follow the catalog both ways, but never a broken one.

@@ -7,7 +7,7 @@ import (
 
 // RulesVersion changes whenever the SBOM pruning or matching rules change, so
 // that the stored SBOMs get rematched once with the new rules.
-const RulesVersion = "4"
+const RulesVersion = "5"
 
 // SBOMVersion changes when the matching uses something more of the SBOMs. The
 // stored ones that lack it (Outdated) are made again, once.
@@ -22,7 +22,10 @@ func Outdated(sbom []byte) bool {
 	return err == nil && slices.ContainsFunc(d.packages, func(p sbomPackage) bool { return p.FoundBy == goBinaries })
 }
 
-const goBinaries = "go-module-binary-cataloger"
+const (
+	goBinaries = "go-module-binary-cataloger"
+	goModule   = "go-module" // the type of their packages
+)
 
 // Catalogers that identify a binary from build metadata embedded by its
 // toolchain: exact module versions, unlike the binary classifier.

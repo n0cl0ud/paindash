@@ -424,6 +424,7 @@ func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
+		cli.Warn = log.Warn
 		if os.Getenv("PAINDASH_DATABASE_AUTH") == databaseAWSIAM {
 			log.Warn("syft and grype run in the container that holds the IAM role of the database: a scanner of its own (PAINDASH_SCANNER_URL) keeps that role from the images they read")
 		}
@@ -481,6 +482,7 @@ func scannerServer(log *slog.Logger) (*http.Server, *scan.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	cli.Warn = log.Warn
 	registries := list(os.Getenv("PAINDASH_REGISTRY_ALLOW"))
 	if err := scan.ValidateRegistries(registries); err != nil {
 		return nil, nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
@@ -579,15 +581,26 @@ func scanOne(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: %d matches (DB built %s, SBOM %d KB)\n", ref, len(res.Matches), built.Format(time.RFC3339), len(sbom)/1024)
+	notLinked := 0
+	for _, m := range res.Matches {
+		if m.NotLinked {
+			notLinked++
+		}
+	}
+	fmt.Printf("%s: %d matches, %d more whose functions are not linked (DB built %s, SBOM %d KB)\n",
+		ref, len(res.Matches)-notLinked, notLinked, built.Format(time.RFC3339), len(sbom)/1024)
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "VULN\tSEVERITY\tCVSS\tPACKAGE\tVERSION\tFIXED IN")
+	fmt.Fprintln(tw, "VULN\tSEVERITY\tCVSS\tPACKAGE\tVERSION\tFIXED IN\tLINKED")
 	for _, m := range res.Matches {
 		cvss := "-"
 		if m.Vuln.CVSS != nil {
 			cvss = fmt.Sprintf("%.1f", *m.Vuln.CVSS)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Vuln.ID, m.Vuln.Severity, cvss, m.Pkg.Name, m.Pkg.Version, strings.Join(m.FixedIn, ","))
+		linked := ""
+		if m.NotLinked {
+			linked = "no"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.Vuln.ID, m.Vuln.Severity, cvss, m.Pkg.Name, m.Pkg.Version, strings.Join(m.FixedIn, ","), linked)
 	}
 	return tw.Flush()
 }

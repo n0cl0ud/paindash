@@ -7,12 +7,14 @@ set -euo pipefail
 # =============================================================================
 # Runs govulncheck in binary mode on the third-party binaries of a built
 # paindash image (syft, grype, the ECR credential helper), and exits 1 when one
-# of them links a vulnerable function that tools/accepted-vulns.txt does not
-# list.
+# of them has a module with a vulnerability that names functions, and that
+# tools/accepted-vulns.txt does not list.
 #
 # Why: they are built from source with our own dependency overrides
-# (tools/*/go.mod). A manifest scan flags modules that never reach the binaries,
-# and an image scan only compares versions: govulncheck looks at the functions.
+# (tools/*/go.mod). A manifest scan flags modules that never reach the binaries:
+# govulncheck reads the ones that the binary was built with. These binaries are
+# stripped, so it cannot tell which functions they link, and reports the
+# vulnerability whether its functions are there or not (tools/README.md).
 #
 # Needs the `docker` CLI, `govulncheck` and `jq`.
 # =============================================================================
@@ -40,12 +42,13 @@ trap 'docker rm "${container}" >/dev/null; rm -rf "${tmp}"' EXIT
 failed=0
 for binary in syft grype docker-credential-ecr-login; do
   docker cp -q "${container}:/usr/local/bin/${binary}" "${tmp}/${binary}"
-  # A finding whose trace names a function is linked in the binary. The JSON
-  # output exits 0 whatever it finds: a real error still stops the script.
+  # A finding whose trace names a function: of the advisory, since a stripped
+  # binary does not tell its own. The JSON output exits 0 whatever it finds: a
+  # real error still stops the script.
   govulncheck -mode=binary -format=json "${tmp}/${binary}" > "${tmp}/${binary}.json"
-  linked=$(jq -rs '[.[].finding // empty | select(.trace[0].function) | .osv] | unique | .[]' "${tmp}/${binary}.json")
-  echo "${binary}: $(wc -w <<< "${linked}") linked vulnerabilities"
-  for id in ${linked}; do
+  found=$(jq -rs '[.[].finding // empty | select(.trace[0].function) | .osv] | unique | .[]' "${tmp}/${binary}.json")
+  echo "${binary}: $(wc -w <<< "${found}") vulnerabilities that name functions, in its modules"
+  for id in ${found}; do
     if grep -qx "${id}" <<< "${accepted}"; then
       echo "  ✓ ${id}  accepted (tools/accepted-vulns.txt)"
     else

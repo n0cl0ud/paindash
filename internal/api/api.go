@@ -257,16 +257,25 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.envView(ds, env, sc).summary)
 }
 
-func findingsFilter(q url.Values) view.Filter {
+// What ?include= adds to a list of findings.
+const (
+	includeSuspect   = "suspect"
+	includeExcepted  = "excepted"
+	includeNotLinked = "not-linked" // model.Finding.Linked
+)
+
+// findingsFilter reads the filter of a list of findings, and whether it asks
+// for the ones that are not linked too (findingsOf).
+func findingsFilter(q url.Values) (flt view.Filter, notLinked bool) {
 	include := csv(q.Get("include"))
-	flt := view.Filter{
+	flt = view.Filter{
 		KEV: q.Get("kev") == "1", Fixable: q.Get("fixable") == "1", Query: q.Get("q"),
-		IncludeSuspect: slices.Contains(include, "suspect"), IncludeExcepted: slices.Contains(include, "excepted"),
+		IncludeSuspect: slices.Contains(include, includeSuspect), IncludeExcepted: slices.Contains(include, includeExcepted),
 	}
 	for _, sev := range csv(q.Get("severity")) {
 		flt.Severities = append(flt.Severities, model.ParseSeverity(sev))
 	}
-	return flt
+	return flt, slices.Contains(include, includeNotLinked)
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
@@ -274,12 +283,12 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	flt := findingsFilter(r.URL.Query())
+	flt, notLinked := findingsFilter(r.URL.Query())
 	limit := intParam(r.URL.Query().Get("limit"), 500, 5000)
 
 	items := []model.Finding{}
 	total := 0
-	for _, f := range s.envView(ds, env, sc).findings {
+	for _, f := range s.findingsOf(ds, env, sc, notLinked) {
 		if !flt.Match(f) {
 			continue
 		}

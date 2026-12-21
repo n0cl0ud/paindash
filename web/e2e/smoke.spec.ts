@@ -74,6 +74,27 @@ test("an exception hides a finding until it is revoked", async ({ page, request 
   await expect(row.getByText("revoked", { exact: true })).toBeVisible();
 });
 
+test("what the Go binaries do not link is listed on request", async ({ page, request }) => {
+  await expect
+    .poll(async () => (await (await request.get("/api/summary?env=prod")).json()).notLinked, { timeout: 90_000 })
+    .toBeGreaterThan(0);
+  await page.goto("/vulns?env=prod");
+  await expect(page.getByRole("heading", { name: /^All vulnerabilities/, level: 1 })).toBeVisible();
+  await expect(page.getByText("Not linked", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Show not linked/ }).click();
+  await expect(page).toHaveURL(/not-linked=1/);
+  const row = page.getByRole("row").filter({ hasText: "Not linked" }).first();
+  await row.getByRole("button").first().click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByText("Vulnerable functions, none of them linked")).toBeVisible();
+  await expect(drawer.getByText("nothing to fix here")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /Mark as not affected/ })).toHaveCount(0);
+  await expect(drawer.getByRole("heading", { name: "Fix prompt" })).toHaveCount(0);
+  // The export has them when asked, and only then.
+  const statements = async (path: string) => (await (await request.get(path)).json()).statements.length;
+  expect(await statements("/api/exceptions/openvex?include=not-linked")).toBeGreaterThan(await statements("/api/exceptions/openvex"));
+});
+
 test("somebody takes a pull request, and gives it back", async ({ page }) => {
   await page.goto("/?env=prod&by=pr");
   await page.getByRole("button", { name: /^(Fix|Pin|Bump) / }).first().click();

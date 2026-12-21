@@ -49,6 +49,7 @@ type v1Summary struct {
 	Images          model.ImageCounts      `json:"images"`
 	Suspect         int                    `json:"suspect"`
 	Excepted        int                    `json:"excepted"`
+	NotLinked       int                    `json:"notLinked"`
 }
 
 type v1Finding struct {
@@ -69,6 +70,7 @@ type v1Finding struct {
 	FirstSeen      time.Time         `json:"firstSeen"`
 	Location       string            `json:"location"`
 	Symbols        []string          `json:"symbols"`
+	Linked         bool              `json:"linked"`
 	Suspect        bool              `json:"suspect"`
 	ExceptedUntil  *time.Time        `json:"exceptedUntil"`
 	Containers     []v1Container     `json:"containers"`
@@ -156,13 +158,13 @@ func (s *Server) v1Summary(w http.ResponseWriter, r *http.Request) {
 	}
 	x := s.envView(ds, env, sc).summary
 	writeJSON(w, http.StatusOK, v1Summary{Env: env, KEV: x.KEV, CriticalFixable: x.CriticalFixable, BySeverity: x.BySeverity,
-		Workloads: x.WorkloadsTotal, Affected: x.WorkloadsAffected, InternetFacing: x.InternetAffected, Images: x.Images, Suspect: x.Suspect, Excepted: x.Excepted})
+		Workloads: x.WorkloadsTotal, Affected: x.WorkloadsAffected, InternetFacing: x.InternetAffected, Images: x.Images, Suspect: x.Suspect, Excepted: x.Excepted, NotLinked: x.NotLinked})
 }
 
 func toV1Finding(f model.Finding) v1Finding {
 	out := v1Finding{ID: f.VulnID, Aliases: nonNilStrings(f.Aliases), URL: f.URL, Severity: f.Severity, CVSS: f.CVSS, EPSS: f.EPSS, EPSSPercentile: f.EPSSPercentile,
 		KEV: f.KEV, KEVAddedAt: f.KEVAddedAt, Package: f.Package, FixedIn: nonNilStrings(f.FixedIn), FixTargets: f.FixTargets, FixState: f.FixState, Exposure: f.Exposure,
-		FirstSeen: f.FirstSeen, Location: f.Location, Symbols: nonNilStrings(f.Symbols), Suspect: f.Suspect, Containers: []v1Container{}, FixedElsewhere: f.Promotion}
+		FirstSeen: f.FirstSeen, Location: f.Location, Symbols: nonNilStrings(f.Symbols), Linked: f.Linked, Suspect: f.Suspect, Containers: []v1Container{}, FixedElsewhere: f.Promotion}
 	if f.Exception != nil {
 		out.ExceptedUntil = &f.Exception.ExpiresAt
 	}
@@ -185,14 +187,15 @@ func (s *Server) v1Findings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, x := range csv(q.Get("include")) {
-		if x != "suspect" && x != "excepted" {
-			badRequest(w, fmt.Errorf("unknown include %q: want suspect or excepted", x))
+		if x != includeSuspect && x != includeExcepted && x != includeNotLinked {
+			badRequest(w, fmt.Errorf("unknown include %q: want %s, %s or %s", x, includeSuspect, includeExcepted, includeNotLinked))
 			return
 		}
 	}
-	flt, items, total := findingsFilter(q), []v1Finding{}, 0
+	flt, notLinked := findingsFilter(q)
+	items, total := []v1Finding{}, 0
 	limit := intParam(q.Get("limit"), 100, 5000)
-	for _, f := range s.envView(ds, env, sc).findings {
+	for _, f := range s.findingsOf(ds, env, sc, notLinked) {
 		if flt.Match(f) {
 			if total++; len(items) < limit {
 				items = append(items, toV1Finding(f))

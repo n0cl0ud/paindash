@@ -71,6 +71,7 @@ export interface Summary {
   suspect: number; // identification looks wrong (see Finding.suspect)
   excepted: number; // fully covered by an active exception
   exceptionsExpiring: number; // active exceptions (all envs) expiring within 14 days
+  notLinked: number; // the Go binaries have none of the vulnerable functions (see Finding.linked)
 }
 
 export interface WorkloadRef {
@@ -150,6 +151,10 @@ export interface Finding {
   // matched by the version of the module alone.
   symbols: string[];
   symbolCount: number;
+  // false: the advisory names its vulnerable functions and the Go binaries of
+  // these containers have none of them. symbols are then the ones of the
+  // advisory. In no count and no fix task; listed only with include=not-linked.
+  linked: boolean;
   // The package is named like the image but its major version differs from the
   // image tag (e.g. "traefik 1.24.4" in traefik:v3.4.1): likely misidentified.
   suspect: boolean;
@@ -157,8 +162,8 @@ export interface Finding {
 }
 
 // GET /api/findings?env=prod&severity=Critical,High&kev=1&fixable=1&q=openssl&limit=200[&ns=…&wl=…]
-//   &include=suspect,excepted  also return suspect and/or fully excepted findings
-//   (left out by default, like in the summary counts).
+//   &include=suspect,excepted,not-linked  also return suspect, fully excepted and/or
+//   not linked findings (left out by default, like in the summary counts).
 export interface FindingsResponse {
   items: Finding[];
   total: number;
@@ -317,7 +322,8 @@ export interface Exception {
 // GET  /api/exceptions                   -> { items: Exception[] } (active first)
 // POST /api/exceptions        ExceptionInput -> Exception (201); 400 with { error } on invalid input
 // POST /api/exceptions/{id}/revoke       -> Exception
-// GET  /api/exceptions/openvex           -> OpenVEX document (for auditors)
+// GET  /api/exceptions/openvex           -> OpenVEX document (for auditors): the active exceptions, and
+//                                           with ?include=not-linked the findings that are not linked
 // Writes need Content-Type: application/json.
 export interface ExceptionInput {
   vulnId: string;

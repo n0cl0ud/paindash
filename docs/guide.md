@@ -188,6 +188,44 @@ where to look before recording an exception.
 When nothing is known, the version of the module decides, as for any package: the advisory names no
 function, or the binary has none of that module. The drawer says so.
 
+#### Not linked
+
+When the advisory names its vulnerable functions and the binary has none of them, the finding is **not
+linked**: the module is there, at a vulnerable version, without the vulnerable code. A binary that only
+compresses does not carry the flaw of the decompressor. As far as that comparison can tell, there is
+nothing to fix in that image, so the finding is kept apart instead of being dropped:
+
+- it is in no count, tile, metric, history point or fix task, and not in **To fix**;
+- **All vulnerabilities** lists it with **Show not linked**, under a "Not linked" badge, by urgency
+  like the others and after the linked ones of the same severity: a vulnerability known to be
+  exploited that your images do not link is still worth knowing about;
+- its drawer lists the functions that the advisory names, none of which is in the binary;
+- an OpenVEX export can say `not_affected`, `vulnerable_code_not_present`, for that image, to other
+  scanners, without anybody recording an exception: **with not linked**, on the Exceptions page.
+
+It is a fact about one image, read again at each scan. The next build has another digest: if it links
+one of the functions, the vulnerability comes back in the counts and in To fix, as a new one. When
+some containers link it and others do not, it is listed twice with **Show not linked**, each time with
+its own containers.
+
+What it rests on: the functions are the ones of grype's vulnerability database, which
+[takes them](https://github.com/anchore/grype/blob/v0.122.1/grype/pkg/qualifier/gosymbols/qualifier.go#L10-L19)
+from the Go vulnerability database, compared by grype with the ones that syft read in the binary. grype
+[documents one limit](https://github.com/anchore/grype/blob/v0.122.1/grype/pkg/golang_symbol.go#L18-L20):
+it may not recognize a method of a generic type instantiated with another generic type. An advisory
+that names no function is not told "not linked": the version decides. Neither is what grype ignores
+because the package of the distribution that owns the binary fixed it: that stays out, as before.
+
+To check a binary yourself, `govulncheck -mode=binary` tells what it links only when the binary has its
+symbol table. On a stripped one (`-ldflags=-s`, as the binaries of this image are built), it
+[falls back to the modules](https://github.com/golang/vuln/blob/v1.9.0/internal/vulncheck/binary.go#L107-L111)
+and reports every vulnerability of a module at a vulnerable version, with the functions of the
+advisory: it does not check what is linked. On the Prometheus 2.45.0 binary it reports 93
+vulnerabilities with a function, and 159 on a stripped copy of the same binary (govulncheck v1.9.0,
+December 2026). syft reads
+[the table that the Go runtime keeps](https://github.com/anchore/syft/blob/v1.57.2/syft/pkg/cataloger/golang/symbols.go#L33-L67)
+in every binary, stripped or not, with the functions that the compiler inlined.
+
 ### Exposure
 
 Each workload is **internet-facing**, **internal** or **not exposed**, from the routes that reach its
@@ -364,10 +402,12 @@ workloads, first seen.
 | Fix available | `fixable=1` |
 | Show suspect | `suspect=1` |
 | Show excepted | `excepted=1` |
+| Show not linked | `not-linked=1` |
 | Search: CVE, package or workload (also aliases, purl, image) | `q=openssl` |
 
-The header gives the total and how many suspect and excepted findings are hidden. The first 1,000
-results are shown.
+The header gives the total and how many suspect, excepted and [not linked](#not-linked) findings are
+hidden. The number of not linked ones counts those that are also suspect or excepted, which show with
+their own toggle. The first 1,000 results are shown.
 
 ### Finding drawer
 
@@ -380,6 +420,8 @@ Click a finding anywhere to open it:
 - **Already fixed elsewhere: promote the image**, with the environment, cluster, image and digest.
 - **Fix prompt** for this vulnerability, when it has a fix.
 - **Mark as not affected…**, the exception form, or the exception that already covers it.
+- For a finding that is [not linked](#not-linked): why there is nothing to fix, instead of the two
+  above, and the functions of the advisory under "Vulnerable functions, none of them linked".
 - CVSS and who gave it, EPSS, EPSS percentile, first seen; the advisory description.
 - **Package:** how it was identified, the file it was found in, its type and purl.
 - **References:** the advisory link and the aliases.
@@ -401,6 +443,12 @@ comes back in the lists.
 
 **Download OpenVEX** exports the active exceptions as one OpenVEX document, for auditors and for other
 scanners: `grype <image> --vex paindash.openvex.json` leaves out what you excepted here.
+
+**with not linked**, next to it, adds the findings that are [not linked](#not-linked) and whose
+missing functions are known: one statement per vulnerability and list of functions, `not_affected`
+with the justification `vulnerable_code_not_present`, for the images that link it in no module, named
+by digest with the module in them. Nobody wrote these: their `status_notes` say that paindash found
+them, how, and with which functions. It is `/api/exceptions/openvex?include=not-linked`.
 
 - An exception for all workloads names the package (`pkg:deb/debian/openssl`): it applies to any image.
 - A narrower one names the images that it covers, by digest, with the package in them.
@@ -642,14 +690,14 @@ internal: paths, parameters and payloads may change between releases.**
 |---|---|---|
 | GET | `/api/meta` | environments and their clusters, signed-in user, vulnerability DB build and check times, last inventory sync, exposure availability, demo and auth flags, GitOps repo, promotion chain |
 | GET | `/api/summary` | the KPI numbers of an environment |
-| GET | `/api/findings` | the findings of an environment, most urgent first: `severity=Critical,High`, `kev=1`, `fixable=1`, `q=…`, `include=suspect,excepted`, `limit` (default 500, max 5000); returns `items` and `total` |
+| GET | `/api/findings` | the findings of an environment, most urgent first: `severity=Critical,High`, `kev=1`, `fixable=1`, `q=…`, `include=suspect,excepted,not-linked`, `limit` (default 500, max 5000); returns `items` and `total` |
 | GET | `/api/workloads` | the workloads of an environment with their counts |
 | GET | `/api/workloads/{cluster}/{namespace}/{kind}/{name}` | one running workload: containers with image origin, and its findings; 404 when it no longer runs |
 | GET | `/api/workloads/{cluster}/{namespace}/{kind}/{name}/prompt` | the fix prompt of the workload, for `scope=todo` (default) or `fixable`: `prompt` (Markdown) and `repos` |
 | GET | `/api/prompt` | the fix prompt of a vulnerability in a package, for the images of an environment that have it: `env`, `vuln`, `pkg`, `type`, and the scope filters |
 | GET | `/api/images` | failed images (default) or `status=pending` (pending and being scanned), with error, attempts and workloads |
 | GET | `/api/exceptions` | every exception, active first |
-| GET | `/api/exceptions/openvex` | the active exceptions as an OpenVEX document (download) |
+| GET | `/api/exceptions/openvex` | the active exceptions as an OpenVEX document (download); with `include=not-linked`, also the findings that are not linked |
 | POST | `/api/exceptions` | record an exception |
 | POST | `/api/exceptions/{id}/revoke` | revoke an exception |
 | GET | `/api/events` | the latest events of an environment and the environment-wide ones (`limit`, default 50, max 500) |
@@ -705,6 +753,9 @@ published" or "CVE DB updated: N vulnerabilities no longer apply".
 
 Other causes:
 
+- the database now names the vulnerable functions of an advisory, and your Go binaries have none of
+  them: the finding is [not linked](#not-linked), under **Show not linked**. The other way round, it
+  comes back;
 - an exception was recorded, revoked or expired;
 - after an upgrade of paindash with new matching rules (for example, removed false positives),
   every SBOM is rematched once ("Matching rules updated").
@@ -766,8 +817,9 @@ image with the same scanner pipeline: `paindash scan <repo@sha256:…>`.
 ### Why is a vulnerability missing from "To fix"?
 
 To fix holds KEV findings and critical or high findings with a fix. A finding without a fix, of
-medium severity or below, suspect, or excepted is only in **All vulnerabilities** (the last two with
-**Show suspect** or **Show excepted**). Also check the scope filters.
+medium severity or below, suspect, excepted or [not linked](#not-linked) is only in **All
+vulnerabilities** (the last three with **Show suspect**, **Show excepted** or **Show not linked**). Also
+check the scope filters.
 
 ### Does an exception survive a package upgrade?
 

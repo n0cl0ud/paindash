@@ -426,6 +426,23 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 			}
 			res.Matches = append(res.Matches, m)
 		}
+		for _, u := range unlinked {
+			if u.pkg != p.Name || pv >= u.fix {
+				continue
+			}
+			cvss, epss, kev := u.cvss, 0.02, u.kev
+			m := model.Match{
+				Vuln: model.Vuln{ID: u.id, Aliases: []string{}, Severity: u.severity, CVSS: &cvss, CVSSSource: model.ScoredByNVD, CVSSScorer: "NVD", EPSS: &epss,
+					KEV: &kev, Description: u.desc, URL: "#"},
+				Pkg: p, FixTarget: fmt.Sprintf("1.%d.0", u.fix), FixState: model.Fixed, Source: demoSource(p.Type), Location: demoLocation(p),
+				Symbols: model.MergeSymbols(u.symbols), NotLinked: true,
+			}
+			if m.FixedIn = []string{m.FixTarget}; kev {
+				added := s.built
+				m.Vuln.KEVAddedAt = &added
+			}
+			res.Matches = append(res.Matches, m)
+		}
 	}
 	// A typical binary classifier misidentification: it reads the wrong
 	// version string, and the major differs from the tag.
@@ -444,6 +461,28 @@ func (s *Scanner) Match(ctx context.Context, sbom []byte) (scan.Result, error) {
 		})
 	}
 	return res, nil
+}
+
+// unlinked are vulnerabilities of Go modules whose functions no binary of the
+// demo has: the scans keep them apart (model.Match.NotLinked), and only the
+// findings asked for with them show them. One is known to be exploited.
+var unlinked = []struct {
+	id, pkg  string
+	severity model.Severity
+	cvss     float64
+	kev      bool
+	fix      int // the versions before 1.fix.0 have it
+	desc     string
+	symbols  []string // of the advisory; a package alone: all of it
+}{
+	{"CVE-2099-0981", "golang.org/x/net", model.High, 7.5, true, 90, "[Demo] Cross-site scripting through the HTML renderer of golang.org/x/net.",
+		[]string{"golang.org/x/net/html.Render", "golang.org/x/net/html.render1"}},
+	{"CVE-2099-0982", "golang.org/x/crypto", model.Critical, 9.1, false, 90, "[Demo] Authentication bypass in the SSH server of golang.org/x/crypto.",
+		[]string{"golang.org/x/crypto/ssh.NewServerConn", "golang.org/x/crypto/ssh.ServerConfig.AddHostKey", "golang.org/x/crypto/ssh.connection.serverAuthenticate",
+			"golang.org/x/crypto/ssh.connection.serverHandshake", "golang.org/x/crypto/ssh.handshakeTransport.readLoop", "golang.org/x/crypto/ssh.handshakeTransport.kexLoop",
+			"golang.org/x/crypto/ssh.parsePublicKey", "golang.org/x/crypto/ssh.validateKey", "golang.org/x/crypto/ssh.newServerTransport"}},
+	{"CVE-2099-0983", "google.golang.org/grpc", model.Medium, 5.3, false, 90, "[Demo] Denial of service in the xDS client of google.golang.org/grpc.",
+		[]string{"google.golang.org/grpc/xds"}},
 }
 
 // lower is the severity one step down.

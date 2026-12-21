@@ -36,6 +36,7 @@
         "golang.org/x/net/http2.framer.readMetaFrame",
         "golang.org/x/net/http2.serverConn.processHeaders"
       ],
+      "linked": true,
       "suspect": false,
       "exceptedUntil": null,
       "containers": [

@@ -39,7 +39,7 @@ const grypeSample = `{
 }`
 
 func TestParseGrype(t *testing.T) {
-	res, err := parseGrype([]byte(grypeSample), map[string]string{"pkg-log4j": "java-archive-cataloger"}, nil)
+	res, _, err := parseGrype([]byte(grypeSample), map[string]string{"pkg-log4j": "java-archive-cataloger"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,14 +116,14 @@ func TestRedact(t *testing.T) {
 
 // The functions matched in a Go binary, and an advisory that names none.
 func TestGoSymbols(t *testing.T) {
-	res, err := parseGrype([]byte(`{"matches": [
+	res, _, err := parseGrype([]byte(`{"matches": [
 		{"vulnerability": {"id": "GO-2099-0001", "severity": "High"}, "relatedVulnerabilities": [{"id": "CVE-2099-0001"}],
 		 "matchDetails": [
 			{"type": "exact-direct-match", "found": {"versionConstraint": "<1.21.8", "matchedSymbols": ["net/http.http2Transport.RoundTrip", "net/http.Client.Do"]}},
 			{"type": "cpe-match", "found": {"matchedSymbols": ["net/http.Client.Do", "net/http.Get"], "cpes": ["cpe:2.3:a:golang:go"]}}],
 		 "artifact": {"name": "stdlib", "version": "go1.21.0", "type": "go-module", "purl": "pkg:golang/stdlib@1.21.0"}},
 		{"vulnerability": {"id": "CVE-2099-0002", "severity": "High"}, "matchDetails": [{"found": {"versionConstraint": "<2"}}],
-		 "artifact": {"name": "example.org/m", "version": "v1.0.0", "type": "go-module", "purl": "pkg:golang/example.org/m@v1.0.0"}}]}`), nil, nil)
+		 "artifact": {"name": "example.org/m", "version": "v1.0.0", "type": "go-module", "purl": "pkg:golang/example.org/m@v1.0.0"}}]}`), nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

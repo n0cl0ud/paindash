@@ -41,6 +41,10 @@ type CLI struct {
 	// NoAWS keeps the AWS credentials of paindash away from the scanners: for
 	// when they open its database, and no image is pulled from ECR with them.
 	NoAWS bool
+	// Warn tells what a match goes on without: nobody when nil.
+	Warn func(msg string, args ...any)
+
+	advisories advisoryCache
 }
 
 func (c *CLI) SBOM(ctx context.Context, ref string) ([]byte, error) {
@@ -85,6 +89,7 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	}
 	doc.pruneShadowedBinaries()
 	distro, twins := doc.distribution(), doc.addUpstream(slices.Concat(upstreams, c.Upstream))
+	unlinked := doc.addUnlinked()
 	if sbom, err = doc.encode(); err != nil {
 		return Result{}, err
 	}
@@ -100,6 +105,7 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	if err := f.Close(); err != nil {
 		return Result{}, err
 	}
+	asked := ctx
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	// The DB is only updated by UpdateDB so that every image of a rematch run
@@ -108,7 +114,10 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := parseGrype(out, doc.foundBy(), twins)
+	res, advisories, err := parseGrype(out, doc.foundBy(), twins, unlinked)
+	if err == nil && len(advisories) > 0 {
+		err = c.advisorySymbols(asked, &res, advisories) // on its own time: the match is made
+	}
 	res.Distro = distro
 	return res, err
 }
