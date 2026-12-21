@@ -130,7 +130,7 @@ auth:
   # binding gives a role to groups on what it names. Roles: summary (the numbers only), reader, fixer (claims fix
   # tasks), editor (records exceptions). envs, clusters, namespaces and workloads (namespace/name) take names,
   # with * for any run of characters; what a binding leaves out, it does not limit. A grant is about the
-  # instance: tokens:create to make API tokens, tokens:admin. Nobody gets in without a binding.
+  # instance: tokens:create to make API tokens, tokens:admin. Nobody gets in without a role.
   # See docs/configuration.md#access-policy.
   access:
     #   - {name: security, groups: [sec], role: editor}

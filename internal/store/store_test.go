@@ -675,6 +675,22 @@ func TestTokenStore(t *testing.T) {
 	if got, err = st.TokenByHash(ctx, []byte("c")); err != nil || got.SeenAt != nil {
 		t.Errorf("bob has the groups of alice: %+v %v", got, err)
 	}
+	// Of somebody who is not let in: noted if they were once, and not for the first time.
+	for subject, noted := range map[string]bool{"s|alice": true, "s|bob": false} {
+		if err := st.UpdatePrincipal(ctx, subject, []string{"left"}, read.Add(3*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		hash := map[string]string{"s|alice": "a", "s|bob": "c"}[subject]
+		if got, err = st.TokenByHash(ctx, []byte(hash)); err != nil || (got.SeenAt != nil) != noted || noted && strings.Join(got.Groups, ",") != "left" {
+			t.Errorf("after %s was refused: %+v %v", subject, got, err)
+		}
+	}
+	if err := st.UpdatePrincipal(ctx, "s|alice", []string{"older"}, read); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = st.TokenByHash(ctx, []byte("a")); strings.Join(got.Groups, ",") != "left" {
+		t.Errorf("an older refusal undoes a newer one: %+v", got)
+	}
 	// Its role, and what it is limited to.
 	limited, err := st.AddToken(ctx, []byte("limited"), model.APIToken{Name: "limited", Owner: "alice", Subject: "s|alice", Mode: "oidc", Role: "fixer",
 		Scope: &model.TokenScope{Envs: []string{"prod"}, Namespaces: []string{"pay", "shop-*"}}, ExpiresAt: time.Now().Add(time.Hour)})

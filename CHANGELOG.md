@@ -8,7 +8,7 @@ signs in again. The owners of the tokens of today count as read at the upgrade, 
 their latest token. For a script that runs longer than its owner comes by, raise
 `PAINDASH_TOKEN_GROUPS_MAX_AGE` (`auth.tokenGroupsMaxAge`); there is no "never". Without an access
 policy nothing else changes, but the words of the 403 answers and a new tab, **Environments**. With
-`helm upgrade --reuse-values`, the chart renders as before. The database is migrated at startup (tokens, claims):
+`helm upgrade --reuse-values`, the chart renders as before. The database is migrated at startup (tokens, claims, when the history facts begin):
 a 0.8.0 does not run on it afterwards.
 
 - **Who reads what:** an access policy gives groups a role, `summary`, `reader`, `fixer` or `editor`, on

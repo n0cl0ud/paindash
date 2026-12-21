@@ -160,14 +160,17 @@ func (a *Sessions) current(r *http.Request) *model.User {
 		}
 		groups = acc.groups
 	}
-	if a.oidc != nil {
-		// Read from the identity provider when the session was opened. Noted
-		// before they are checked: the tokens of somebody who is not let in
-		// anymore must learn it.
-		a.policy.Principals.Seen(r.Context(), s.Subject, groups, time.Unix(s.SignedIn, 0))
-	}
+	// With OpenID Connect, the groups were read from the identity provider when
+	// the session was opened: noted for the API tokens of the user, also when
+	// they do not let them in anymore.
 	if !a.policy.allows(groups) {
+		if a.oidc != nil {
+			a.policy.Principals.Refused(r.Context(), s.Subject, groups, time.Unix(s.SignedIn, 0))
+		}
 		return nil
+	}
+	if a.oidc != nil {
+		a.policy.Principals.Seen(r.Context(), s.Subject, groups, time.Unix(s.SignedIn, 0))
 	}
 	return a.policy.user(s.Email, s.Subject, groups)
 }
@@ -178,7 +181,11 @@ func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd 
 	if a.oidc != nil {
 		// Also when the sign-in is refused: somebody who left their last group
 		// takes their API tokens along.
-		a.policy.Principals.Seen(r.Context(), s.Subject, a.policy.relevant(s.Groups), time.Unix(now.Unix(), 0))
+		note := a.policy.Principals.Seen
+		if !a.policy.allows(s.Groups) {
+			note = a.policy.Principals.Refused
+		}
+		note(r.Context(), s.Subject, a.policy.relevant(s.Groups), time.Unix(now.Unix(), 0))
 	}
 	if !a.policy.allows(s.Groups) {
 		a.log.Warn("sign-in refused: in none of the allowed groups", "user", s.Email)

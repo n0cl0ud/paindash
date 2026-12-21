@@ -27,6 +27,14 @@ type tokenTable struct {
 	err    error
 }
 
+func (s *tokenTable) UpdatePrincipal(ctx context.Context, subject string, groups []string, at time.Time) error {
+	if _, ok := s.seen[subject]; !ok && s.err == nil {
+		s.writes++
+		return nil
+	}
+	return s.SeePrincipal(ctx, subject, groups, at)
+}
+
 func (s *tokenTable) SeePrincipal(_ context.Context, subject string, groups []string, at time.Time) error {
 	if s.writes++; s.err != nil {
 		return s.err

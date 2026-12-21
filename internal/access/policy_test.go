@@ -73,9 +73,11 @@ func TestParse(t *testing.T) {
 		"too many patterns":      {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "namespaces": ` + patterns(MaxPatterns+1) + `}]}`, "50 at most"},
 		"too many groups":        {`{"version": 1, "bindings": [{"name": "a", "groups": ` + patterns(MaxPatterns+1) + `, "role": "reader"}]}`, "50 at most"},
 		// A list that lost its names would name everything, as a list left out does.
-		"no namespace in a list": {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "namespaces": []}]}`, "namespaces: an empty list: leave it out"},
-		"no env in a list":       {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "envs": [], "namespaces": ["pay"]}]}`, "envs: an empty list"},
-		"no workload in a list":  {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "workloads": []}]}`, "workloads: an empty list"},
+		"no namespace in a list":  {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "namespaces": []}]}`, "namespaces: an empty list: leave it out"},
+		"no env in a list":        {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "envs": [], "namespaces": ["pay"]}]}`, "envs: an empty list"},
+		"no workload in a list":   {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "workloads": []}]}`, "workloads: an empty list"},
+		"no namespace, by a null": {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "reader", "namespaces": null}]}`, "null: leave the field out"},
+		"no group, by a null":     {`{"version": 1, "bindings": [{"name": "a", "groups": null, "authenticated": true, "role": "summary"}]}`, "null: leave the field out"},
 		// What the decoder of Go lets through.
 		"a field twice":           {`{"version": 1, "bindings": [{"name": "a", "groups": ["g"], "role": "summary", "role": "editor"}]}`, `the field "role" is there twice`},
 		"the bindings twice":      {`{"version": 1, "bindings": [` + one + `], "bindings": [{"name": "b", "authenticated": true, "role": "editor"}]}`, `the field "bindings" is there twice`},

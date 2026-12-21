@@ -724,7 +724,8 @@ every committed write that changes what readers see (inventory syncs that change
    and kept while the dataset lasts (bounded to 8 times its containers and to 256 copies, all callers together). The
    views are computed on that copy, and cached with it: the numbers, the fix tasks and the promotion
    hints of a caller are those of its part by construction. Nothing but the metrics, the history
-   writer and the OpenVEX export (which then filters) asks for the whole.
+   writer and the OpenVEX export asks for the whole: the export names the images and the packages of
+   the part, and takes from the whole that an image also runs where an exception does not apply.
 
 The browser caches each query by environment and scope, refreshed by invalidations from the live
 stream.

@@ -52,7 +52,8 @@ at most 20. With an [access policy](configuration.md#access-policy), making one 
   use, and once the account is removed, locked or given a new password, its tokens stop. With `oidc`
   and `pomerium`, it has the groups that paindash last read for its owner (at each sign-in with
   `oidc`, along their requests with `pomerium`), not those of the day it was made: somebody who
-  leaves a group takes their tokens along at that next reading, the one that refuses them included.
+  leaves a group takes their tokens along at that next reading, also when it is paindash that then
+  refuses them (what a proxy or the identity provider refuses before never reaches paindash).
   When nobody read these groups for
   `PAINDASH_TOKEN_GROUPS_MAX_AGE` (7 days), the token sleeps: a 401 that says so, until its owner
   signs in again. paindash still does not learn that someone left the company: revoke their tokens.

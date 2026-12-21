@@ -204,6 +204,9 @@ func strictKeys(data []byte) error {
 				continue
 			}
 			valued()
+		case nil:
+			// Left out, a list names everything: null would too, without saying so.
+			return errors.New("null: leave the field out")
 		default:
 			valued()
 		}

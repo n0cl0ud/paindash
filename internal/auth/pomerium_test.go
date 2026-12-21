@@ -95,6 +95,13 @@ func TestPomerium(t *testing.T) {
 	if u, asleep, err := tokens.user(ctx, token); u != nil || asleep || err != nil {
 		t.Errorf("the token of somebody who is refused: %+v, asleep %t, %v", u, asleep, err)
 	}
+	// Who never got in leaves no trace.
+	req = httptest.NewRequest(http.MethodGet, "/api/meta", nil)
+	req.Header.Set(header, f.sign(claims(map[string]any{"sub": "u-2", "email": "eve@example.com", "groups": []string{"hr"}})))
+	rec = httptest.NewRecorder()
+	if p.Middleware(echo).ServeHTTP(rec, req); rec.Code != http.StatusForbidden || len(table.seen) != 1 {
+		t.Errorf("somebody who never got in: %d, noted %v", rec.Code, table.seen)
+	}
 }
 
 func TestPomeriumIssuerWarning(t *testing.T) {

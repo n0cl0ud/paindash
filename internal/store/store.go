@@ -938,7 +938,7 @@ func (s *Store) Events(ctx context.Context, env string, limit int) ([]model.Live
 // of an id (0: the last ones), to read further back.
 func (s *Store) EventsBefore(ctx context.Context, env string, before int64, limit int) ([]model.LiveEvent, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+`
-		FROM events WHERE (env = $1 OR env = '*') AND ($3 = 0 OR id < $3) ORDER BY id DESC LIMIT $2`, env, limit, before)
+		FROM events WHERE (env = $1 OR env = '*') AND ($3::bigint = 0 OR id < $3::bigint) ORDER BY id DESC LIMIT $2`, env, limit, before)
 	if err != nil {
 		return nil, err
 	}
@@ -1317,6 +1317,13 @@ func (s *Store) SeePrincipal(ctx context.Context, subject string, groups []strin
 	_, err := s.pool.Exec(ctx, `INSERT INTO principals (subject, groups, seen_at) VALUES ($1, $2, $3)
 		ON CONFLICT (subject) DO UPDATE SET groups = excluded.groups, seen_at = excluded.seen_at
 		WHERE principals.seen_at <= excluded.seen_at`, subject, nonNil(groups), at)
+	return err
+}
+
+// UpdatePrincipal notes the same of a user who is already there: of somebody
+// who is not let in anymore, and of nobody else.
+func (s *Store) UpdatePrincipal(ctx context.Context, subject string, groups []string, at time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE principals SET groups = $2, seen_at = $3 WHERE subject = $1 AND seen_at <= $3`, subject, nonNil(groups), at)
 	return err
 }
 

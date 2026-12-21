@@ -66,14 +66,14 @@ func (p *Pomerium) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "the Pomerium identity names nobody", http.StatusUnauthorized)
 			return
 		}
-		// Noted before they are checked: somebody who left their last group takes
-		// their API tokens along.
 		subject := subjectOf("pomerium", cmp.Or(tok.Subject, claims.User, claims.Email))
-		p.policy.Principals.Seen(r.Context(), subject, p.policy.relevant(claims.Groups), time.Now())
 		if !p.policy.allows(claims.Groups) {
+			// Somebody who left their last group takes their API tokens along.
+			p.policy.Principals.Refused(r.Context(), subject, p.policy.relevant(claims.Groups), time.Now())
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		p.policy.Principals.Seen(r.Context(), subject, p.policy.relevant(claims.Groups), time.Now())
 		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), p.policy.user(who, subject, claims.Groups))))
 	})
 }

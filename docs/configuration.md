@@ -218,7 +218,7 @@ local accounts), or to anyone who signed in (`authenticated`). Its `name` tells 
   reaches (all of them for a team without `envs`), and those where something of theirs runs.
 
 The file is strict: an unknown field, role or grant is refused, a field written twice or in another
-case too, as are more than 500 bindings or 50 names in a list, and a list that is there and empty
+case too, as are more than 500 bindings or 50 names in a list, and a list that is there and empty or `null`
 (`"namespaces": []` would name everything, as a list left out does). Check one before it is in force,
 and ask what it gives:
 

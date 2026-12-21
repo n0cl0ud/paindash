@@ -682,7 +682,7 @@ auth:
 
 Roles go from `summary` (the numbers) to `reader`, `fixer` (reserves fix tasks) and `editor` (records
 exceptions). `envs`, `clusters`, `namespaces` and `workloads` (`namespace/name`) take names, with `*`
-for any run of characters; what a binding leaves out, it does not limit. Somebody without a binding
+for any run of characters; what a binding leaves out, it does not limit. Somebody without a role
 does not get in, and what somebody does not read does not exist for them. The rules, and what the
 policy does not cover (`/metrics`, the database): [Access policy](../docs/configuration.md#access-policy).
 
