@@ -160,14 +160,79 @@ syft and grype (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the prox
 | `PAINDASH_SESSION_KEY_FILE`<br><sub>`auth.sessionKey`</sub> | | `oidc` and `local`: file with the keys that seal the session cookies, 32 random bytes in base64 (`openssl rand -base64 32`), one per line. The first one is used, the others still open the sessions they sealed. Read again when it changes |
 | `PAINDASH_ALLOWED_GROUPS`<br><sub>`auth.allowedGroups`</sub> | | groups allowed in; empty allows any authenticated user |
 | `PAINDASH_EDITOR_GROUPS`<br><sub>`auth.editorGroups`</sub> | | groups that may record and revoke exceptions, the others are read-only; empty: everyone allowed in |
+| `PAINDASH_ACCESS_FILE`<br><sub>`auth.access`</sub> | | the [access policy](#access-policy): who reads and does what, by group, in place of the two lists above (set these or that); read again when the file changes |
+| `PAINDASH_TOKEN_GROUPS_MAX_AGE`<br><sub>`auth.tokenGroupsMaxAge`</sub> | `168h` | `oidc` and `pomerium`: how old the groups of a user can be for their API tokens to work; past it the tokens sleep until their owner signs in again |
 
-Each mode, with examples: [Authentication](../deploy/README.md#authentication). API tokens have no
-setting: [Authentication of scripts](api.md#authentication).
+Each mode, with examples: [Authentication](../deploy/README.md#authentication). API tokens:
+[Authentication of scripts](api.md#authentication).
 
 > [!WARNING]
 > `PAINDASH_AUTH=disabled` serves anyone who reaches port 8080 and records exceptions as
 > "anonymous". Use it only for local use, or behind an authenticating proxy that is the only way
 > in.
+
+### Access policy
+
+Without it, everyone who gets in reads everything, and the editor groups record exceptions. A policy
+says more: which groups read which part, and what they do there. It is a JSON file
+(`PAINDASH_ACCESS_FILE`; `auth.access.bindings` in the chart, which writes it):
+
+```json
+{"version": 1, "bindings": [
+  {"name": "security", "groups": ["sec"], "role": "editor"},
+  {"name": "payments", "groups": ["team-pay"], "role": "editor", "namespaces": ["pay", "pay-*"]},
+  {"name": "payments on call", "groups": ["pay-oncall"], "role": "fixer", "envs": ["prod"], "namespaces": ["pay", "pay-*"]},
+  {"name": "one workload", "groups": ["vendor"], "role": "reader", "clusters": ["prod-1"], "workloads": ["shop/checkout"]},
+  {"name": "direction", "groups": ["cto"], "role": "summary"},
+  {"name": "tokens", "authenticated": true, "grant": ["tokens:create"]}
+]}
+```
+
+A binding gives a role, or grants, to the members of `groups` (the groups claim, or the groups of
+local accounts), or to anyone who signed in (`authenticated`). Its `name` tells it in the log.
+
+| Role | What it does, where the binding reaches |
+|---|---|
+| `summary` | reads the numbers: the tiles, the history without what moved it, the environments side by side. No vulnerability, no workload, no image name |
+| `reader` | reads everything: findings, workloads, images, events, fix tasks and their prompts, exceptions, the OpenVEX export |
+| `fixer` | also reserves fix tasks |
+| `editor` | also releases the tasks of the others, and records and revokes exceptions (see below) |
+
+- **What a binding reaches** is what its `envs`, `clusters`, `namespaces` and `workloads`
+  (`namespace/name`, whatever the kind) all name. A dimension that is left out names everything, and a
+  binding without any reaches everything. A name is taken as it is, or with `*` for any run of
+  characters: `pay-*` is not `pay`, and `pay*` is also `payroll` (`paindash access check` warns).
+- **Bindings add up.** Somebody has, on each workload, the highest role of the bindings that reach it.
+  No binding takes anything away, and who has none does not get in.
+- **An exception applies in every environment and cluster.** Recording or revoking one takes an
+  `editor` binding that names neither, and whose namespaces and workloads cover the exception: the
+  editors of the namespace `pay` answer for `pay`, not for all workloads, which takes an editor of
+  everything. An editor of `prod` alone records none.
+- **Grants are about the instance**, in a binding of their own, without a selector: `tokens:create`
+  to make [API tokens](api.md#authentication), `tokens:admin` to list and revoke those of everyone. A
+  token has a role and may have a scope of its own, which only take away from what its owner may.
+- **What somebody does not read does not exist for them**: the lists and the numbers are those of
+  their part ("Partial view" in the UI), and asking for something else answers as for something
+  unknown. Environments where they read nothing are not listed.
+
+The file is strict: an unknown field, role or grant is refused, as are more than 500 bindings or 50
+names in a list. Check one before it is in force, and ask what it gives:
+
+```sh
+paindash access check access.json
+paindash access explain access.json team-pay,pay-oncall prod prod-1 pay/api
+```
+
+paindash does not start with a file that it cannot read, with the lists of groups next to it, or with
+`PAINDASH_AUTH=disabled`. It reads the file again within 10 s of a change (a mounted ConfigMap changes
+when the kubelet next syncs it), and a change applies to the next request, tokens included.
+A file that became invalid changes nothing: the previous policy stays, the log says so at each look, and
+`paindash_access_file_valid` goes to 0 (alert `PaindashAccessPolicyInvalid`).
+
+> [!NOTE]
+> The policy is about the UI and the API. `/metrics` has series per workload, and the database
+> everything: who scrapes one or queries the other reads all of it. The live stream tells whoever reads
+> something of an environment that it changed, never what changed.
 
 ## Fix prompts
 

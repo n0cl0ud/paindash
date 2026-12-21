@@ -537,6 +537,9 @@ In every mode, groups decide who gets in (`auth.allowedGroups`, empty: any authe
 who may record and revoke exceptions (`auth.editorGroups`, empty: everyone allowed in). The others
 read everything, marked "Read-only".
 
+For more than these two kinds of users, give an [access policy](#who-reads-what) instead: teams that
+read their namespaces, a direction that reads the numbers, auditors that change nothing.
+
 ### Pomerium
 
 Pomerium enforces the access policy; paindash verifies the signed `X-Pomerium-Jwt-Assertion`
@@ -660,6 +663,41 @@ out. A file with a malformed line is ignored: the previous accounts stay and a w
   Without it, everyone shares the proxy's address (a warning says so at the first sign-in), and
   anyone can lock an account with 5 wrong passwords.
 
+### Who reads what
+
+In every mode but `disabled`, `auth.access.bindings` replaces `auth.allowedGroups` and
+`auth.editorGroups` (set these or those). Each binding gives a role to groups, on what it names:
+
+```yaml
+auth:
+  access:
+    bindings:
+    - {name: security, groups: [sec], role: editor}                       # everything, exceptions included
+    - {name: payments, groups: [team-pay], role: editor, namespaces: [pay, "pay-*"]}
+    - {name: payments on call, groups: [pay-oncall], role: fixer, envs: [prod], namespaces: [pay, "pay-*"]}
+    - {name: auditors, groups: [audit], role: reader}                     # reads everything, changes nothing
+    - {name: direction, groups: [cto], role: summary}                     # the numbers only
+    - {name: tokens, authenticated: true, grant: ["tokens:create"]}       # anyone who signed in makes API tokens
+```
+
+Roles go from `summary` (the numbers) to `reader`, `fixer` (reserves fix tasks) and `editor` (records
+exceptions). `envs`, `clusters`, `namespaces` and `workloads` (`namespace/name`) take names, with `*`
+for any run of characters; what a binding leaves out, it does not limit. Somebody without a binding
+does not get in, and what somebody does not read does not exist for them. The rules, and what the
+policy does not cover (`/metrics`, the database): [Access policy](../docs/configuration.md#access-policy).
+
+The chart writes the bindings to a ConfigMap, mounted in the pod, where paindash reads them again
+when they change: no restart. `auth.access.existingConfigMap` (and `key`, `access.json` by default)
+mounts one of yours instead, with `{"version": 1, "bindings": [...]}`. Check it where it is reviewed:
+
+```sh
+docker run --rm -v "$PWD:/policy:ro" ghcr.io/n0cl0ud/paindash access check /policy/access.json
+```
+
+Moving from the two lists: the allowed groups become a binding with the role `fixer` and one with the
+grant `tokens:create` (`authenticated: true` in place of `groups` when the list was empty), the editor
+groups a binding with the role `editor`.
+
 ### Sessions
 
 Sessions of `oidc` and `local` are an encrypted cookie, HttpOnly and SameSite=Lax (Secure, with
@@ -673,11 +711,13 @@ only accepts posts from that origin.
 | Signs out | at once, for every copy of that session |
 | Removed or locked in the accounts file, or given a new password (`local`) | within 10 seconds of the file reaching the pod (a Secret takes about a minute) |
 | Removed from the identity provider, or from a group (`oidc`) | when the session expires: `auth.sessionTtl`, 1 hour by default |
+| A binding of the access policy changes (`auth.access`) | at the next request, once the file reached the pod: no session to end |
 | Everyone, now | replace the session key (below) |
 
-**API tokens** outlive sessions. Those of a `local` account end with it. In `oidc` and `pomerium` modes,
-revoke the ones of someone who leaves: `paindash token revoke <user>`
-([API tokens](../docs/api.md#authentication)).
+**API tokens** outlive sessions. Those of a `local` account end with it. In `oidc` and `pomerium` modes
+they have the groups that were last read for their owner, and sleep seven days after that
+(`auth.tokenGroupsMaxAge`), until the owner signs in again. Revoke the ones of someone who leaves
+without waiting: `paindash token revoke <user>` ([API tokens](../docs/api.md#authentication)).
 
 **The session key.** Whoever has it can make a session for any user and group. By default paindash
 makes one and keeps it in its database, so reading the database, or a backup of it, is enough. To keep

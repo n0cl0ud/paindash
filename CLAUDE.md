@@ -21,6 +21,8 @@ make snapshot PROMETHEUS_URL=http://localhost:9090   # inventory seen through Pr
 paindash scan <repo@sha256:…>                         # syft + grype on one image
 paindash scanner                                      # syft + grype for another paindash (PAINDASH_SCANNER_URL)
 paindash hash-password                                # bcrypt hash for PAINDASH_USERS_FILE (local accounts)
+paindash access check FILE                            # is it an access policy, and what does it say?
+paindash access explain FILE GROUP[,GROUP]            # what its members may do (PAINDASH_ACCESS_FILE)
 docker compose --profile demo up --build              # the demo, fully in containers
 contribs/check-chart                                  # Helm unit tests, lint, kubeconform (needs Docker only)
 contribs/audit-docker-digests --check                 # are the pinned images current? (--fix re-pins them)
@@ -33,7 +35,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 
 | Path | What |
 |---|---|
-| `cmd/paindash` | entry point: configuration from `PAINDASH_*` env vars, wiring, `snapshot`, `scan`, `scanner`, `hash-password` and `token` subcommands |
+| `cmd/paindash` | entry point: configuration from `PAINDASH_*` env vars, wiring, `snapshot`, `scan`, `scanner`, `hash-password`, `token` and `access` subcommands |
 | `cmd/paindash-agent`, `internal/agent` | client of `/api/v1` on a user's computer: sign-in through the browser, MCP server on stdio, `api` for scripts; tested against `internal/api/testdata/v1` |
 | `internal/inventory` | `Source` interface; `Prometheus` reads kube-state-metrics series, attributes pods to workloads, derives exposure |
 | `internal/pipeline` | `Syncer` (inventory every 30 s, events), `Worker` (scan queue, hourly DB check, rematch, retries), `Enricher` (KEV, EPSS) |
@@ -44,6 +46,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `internal/fix` | fix prompts for coding agents; their text is compared with `testdata/*.md` (`go test ./internal/fix -update`, then read the diff) |
 | `internal/api` | HTTP API, SSE stream, exceptions (OpenVEX), history, `/metrics` |
 | `internal/demo` | simulated clusters, scanner and DB (`CVE-2099-*`), history backfill |
+| `internal/access` | what a caller may read and do: the policy (roles for groups on envs, clusters, namespaces, workloads), its file, and `Root`, which gives each caller the dataset of what it reads |
 | `internal/auth` | who is calling: Pomerium JWT assertions, or paindash's own sessions (OpenID Connect, local accounts) and their `/auth/` pages, or API tokens, which only read `/api/v1` |
 | `web/src` | React 19 + TypeScript + Tailwind 4 + TanStack Query; `api/` (types mirror `internal/model`), `views/`, `components/`, `lib/` |
 | `deploy/` | Helm chart, plain manifests, install guide |
@@ -106,8 +109,19 @@ added. `internal/api/testdata/v1` shows what a change does to it.
   queue, the scans wait (`Worker.OnHold`, `paindash_scans_on_hold`).
 - **Session expiry**: API calls get a 401 (paindash's sessions) or a redirect/HTML page (Pomerium);
   the UI reloads itself once a minute at most, never while the exception form is open
-  (`holdReload`). A JSON 403 is a read-only user (outside `PAINDASH_EDITOR_GROUPS`), not an ended
-  session.
+  (`holdReload`). A JSON 403 is a role that is missing (a read-only user), not an ended session.
+- **Access** (`internal/access`, decision 33): a handler gets its dataset from `s.load`, which holds
+  what the caller reads and nothing else; the whole one is behind `access.Root`. A new route goes in
+  the table of `internal/api/access.go` with the role it takes. Whatever a handler reads beside its
+  dataset (the store, `s.everything`) must be filtered by the access of the caller, and is listed in
+  `TestReadsBesideLoadAreListed`; `TestAccessNonInterference` compares, to the byte, what somebody
+  reads before and after the others have something: add the new route to its list. Out of reach is
+  answered as unknown (the same 404 or 400), 403 is for a missing role. Without a policy file, the
+  two lists of groups are a policy too (`access.FromGroups`): there is one code path.
+- **API tokens** do what their owner may now, capped by their role and scope (`access.Restriction`).
+  Their groups come from `principals`, written at each sign-in (`oidc`) or along the requests
+  (`pomerium`), never from the token: a token whose owner was not seen for
+  `PAINDASH_TOKEN_GROUPS_MAX_AGE` sleeps.
 - **Single replica**: the scan queue, history writer and RWO grype cache assume one pod (Recreate).
 - **Not linked**: a Go vulnerability whose functions the binary does not have is a row with
   `findings.linked = false` (`model.Match.NotLinked`), kept in `Dataset.NotLinked`, apart from

@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+When upgrading, with `oidc` or `pomerium`: an API token now has the groups that paindash last read for
+its owner, and sleeps (a 401 that says so) when that was more than seven days ago, until the owner
+signs in again. The owners of the tokens of today count as read at the upgrade. For a script that
+runs longer than its owner comes by, raise `PAINDASH_TOKEN_GROUPS_MAX_AGE` (`auth.tokenGroupsMaxAge`).
+Nothing else changes without an access policy. The database is migrated at startup (tokens, claims):
+a 0.8.0 does not run on it afterwards.
+
+- **Who reads what:** an access policy gives groups a role, `summary`, `reader`, `fixer` or `editor`, on
+  the environments, clusters, namespaces and workloads that it names: a team reads and fixes its
+  namespaces, auditors read everything and change nothing, the direction reads the numbers. It replaces
+  the two lists of groups, which keep working as they did
+  ([access policy](docs/configuration.md#access-policy), `auth.access.bindings` in the chart,
+  [why and how](docs/decisions.md#33-access-roles-for-groups-on-what-a-selector-names)).
+- What somebody does not read does not exist for them: lists, numbers, events, the live stream, history,
+  exceptions, fix tasks and their prompts are those of their part, marked **Partial view**, and asking
+  for something else answers as for something unknown. An editor of some namespaces records exceptions
+  for these, not for all workloads.
+- **Environments**, a new tab: every environment side by side, by its numbers. It is all that the role
+  `summary` sees, with the tiles and the history.
+- **API tokens** get a role when they are made, "Numbers only", "Reads" or "Reads and reserves" (the
+  checkbox of before), and can be limited to environments, clusters, namespaces and workloads. Both
+  only take away from what their owner may, now: somebody who leaves a group takes their tokens along.
+  The grant `tokens:admin` lists and revokes the tokens of everyone in the UI.
+- The policy file is read again when it changes, without a restart; one that became invalid changes
+  nothing and opens nothing: the previous policy stays, `paindash_access_file_valid` goes to 0 and the
+  alert `PaindashAccessPolicyInvalid` fires. paindash does not start with an invalid one.
+- `paindash access check FILE` tells whether a file is a policy and what it says, `paindash access
+  explain FILE GROUPS [ENV CLUSTER NAMESPACE/WORKLOAD]` what these groups may do and why.
+  `paindash token list` shows the role and the scope of each token.
+- `/api/v1/meta` has `access`: the role of the caller, and `restricted` when it reads a part of what
+  runs. `paindash-agent login` says what its token reads, and its `environments` tool too.
 - **Not linked, instead of gone:** for a Go binary, a vulnerability whose advisory names functions that
   the binary does not have was dropped without a trace. It is now kept as a finding that is not linked:
   in no count, tile, metric, history point nor fix task, as before, and listed in **All

@@ -23,8 +23,9 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
   the IAM role of the node, the pod of the scanner has it too. Not done by a rule of the chart yet: a
   node-local DNS cache is on a link-local address, and some network plugins do not let an `ipBlock`
   reach the addresses of the nodes.
-- **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
-  of the day the token was made, for 90 days at most.
+- **Service tokens**, for a script that belongs to nobody: made from the command line, bound to groups
+  in the access policy, without an owner whose sign-ins keep them awake. Today a token is a person's,
+  and sleeps a week after their last sign-in (`oidc`, `pomerium`).
 - **A scanner without a secret to keep**, with a certificate that Kubernetes issues and renews (pod
   certificates): its signer of serving certificates, `kubernetes.io/service-serving`, is alpha in
   Kubernetes 1.38 and off by default. Until then, paindash and its scanner derive their keys from a

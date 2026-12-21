@@ -685,12 +685,13 @@ matched by value, without a foreign key. Deleting an image cascades to its findi
 | `deployments` | append-only: what each workload container ran, to compare a new image with the previous one |
 | `vulns`, `findings` | vulnerability metadata, and matches per image digest and package (purl) |
 | `exceptions` | OpenVEX statements; never deleted (revoked and expired ones are the audit trail) |
-| `events` | the live feed, per environment (`*` for every one), pruned after the retention period |
+| `events` | the live feed, per environment (`*` for every one), pruned after the retention period; the events of an exception carry its namespace and workload (`scope`), for who may read it |
 | `history` | headline numbers per environment over time |
 | `history_facts` | what those numbers are made of, as validity intervals, to recount any scope |
 | `secrets`, `revoked_sessions` | the key of the session cookies, unless it comes from a file; the sessions signed out, until their expiry |
-| `fix_claims` | who works on which fix task, and its pull request, until it expires |
-| `api_tokens` | hash, owner, groups and expiry of the API tokens; deleted when revoked, or a week after their expiry |
+| `fix_claims` | who works on which fix task, and its pull request, until it expires: one row per place (workload and image) that the task was claimed for |
+| `api_tokens` | hash, owner, role, scope and expiry of the API tokens; deleted when revoked, or a week after their expiry |
+| `principals` | the groups of each user as they were last read from the identity provider, and when: what their API tokens have (`oidc`, `pomerium`) |
 | `state` | `inventory_last_sync`, `vulndb_built_at`, `vulndb_checked_at`, `kev_loaded`, `initial_scan_done`, `match_rules_version`, `exposure_available`, `history_exception_markers_pruned` |
 
 ## Read model and caching
@@ -717,6 +718,13 @@ every committed write that changes what readers see (inventory syncs that change
 5. **Metrics.** A background loop computes the Prometheus metrics every 30 seconds from the same
    views (unscoped) and keeps a snapshot that scrapes read: computed at scrape time, they can
    exceed a 10 s scrape timeout on a large inventory.
+6. **Access.** The loaded dataset is held by `access.Root`, which gives each caller the one of what it
+   reads: the whole dataset, as it is, to who reads everything, else a copy without the containers,
+   findings, image statuses and exceptions that are out of its reach, built once per access and role
+   and kept while the dataset lasts (bounded to 8 times its containers, all callers together). The
+   views are computed on that copy, and cached with it: the numbers, the fix tasks and the promotion
+   hints of a caller are those of its part by construction. Nothing but the metrics, the history
+   writer and the OpenVEX export (which then filters) asks for the whole.
 
 The browser caches each query by environment and scope, refreshed by invalidations from the live
 stream.
@@ -847,14 +855,25 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   - A user is known by the issuer and its subject, not by the name shown, which some providers let people
     choose: API tokens belong to the former.
   - API tokens: `pd_` and 200 random bits, kept as a SHA-256 hash, 90 days at most, 20 per user. The
-    middleware only lets them `GET` under `/api/v1/`, and `POST` the claim of a fix task when their owner
-    allowed it; the other write handlers refuse them again. The
-    owner's groups are checked at each use, and in `local` mode their account too. A token never
-    falls back on a session cookie, nor works in another mode. A client gets its own through the
-    browser of its user: a code, valid once and for 2 minutes, goes to a loopback address, and is only
-    exchanged with the secret that the client started with (PKCE).
-  - `PAINDASH_ALLOWED_GROUPS` decides who gets in, `PAINDASH_EDITOR_GROUPS` who may record and
-    revoke exceptions (403 for the others).
+    middleware only lets them `GET` under `/api/v1/`, and `POST` the claim of a fix task when their role
+    is `fixer`; the other write handlers refuse them again. A token has the groups of its owner now: those
+    of the account in `local` mode, checked at each use with the account itself, else those of
+    `principals`, written at each sign-in (`oidc`) or once a minute along the requests (`pomerium`), and
+    too old to be used after `PAINDASH_TOKEN_GROUPS_MAX_AGE`. Its role and its scope cap what these
+    groups give, workload by workload. A token never falls back on a session cookie, nor works in
+    another mode. A client gets its own through the browser of its user: a code, valid once and for 2
+    minutes, goes to a loopback address, and is only exchanged with the secret that the client started
+    with (PKCE).
+  - Access: `PAINDASH_ALLOWED_GROUPS` decides who gets in, `PAINDASH_EDITOR_GROUPS` who may record and
+    revoke exceptions; or `PAINDASH_ACCESS_FILE` gives roles on environments, clusters, namespaces and
+    workloads ([access policy](configuration.md#access-policy)). Both are one policy for the code
+    (`internal/access`), evaluated at each request from the groups of the caller: nothing of it is in
+    a cookie. Every route is declared with the role it takes (`internal/api/access.go`); a handler reads
+    the dataset of its caller (above), and what it reads beside it, events, the live stream, history,
+    exceptions, claims, is filtered by the same access. What is out of reach is answered as what does
+    not exist, so that an identifier tells nothing; 403 is for a missing role. Tests hold it: the same
+    requests are answered the same, to the byte, whatever the others run
+    (`TestAccessNonInterference`), and the reads beside the dataset are listed one by one.
   - `PAINDASH_AUTH=disabled` serves anyone reaching the port and records exceptions as `anonymous`:
     only for local use or behind a trusted authenticating proxy.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on a separate port

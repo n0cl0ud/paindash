@@ -213,8 +213,40 @@ the browser of its user (code and PKCE, on a loopback address).
 **Why.** Sessions are cookies, out of reach of a script, and each proxy has its own way for programs to
 sign in. An agent reads data that comes from images nobody vetted: if one of them talks it into
 something, that cannot be silencing a vulnerability.
-**Implies.** One scope to choose, and no token for exceptions: recording one takes a person. In `oidc`
-and `pomerium` modes, the tokens of someone who leaves live until revoked or expired.
+**Implies.** No token for exceptions: recording one takes a person. In `oidc` and `pomerium` modes a
+token has the groups that were last read for its owner, and sleeps when that was more than seven days
+ago (decision 33): the tokens of someone who leaves a group follow, those of someone who leaves the
+company live until revoked, expired or asleep.
+
+### 33. Access: roles for groups, on what a selector names
+**Decision.** An optional policy file (`PAINDASH_ACCESS_FILE`) gives groups one of four nested roles,
+`summary` < `reader` < `fixer` < `editor`, on what a selector names: environments, clusters, namespaces
+and workloads, by name or with `*`. The dimensions of a binding combine with AND, the names of one
+dimension and the bindings with OR. No rule refuses, and who has no binding does not get in. Two
+grants are about the instance, `tokens:create` and `tokens:admin`. Without a file, the two lists of
+groups mean what they always did: they are the same policy, written by paindash.
+**Why.** Security reads everything, a team its namespaces, the direction the numbers: one instance,
+instead of one per audience. The granularity is on what is read, in four dimensions, not on what is
+done: a handful of ordered roles can be reasoned about, a matrix of permissions cannot.
+**Where it applies.** In one place for what comes from the read model: each caller is served from a
+dataset that holds what it reads (`access.Root` is the only door to the whole one), so that findings,
+counts, fix tasks, promotion hints and prompts cannot tell of the rest. What does not come from it
+(events and the live stream, history, exceptions, claims, the environments of `meta`) is filtered by the
+same access, and a test lists these reads one by one. What exists and that the caller does not read is
+answered as what does not exist; a 403 is a role that is missing.
+**Exceptions.** They apply in every environment and cluster: recording or revoking one takes an `editor`
+binding that names neither, and whose namespaces and workloads cover it. For all workloads, an editor
+of everything.
+**Tokens.** A role and a scope, chosen when the token is made, only take away: on each workload it
+does what its owner may now, capped by its role, where its scope reaches (decision 26).
+**Rejected.** Rules that refuse (their order becomes the policy), regular expressions, roles made of
+permissions, bindings by e-mail (groups are what the identity provider manages), an `editor` token, a
+policy that opens when its file is invalid (paindash does not start; at a reload the previous one
+stays), filtering in the browser, a UI that edits the file (it lives with the deployment, reviewed).
+**Implies.** `/metrics` and the database are not under it: whoever scrapes or queries them reads
+everything, per workload. The live stream tells whoever reads something of an environment that it
+changed, not what changed: somebody limited to a namespace sees that the rest moved. The history of
+a part of an environment is recounted from the history facts, and starts when they do.
 
 ### 28. Claims that hide nothing
 **Decision.** A fix task can be claimed, by a person or an agent, for a day, or two weeks with its pull

@@ -114,7 +114,8 @@ paindash-agent login https://paindash.example.com
 ```
 
 Your browser opens on paindash, which asks whether to allow this computer, for how long (90 days at most),
-and whether it may reserve tasks. The agent then has an [API token](api.md#authentication) of yours, listed under **API tokens**,
+what it does (read, or read and reserve tasks) and, if you want, what it is limited to. The command then
+says what the token reads. The agent has an [API token](api.md#authentication) of yours, listed under **API tokens**,
 where you can revoke it. It is kept in your configuration directory (`paindash/agent.json`, readable by
 you only), and signing in again replaces it: a server that runs picks the new one up by itself.
 

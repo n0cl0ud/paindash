@@ -313,15 +313,38 @@ much, not what moved it.
 - **Environment switcher**, with the clusters of the selected environment next to it. Keys `1` to
   `9` switch environments. The environment is kept in the URL (`?env=`), so every view is a
   shareable link.
-- **Tabs:** To fix (with its count), Workloads, All vulnerabilities, Exceptions.
+- **Tabs:** To fix (with its count), Workloads, All vulnerabilities, Exceptions, Environments.
 - **Badges:** `DEMO` in demo mode; `No auth` when authentication is disabled; "N exceptions
   expiring soon" (links to Exceptions); the live stream status (Live, Connecting, Reconnecting,
-  Offline after 20 s without a connection); the signed-in user; `Read-only` for a user outside the
-  editor groups (no "Mark as not affected", no "Revoke"); **API tokens**, to let scripts and agents
-  [read the API](api.md) in your name; **Sign out** when paindash holds the session (`oidc`, `local`).
+  Offline after 20 s without a connection); the signed-in user; what they may do (see
+  [What you see depends on your role](#what-you-see-depends-on-your-role)); **API tokens**, to let
+  scripts and agents [read the API](api.md) in your name; **Sign out** when paindash holds the session
+  (`oidc`, `local`).
 - **CVE DB badge:** the age of the vulnerability database build in use. It turns into a warning when
   the database was built more than 2 days ago ("is the feed still published?") or has not been
   checked for 3 hours ("is the scanner stuck?"). The tooltip gives the build and check times.
+
+### What you see depends on your role
+
+Without an [access policy](configuration.md#access-policy), everyone who gets in reads everything, and
+the editor groups record exceptions. With one, the same pages show each person their part:
+
+| Badge | Role | What changes |
+|---|---|---|
+| none | `editor` of everything | nothing: the whole of paindash |
+| `Partial view` | any role, on a part of what runs | every list and number is the one of that part: the environments where you read nothing are not listed, zero means zero in what you read, and the history, recounted for your part, has no change markers ("Partial · since …") |
+| `Read-only` | `reader` or `fixer` | no "Mark as not affected", no "Revoke". A `reader` does not reserve fix tasks either |
+| `Numbers only` | `summary` | one tab, **Environments**: the tiles, the history and the environments side by side. No vulnerability, workload or image is named |
+
+An editor of some namespaces or workloads records exceptions for these: the form does not offer "All
+workloads", and **Revoke** only shows on the exceptions that are theirs to revoke.
+
+### Environments
+
+Every environment that you read, side by side: exploited vulnerabilities, critical ones with a fix,
+vulnerabilities by severity, affected workloads, internet-facing ones, images scanned and excepted
+findings. A row opens its environment. It is the whole of paindash for the role `summary`, made for
+those who follow the trend and not the work.
 
 ### Scope filters
 
@@ -439,7 +462,8 @@ environment".
 Every exception of every environment: vulnerability (links to the finding), package, scope,
 justification, statement, author, created, expires and state. Expiring ones come first and are
 highlighted, then active, expired and revoked ones. **Revoke** asks for confirmation; the finding
-comes back in the lists.
+comes back in the lists. With an [access policy](configuration.md#access-policy), the list holds the
+exceptions for all workloads and those for the namespaces and workloads that you can read.
 
 **Download OpenVEX** exports the active exceptions as one OpenVEX document, for auditors and for other
 scanners: `grype <image> --vex paindash.openvex.json` leaves out what you excepted here.
@@ -650,6 +674,7 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 | `paindash_inventory_skipped_containers` | `reason` (`no_digest`, `invalid`, `registry`) | running containers left out at the last sync: image ID without a manifest digest (an image loaded on the node), not an image reference, or a registry that is not in `PAINDASH_REGISTRY_ALLOW` |
 | `paindash_scans_on_hold` | | 1 while the scans wait for the vulnerability database or for a scanner that is away: nothing fails, and nothing is scanned |
 | `paindash_metrics_computed_timestamp_seconds` | | when the metrics above were computed |
+| `paindash_access_file_valid` | | 1 while the file of the [access policy](configuration.md#access-policy) is one; 0 when it is gone or invalid, and the previous policy stays in force. Absent without a policy file |
 | `paindash_stream_clients` | | browsers connected to the live stream |
 
 Plus the standard Go and process metrics.
@@ -673,6 +698,7 @@ Plus the standard Go and process metrics.
 | `PaindashScansOnHold` | warning | the scans have waited for their scanner, or for the vulnerability database, for 15 minutes: new images are not scanned |
 | `PaindashVulnDBStale` | warning | no new vulnerability database for two days: new CVEs are not matched |
 | `PaindashInventoryStale` | warning | nothing read for 15 minutes: deployments and removals are not seen |
+| `PaindashAccessPolicyInvalid` | warning | the file of the [access policy](configuration.md#access-policy) could not be read for 10 minutes: the previous policy stays in force, a change of it does not |
 | `PaindashAbsent` | warning | paindash is down, or not scraped: none of the others can fire |
 
 `prometheusRule.alertLabels` adds labels for your Alertmanager routes, `prometheusRule.disabled` leaves
@@ -709,8 +735,11 @@ internal: paths, parameters and payloads may change between releases.**
   scope `summary`, `findings`, `workloads`, `images` and `history`.
 - An environment neither configured nor in the inventory, or an unknown exposure, gets a 400.
 - Writes need `Content-Type: application/json`; cross-site requests are refused; the author is the
-  signed-in user, who must be in an editor group when `PAINDASH_EDITOR_GROUPS` is set (403
-  otherwise).
+  signed-in user, who must be an editor of what the exception names (403 otherwise): in an editor
+  group when `PAINDASH_EDITOR_GROUPS` is set, or by a binding of the
+  [access policy](configuration.md#access-policy).
+- With an access policy, every answer holds what the caller reads, and `access` in `/api/meta` tells
+  what they may do; the rules are those of [`/api/v1`](api.md#endpoints).
 
 Recording an exception:
 

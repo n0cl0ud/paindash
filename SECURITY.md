@@ -42,14 +42,24 @@ The latest release.
   rate-limited sign-in), with encrypted session cookies for the last two; editor groups limit who
   records exceptions. `PAINDASH_AUTH=disabled` is for local use or a trusted authenticating proxy
   only.
+- **Access.** Without a policy, whoever gets in reads everything. With one
+  ([access policy](docs/configuration.md#access-policy)), each group has a role on the environments,
+  clusters, namespaces and workloads that its bindings name, and the server serves each caller what
+  they read: what they do not read is answered as what does not exist, in the UI, the API and the live
+  stream. Nobody gets in without a binding, an invalid policy never opens anything (paindash does not
+  start; at a reload the previous one stays), and a change applies to the next request. It is not a
+  boundary for `/metrics` nor for the database, which have everything.
 - **Sessions.** Signing out ends a session at once. A local account that is removed or changed loses its
   sessions within seconds; someone removed from an OpenID Connect provider stays in until the session
   expires (`PAINDASH_SESSION_TTL`, 1 hour by default). Whoever has the key that seals the sessions can
   make one for anybody: it is in the database, and its backups, unless `PAINDASH_SESSION_KEY_FILE` gives
   another.
 - **API tokens.** Shown once, stored as a SHA-256 hash, 90 days at most. They only read `/api/v1/`, and
-  can claim a fix task if their owner allows it: no token can record an exception. Those of a local account end with it; with OpenID Connect or Pomerium,
-  revoke the ones of someone who leaves (`paindash token revoke <user>`).
+  can claim a fix task if their owner gives them the role for it: no token can record an exception. A
+  role and a scope chosen when a token is made only take away from what its owner may. Those of a local
+  account end with it. With OpenID Connect or Pomerium, a token has the groups that were last read for
+  its owner, and sleeps when that was more than seven days ago; revoke the ones of someone who leaves
+  without waiting for it (`paindash token revoke <user>`, or the grant `tokens:admin` in the UI).
 - **paindash-agent** runs on a user's computer with such a token, kept in a file that only they can read.
   It sends it to that paindash only, over https, and never prints it.
 - **Internal port.** `/metrics`, `/healthz` and `/readyz` are served on port 9090 without
@@ -78,6 +88,7 @@ What paindash reads is written by others. What each of them could try, and what 
 | **Whoever reads the database or a backup** | list what you run and its vulnerabilities; make a session for anyone if the key is in it | `PAINDASH_SESSION_KEY_FILE`. API tokens are only there as hashes, useless by themselves |
 | **Whoever listens between paindash and its scanner, or stands there**: a pod with raw sockets on a bridged network, a node, the network itself | read their token and the SBOMs, ask the scanner in the place of paindash, answer paindash in the place of the scanner | TLS 1.3 between the two, with a certificate that both derive from their token: paindash trusts no other one, says nothing before, and the token itself is never sent. **Not covered:** whoever also reads that Secret, and a token that is not random: the certificate, shown to whoever reaches the port, lets a guess be checked |
 | **Whoever reads the Secret of that token**: rights on the namespace or a pod created there, the node of one of the two pods, a backup, the values of the release when the token is in them | make the scanner pull an image with the registry credentials and read its SBOM, and answer paindash in its place | it opens nothing of paindash, of its database nor of the cluster. `PAINDASH_REGISTRY_ALLOW`, registry credentials that only read, and a new token in the Secret: both pods read it again, without a restart |
+| **Somebody who reads a part of what runs**, by the access policy | learn about the rest | each answer is made from the part that they read, and the same request is answered the same whatever the others run (a test compares the answers, to the byte); what they ask about by its name, an environment, a workload, a task, an exception, is unknown to them when it is not theirs. **Not covered:** the live stream tells them that something changed in an environment that they read a part of, and when, not what; and the vulnerability database, the same for all, tells nothing of who runs what |
 | **Another pod of the cluster** | reach port 9090, port 8080 without the proxy, or the port of the scanner | the chart's NetworkPolicy; port 8080 checks who is asking in every mode but `disabled`; the scanner scans for who holds its token, and for nobody else |
 
 ## Verifying a release

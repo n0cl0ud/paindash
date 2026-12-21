@@ -33,17 +33,29 @@ On a computer where [`paindash-agent`](fixing.md#paindash-agent) is signed in, a
 of its own: `paindash-agent api 'summary?env=prod'` prints the same answer
 ([from a script](fixing.md#from-a-script)).
 
-Make one in the UI, under **API tokens**: a name, and a lifetime of 90 days at most. It is shown once;
-paindash only keeps its SHA-256 hash. Each user has at most 20.
+Make one in the UI, under **API tokens**: a name, a lifetime of 90 days at most, what it does and, if
+you want, what it is limited to. It is shown once; paindash only keeps its SHA-256 hash. Each user has
+at most 20. With an [access policy](configuration.md#access-policy), making one takes the grant
+`tokens:create`.
 
 - **A token only reads `/api/v1/`**, whatever its owner may do: it can neither record an exception nor
-  make another token. Anything else is a 403. If its owner allows it ("May reserve fix tasks"), it can
-  also [claim fix tasks](#claims).
-- **It has the groups its owner had** when it was made, checked against `PAINDASH_ALLOWED_GROUPS` at each
-  use. With `local` accounts, it follows the account: once this one is removed, locked or given a new
-  password, its tokens stop. With `oidc` and `pomerium`, paindash does not learn that someone left:
-  revoke their tokens.
-- **Revoke** yours in the UI. Those who run paindash can revoke anyone's, by its id or by the name of
+  make another token. Anything else is a 403.
+- **It has a role**, the most that it does: `summary` (the numbers: `meta` and `summary`), `reader`
+  (all of `/api/v1/` that reads, the default) or `fixer` (it also [claims fix tasks](#claims): "Reads
+  and reserves" in the UI). Never `editor`, and never more than its owner: a role above theirs is
+  refused when the token is made.
+- **It can be limited** to environments, clusters, namespaces and workloads (`namespace/name`), by
+  names with `*` for any run of characters. A limit only takes away: on each workload, the token does
+  what its owner may there now, capped by its role, and nothing where its scope does not reach.
+- **It follows its owner.** With `local` accounts, its groups are those of the accounts file at each
+  use, and once the account is removed, locked or given a new password, its tokens stop. With `oidc`
+  and `pomerium`, it has the groups that paindash last read for its owner (at each sign-in with
+  `oidc`, along their requests with `pomerium`), not those of the day it was made: somebody who
+  leaves a group takes their tokens along. When nobody read these groups for
+  `PAINDASH_TOKEN_GROUPS_MAX_AGE` (7 days), the token sleeps: a 401 that says so, until its owner
+  signs in again. paindash still does not learn that someone left the company: revoke their tokens.
+- **Revoke** yours in the UI. Somebody with the grant `tokens:admin` lists and revokes those of everyone
+  there ("Tokens of everyone"). Those who run paindash can too, by the id of a token or by the name of
   the user:
 
   ```sh
@@ -64,7 +76,7 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 
 | Path | Answer | Parameters |
 |---|---|---|
-| `/api/v1/meta` | environments and their clusters, promotion chain, GitOps repository, age of the vulnerability database and of the inventory, who is asking | |
+| `/api/v1/meta` | environments and their clusters, promotion chain, GitOps repository, age of the vulnerability database and of the inventory, who is asking and their `access` | |
 | `/api/v1/summary` | the numbers of an environment | `env`, scope filters |
 | `/api/v1/findings` | `items`, most urgent first, and `total` | `env`, scope filters, `severity=Critical,High`, `kev=1`, `fixable=1`, `q=` (vulnerability, package, workload or image), `include=suspect,excepted,not-linked`, `limit` (100, at most 5000) |
 | `/api/v1/workloads/{cluster}/{namespace}/{kind}/{name}` | one running workload: containers, where their images come from, findings | |
@@ -75,6 +87,18 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 | `POST /api/v1/fix-tasks/{id}/claim`, `…/release` | reserve a task, or give it back: [claims](#claims) | |
 
 404 means that it is not there anymore: the workload stopped, the task has nothing left to fix.
+
+With an [access policy](configuration.md#access-policy), an answer holds what the caller reads, and
+nothing tells that there is more:
+
+- `access` in `/api/v1/meta` is `{"role", "restricted", "tokens", "tokensAdmin", "exceptions"}`: the
+  highest role of the caller, and `restricted` when a part of what runs is out of its reach. Every
+  number and list is then the one of the rest: zero means zero in what the caller reads.
+- What exists and that the caller does not read is answered as what does not exist: 404 for a
+  workload, a task or a repository, 400 for an environment.
+- A 403 is a role that is missing. `summary` reads `meta` and `summary`, where the scope filters only
+  count what the caller reads as a `reader`; everything else takes `reader`; claims take `fixer` on
+  every workload of the task.
 
 ## Fix tasks
 
@@ -156,8 +180,8 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' -d '{}' "$PAINDASH_URL/
 - **Call it again** to keep it, or with `{"pullRequest": "https://github.com/acme/checkout/pull/12"}`, on the
   repository of the task, once it is open: `state` becomes `pr_open`.
 - **It ends by itself:** after a day, or two weeks with a pull request, and as soon as the images that it was
-  made for no longer run, which is when the work is really done. `…/release` ends it before; editors can
-  release anybody's.
+  made for no longer run, which is when the work is really done. `…/release` ends it before; the editors
+  of the workloads of a task can release anybody's.
 - **It hides nothing.** The vulnerabilities stay in every list and count until they are gone.
 
 Each task has its `claim`, `null` when nobody has it. The same pull request has the same claim in both

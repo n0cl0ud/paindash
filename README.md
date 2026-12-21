@@ -180,6 +180,7 @@ auth:
     clientId: paindash                 # redirect URI: <publicUrl>/auth/callback
     existingSecret: paindash-oidc      # key "client-secret"
   editorGroups: [security]             # may record exceptions; the others read
+  # or auth.access.bindings: teams that read their namespaces, a direction that reads the numbers
 ```
 
 **3. Install the chart** published with each release, signed, which pulls the image by digest:

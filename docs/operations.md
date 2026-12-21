@@ -19,6 +19,7 @@ Commands assume the namespace and the release are both named `paindash`.
 | `paindash_vulndb_built_timestamp_seconds` | less than two days old |
 | `paindash_images{status="failed"}` | 0: a failed image is a blind spot |
 | `paindash_scans_on_hold` | 0: the scans wait for nothing |
+| `paindash_access_file_valid` | 1, with an [access policy](configuration.md#access-policy): the file is one |
 
 ```sh
 kubectl -n paindash port-forward svc/paindash-metrics 9090 &
@@ -27,7 +28,7 @@ curl -s localhost:9090/metrics | grep '^paindash_' | grep -v workload
 kubectl -n paindash logs deploy/paindash | grep -E '"level":"(WARN|ERROR)"'
 ```
 
-[Alerting rules](guide.md#prometheus-metrics) come with the chart and cover the last three. Logs are JSON, one line per event;
+[Alerting rules](guide.md#prometheus-metrics) come with the chart and cover the last four. Logs are JSON, one line per event;
 `PAINDASH_LOG_LEVEL=debug` (through `extraEnv`) says more.
 
 ## Restarting
@@ -185,7 +186,43 @@ The session ended and the page could not renew it by itself. Reload. If it comes
 ### Someone left, or a token leaked
 
 [Who loses access, and when](../deploy/README.md#sessions). Revoke their API tokens:
-`kubectl -n paindash exec deploy/paindash -- paindash token revoke alice@example.com`.
+`kubectl -n paindash exec deploy/paindash -- paindash token revoke alice@example.com`, or in the UI
+with the grant `tokens:admin` (**API tokens**, "Tokens of everyone").
+
+With `oidc` and `pomerium`, a token has the groups that were last read for its owner, and sleeps
+when that was more than `PAINDASH_TOKEN_GROUPS_MAX_AGE` ago (7 days): somebody who is gone from the
+identity provider cannot wake theirs up. Do not wait for it: revoke.
+
+### "This API token sleeps"
+
+A 401 with that message: the token is valid, and nobody read the groups of its owner for more than
+`PAINDASH_TOKEN_GROUPS_MAX_AGE` (7 days), so paindash does not know what they may read anymore. Its
+owner signs in to paindash (`oidc`), or opens it (`pomerium`), and the token works again. For a script
+that runs longer than its owner comes by, raise the setting; `local` accounts are not concerned.
+
+### Somebody does not see what they should
+
+```sh
+kubectl -n paindash exec deploy/paindash -- paindash access explain /etc/paindash/access/access.json team-pay prod prod-1 pay/api
+```
+
+tells what the members of these groups may do, which bindings say so, and their role on that workload.
+Their groups are in the tooltip of their name, in the top bar, and the bindings that apply are logged at
+each sign-in (`"msg":"signed in"`). With `oidc`, groups are read at sign-in: a new group shows after the
+session ends (`PAINDASH_SESSION_TTL`), or after signing out and in.
+
+### The access policy is not read
+
+`PaindashAccessPolicyInvalid`, or `paindash_access_file_valid` at 0: the file changed and is no policy
+anymore. Nothing opened: the policy of before the change is still in force, and so is not the change.
+The log says why at each look (`"access policy not read again"`), and so does:
+
+```sh
+kubectl -n paindash exec deploy/paindash -- paindash access check /etc/paindash/access/access.json
+```
+
+Fix the file (`auth.access.bindings`, or your ConfigMap): paindash reads it again by itself. A restart
+with an invalid file does not start, which is said in the log of the pod.
 
 ### No exposure badges
 
