@@ -235,7 +235,7 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 	m.Access = accessInfo(a)
 	if u := auth.UserFrom(r.Context()); u != nil {
 		who := *u
-		who.CanEdit = a.Max() >= access.Editor // of something: each exception tells whether it is theirs
+		who.CanEdit = a.Excepts() != "" // for something: each exception tells whether it is theirs
 		m.User = &who
 	}
 	m.VulnDB.BuiltAt = stateTime(ds, store.StateVulnDBBuilt)

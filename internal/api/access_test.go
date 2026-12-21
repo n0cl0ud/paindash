@@ -400,6 +400,26 @@ func TestAccessNonInterference(t *testing.T) {
 			t.Errorf("the team revokes the exception %d of the others: %d %s", id, code, body)
 		}
 	}
+	// The exceptions that it reads tell whether they are its own to revoke.
+	_, body := x.call(http.MethodGet, "/api/exceptions", "")
+	var excs struct {
+		Items []struct {
+			ID       int64
+			Editable bool
+		}
+	}
+	x.must(json.Unmarshal([]byte(body), &excs))
+	if len(excs.Items) != 1 || excs.Items[0].ID != everywhere.ID || excs.Items[0].Editable {
+		t.Errorf("the team lists %s", body)
+	}
+	for groups, want := range map[string]string{"team-pay": `"canEdit":true`, "pay-prod": `"canEdit":false`, "sec": `"canEdit":true`, "cto": `"canEdit":false`} {
+		x.as(groups)
+		reach := map[string]string{"team-pay": "some", "sec": "all"}[groups]
+		if _, body := x.call(http.MethodGet, "/api/meta", ""); !strings.Contains(body, want) || !strings.Contains(body, `"exceptions":"`+reach+`"`) {
+			t.Errorf("the meta of %s: %s", groups, body)
+		}
+	}
+	x.as("team-pay")
 	// What it reads and may not change: told so.
 	if code, body := x.call(http.MethodPost, fmt.Sprintf("/api/exceptions/%d/revoke", everywhere.ID), `{}`); code != http.StatusForbidden || !strings.Contains(body, "editor on everything") {
 		t.Errorf("the team revokes the exception for all workloads: %d %s", code, body)

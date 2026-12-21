@@ -280,7 +280,7 @@ type User struct {
 	Email   string   `json:"email"`
 	Subject string   `json:"-"`
 	Groups  []string `json:"groups"`
-	// CanEdit: may record and revoke exceptions (PAINDASH_EDITOR_GROUPS).
+	// CanEdit: may record and revoke exceptions, for something at least.
 	CanEdit bool `json:"canEdit"`
 	// Token: a script or an agent, with the API token of that user named
 	// TokenName. TokenRole is the most that it does, TokenScope what it is
@@ -372,6 +372,9 @@ type AccessInfo struct {
 	Role       string `json:"role"` // the highest it has somewhere: none, summary, reader, fixer, editor
 	Restricted bool   `json:"restricted"`
 	Tokens     bool   `json:"tokens"` // may make API tokens
+	// Exceptions tells how far the exceptions it records may reach: "all"
+	// workloads, "some" namespaces or workloads, "" when it records none.
+	Exceptions string `json:"exceptions"`
 }
 
 type ImageCounts struct {

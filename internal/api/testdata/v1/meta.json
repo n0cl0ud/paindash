@@ -42,6 +42,7 @@
   "access": {
     "role": "editor",
     "restricted": false,
-    "tokens": true
+    "tokens": true,
+    "exceptions": "all"
   }
 }

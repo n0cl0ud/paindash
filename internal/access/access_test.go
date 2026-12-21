@@ -204,6 +204,15 @@ func TestMayExcept(t *testing.T) {
 	if by, ok := Open().MayExcept("", ""); !ok || by == "" {
 		t.Error("without authentication, nobody records exceptions")
 	}
+	// How far its exceptions reach, for the form that records them.
+	for groups, want := range map[string]string{"sec": "all", "team-pay": "some", "api-owner": "some", "pay-prod": "", "shop-fix": "", "cto": "", "nobody": "", "pay-prod,team-pay": "some", "cto,sec": "all"} {
+		if got := p.For(strings.Split(groups, ","), nil).Excepts(); got != want {
+			t.Errorf("the exceptions of %s reach %q, want %q", groups, got, want)
+		}
+	}
+	if got := p.For([]string{"sec"}, &Restriction{Level: Fixer}).Excepts() + Open().Excepts() + (Access{}).Excepts(); got != "all" {
+		t.Errorf("a token, no authentication, nobody: %q", got)
+	}
 }
 
 // Which exceptions somebody reads: the ones for everything, and the ones that

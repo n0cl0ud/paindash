@@ -26,10 +26,16 @@ func (s *Server) exceptions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	a, items := callerOf(r).access, []model.Exception{}
+	// Editable: the caller may revoke it, or record it again.
+	type item struct {
+		model.Exception
+		Editable bool `json:"editable"`
+	}
+	a, items := callerOf(r).access, []item{}
 	for _, e := range all {
 		if a.Sees(e) {
-			items = append(items, e)
+			_, editable := a.MayExcept(e.Namespace, e.Workload)
+			items = append(items, item{e, editable})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

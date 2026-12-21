@@ -159,7 +159,7 @@ func (s *Server) promotion(a access.Access) []string {
 // accessInfo tells a caller what its access is, in the words of a policy: a
 // partial view must say that it is one.
 func accessInfo(a access.Access) model.AccessInfo {
-	return model.AccessInfo{Role: a.Max().String(), Restricted: a.Restricted(), Tokens: a.Grants(access.TokensCreate)}
+	return model.AccessInfo{Role: a.Max().String(), Restricted: a.Restricted(), Tokens: a.Grants(access.TokensCreate), Exceptions: a.Excepts()}
 }
 
 // readsEvent tells whether an access may read an event: by what the event is

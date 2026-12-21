@@ -263,6 +263,18 @@ func (a Access) MayExcept(namespace, workload string) (by string, ok bool) {
 	return "", false
 }
 
+// Excepts tells how far the exceptions that the access records may reach:
+// "all" workloads, "some" namespaces or workloads, or "" when it records none.
+func (a Access) Excepts() string {
+	if _, ok := a.MayExcept("", ""); ok {
+		return "all"
+	}
+	if a.token == nil && slices.ContainsFunc(a.bindings, func(b *binding) bool { return b.level >= Editor && len(b.Envs)+len(b.Clusters) == 0 }) {
+		return "some"
+	}
+	return ""
+}
+
 // Sees tells whether an exception is one that the access may read: the ones
 // for everything, and the ones for a namespace or a workload that one of its
 // bindings can select as a reader, whatever runs today. An exception that
