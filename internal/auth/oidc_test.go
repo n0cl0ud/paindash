@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/n0cl0ud/paindash/internal/access"
 )
 
 // fakeIdP is an OpenID Connect provider: discovery, JWKS, and a token
@@ -359,8 +361,46 @@ func TestOIDCLastGroupLeft(t *testing.T) {
 	if got, asleep, err := tokens.user(ctx, token); got != nil || asleep || err != nil {
 		t.Errorf("the token of somebody who is refused: %+v, asleep %t, %v", got, asleep, err)
 	}
-	// The session of before lasts until it expires, and does not undo it.
-	if b.user(t); len(table.seen) != 1 || len(table.seen[u.Subject].Groups) != 0 {
-		t.Errorf("noted: %+v", table.seen)
+	// The session of before lasts until it expires, and does not undo it: its
+	// reading is the older one, and nothing is written for it.
+	writes := table.writes
+	if b.user(t); len(table.seen) != 1 || len(table.seen[u.Subject].Groups) != 0 || table.writes != writes {
+		t.Errorf("noted: %+v, after %d writes", table.seen, table.writes-writes)
+	}
+}
+
+// Refused, then let in once the policy gives their group a role, without
+// waiting: their groups are noted then, and the token they make works.
+func TestOIDCRefusedThenLetIn(t *testing.T) {
+	f := newFakeIdP(t)
+	table := newTable(time.Now)
+	parse := func(bindings string) *access.Policy {
+		t.Helper()
+		p, _, err := access.Parse([]byte(`{"version": 1, "bindings": [` + bindings + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Their group is named by the policy, for a grant: it does not let them in.
+	source := access.NewSource(parse(`{"name": "security", "groups": ["sec"], "role": "editor"}, {"name": "tokens", "groups": ["staff"], "grant": ["tokens:create"]}`))
+	policy := Policy{Access: source, Principals: NewPrincipals(table, testLog)}
+	a, b := oidcSite(t, f, policy, "")
+	f.set(map[string]any{"email": "eve@example.com", "email_verified": true, "groups": []string{"staff"}})
+	if res := f.login(t, b, "/"); res.StatusCode != http.StatusForbidden || len(table.seen) != 0 {
+		t.Fatalf("a grant alone: %d, noted %+v", res.StatusCode, table.seen)
+	}
+	source.Set(parse(`{"name": "security", "groups": ["sec"], "role": "editor"}, {"name": "staff", "groups": ["staff"], "role": "reader"}, {"name": "tokens", "groups": ["staff"], "grant": ["tokens:create"]}`))
+	b = newBrowser(a.Middleware(echo), site)
+	f.login(t, b, "/")
+	u := b.user(t)
+	if u == nil {
+		t.Fatal("not let in with a role")
+	}
+	u.Subject = opened(t, a, b).Subject
+	tokens := NewTokens(table, "oidc", policy, nil, testLog)
+	token, _, err := tokens.Create(context.Background(), *u, TokenRequest{Name: "ci", Days: 1})
+	if got, asleep, _ := tokens.user(context.Background(), token); err != nil || got == nil || asleep || strings.Join(table.seen[u.Subject].Groups, ",") != "staff" {
+		t.Errorf("the token of somebody who was refused a moment before: %+v, asleep %t, %v, noted %+v", got, asleep, err, table.seen)
 	}
 }

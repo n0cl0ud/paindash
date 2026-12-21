@@ -178,16 +178,17 @@ func (a *Sessions) current(r *http.Request) *model.User {
 // signIn opens the session of an authenticated user and goes back to rd.
 func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd string) {
 	now := a.now()
+	allowed := a.policy.allows(s.Groups) // once: the policy can change between two looks
 	if a.oidc != nil {
 		// Also when the sign-in is refused: somebody who left their last group
 		// takes their API tokens along.
 		note := a.policy.Principals.Seen
-		if !a.policy.allows(s.Groups) {
+		if !allowed {
 			note = a.policy.Principals.Refused
 		}
 		note(r.Context(), s.Subject, a.policy.relevant(s.Groups), time.Unix(now.Unix(), 0))
 	}
-	if !a.policy.allows(s.Groups) {
+	if !allowed {
 		a.log.Warn("sign-in refused: in none of the allowed groups", "user", s.Email)
 		a.render(w, http.StatusForbidden, page{Title: "Access denied", Message: "Your account is not allowed in paindash. Ask an administrator to add you to an allowed group."})
 		return

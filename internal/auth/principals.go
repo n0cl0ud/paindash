@@ -34,8 +34,9 @@ type Principals struct {
 }
 
 type reading struct {
-	at     time.Time
-	groups string
+	at      time.Time
+	groups  string
+	refused bool // noted by Refused: maybe nothing was written
 }
 
 // maxReadings bounds what is remembered of the writes: past it, everything is
@@ -50,31 +51,26 @@ func NewPrincipals(store PrincipalStore, log *slog.Logger) *Principals {
 // once a minute for the same groups, and never for an older reading than the
 // last one: a second session of the same user does not undo the first.
 func (p *Principals) Seen(ctx context.Context, subject string, groups []string, at time.Time) {
-	p.note(ctx, subject, groups, at, p.storeSee)
+	p.note(ctx, subject, groups, at, false)
 }
 
 // Refused notes the groups of somebody who is not let in, if they were once:
 // their API tokens learn it. Who never got in leaves no trace.
 func (p *Principals) Refused(ctx context.Context, subject string, groups []string, at time.Time) {
-	p.note(ctx, subject, groups, at, p.storeUpdate)
+	p.note(ctx, subject, groups, at, true)
 }
 
-func (p *Principals) storeSee(ctx context.Context, subject string, groups []string, at time.Time) error {
-	return p.store.SeePrincipal(ctx, subject, groups, at)
-}
-
-func (p *Principals) storeUpdate(ctx context.Context, subject string, groups []string, at time.Time) error {
-	return p.store.UpdatePrincipal(ctx, subject, groups, at)
-}
-
-func (p *Principals) note(ctx context.Context, subject string, groups []string, at time.Time, write func(context.Context, string, []string, time.Time) error) {
+func (p *Principals) note(ctx context.Context, subject string, groups []string, at time.Time, refused bool) {
 	if p == nil || subject == "" {
 		return
 	}
-	now := reading{at, strings.Join(groups, "\x00")}
+	now := reading{at, strings.Join(groups, "\x00"), refused}
 	p.mu.Lock()
 	was, known := p.last[subject]
-	if known && (!at.After(was.at) || was.groups == now.groups && at.Sub(was.at) < time.Minute) {
+	// A refusal may have written nothing, for somebody who was never let in: the
+	// first time they are, with the same groups a moment later, is to write.
+	entered := was.refused && !refused
+	if known && (at.Before(was.at) || !entered && (!at.After(was.at) || was.groups == now.groups && at.Sub(was.at) < time.Minute)) {
 		p.mu.Unlock()
 		return
 	}
@@ -86,6 +82,10 @@ func (p *Principals) note(ctx context.Context, subject string, groups []string, 
 	// The request of the user is served whatever happens to the note.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
+	write := p.store.SeePrincipal
+	if refused {
+		write = p.store.UpdatePrincipal
+	}
 	if err := write(ctx, subject, groups, at); err != nil {
 		p.log.Warn("the groups of a user were not noted: their API tokens keep the ones of before", "err", err)
 		p.mu.Lock()

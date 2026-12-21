@@ -460,6 +460,36 @@ func TestPrincipals(t *testing.T) {
 	if p.Seen(ctx, "alice", []string{"c"}, at.Add(2*time.Minute)); table.writes != 6 || table.seen["alice"].Groups[0] != "c" {
 		t.Errorf("after a failure: %d writes, %v kept", table.writes, table.seen["alice"].Groups)
 	}
+	// Refused before they ever got in: nothing is written. Let in a moment later,
+	// with the same groups: noted, once, and a refusal of before does not undo it.
+	p.Refused(ctx, "carol", []string{"a"}, at)
+	if _, there := table.seen["carol"]; there {
+		t.Errorf("somebody who never got in is noted: %+v", table.seen["carol"])
+	}
+	for i, tc := range []struct {
+		refused bool
+		after   time.Duration
+		kept    string
+	}{
+		{false, 0, "a"},                // at the same instant
+		{false, 0, "a"},                // again: the same reading
+		{true, -time.Second, "a"},      // an older refusal
+		{true, 10 * time.Second, "a"},  // refused with the same groups: the policy changed, they did not
+		{false, 20 * time.Second, "a"}, // and let in again, within the minute: they are there already
+		{true, 30 * time.Second, "b"},  // out of the group: said to their tokens
+	} {
+		writes := table.writes
+		note := p.Seen
+		if tc.refused {
+			note = p.Refused
+		}
+		note(ctx, "carol", []string{map[bool]string{false: "a", true: tc.kept}[tc.refused]}, at.Add(tc.after))
+		written := table.writes != writes
+		if got := strings.Join(table.seen["carol"].Groups, ","); got != tc.kept || written != (i == 0 || i == 5) {
+			t.Errorf("carol, step %d: %q kept (written: %t), want %q", i, got, written, tc.kept)
+		}
+	}
 	var none *Principals
 	none.Seen(ctx, "alice", nil, at) // local accounts: nothing to note
+	none.Refused(ctx, "alice", nil, at)
 }
