@@ -790,7 +790,7 @@ func TestAccessTokens(t *testing.T) {
 	type v1Meta struct {
 		Envs   []model.EnvInfo
 		User   string
-		Access model.AccessInfo
+		Access v1Access
 	}
 	meta := func() (m v1Meta) {
 		t.Helper()
@@ -817,7 +817,7 @@ func TestAccessTokens(t *testing.T) {
 	if x.bearer = limited; answers() != asPayProd {
 		t.Errorf("a token of security limited to pay in prod reads\n%s\nand the readers of pay in prod\n%s", answers(), asPayProd)
 	}
-	if m := meta(); m.Access.Role != "reader" || !m.Access.Restricted || m.Access.Tokens || len(m.Envs) != 1 || m.Envs[0].Name != "prod" || m.User != "sec@example.com" {
+	if m := meta(); m.Access != (v1Access{"reader", true}) || len(m.Envs) != 1 || m.Envs[0].Name != "prod" || m.User != "sec@example.com" {
 		t.Errorf("its meta: %+v, envs %+v", m.Access, m.Envs)
 	}
 	// Without a scope: all that its owner reads, and nothing that its owner writes.
@@ -826,7 +826,7 @@ func TestAccessTokens(t *testing.T) {
 	if x.bearer = whole; answers() != asSecurity {
 		t.Error("a token of security without a scope does not read what security reads")
 	}
-	if m := meta(); m.Access.Role != "reader" || m.Access.Restricted || m.Access.Tokens {
+	if m := meta(); m.Access != (v1Access{"reader", false}) {
 		t.Errorf("its meta: %+v", m.Access)
 	}
 	for _, write := range []string{"/api/exceptions", "/api/tokens", "/api/exceptions/1/revoke"} {

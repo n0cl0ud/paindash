@@ -35,9 +35,15 @@ type v1Meta struct {
 	Inventory struct {
 		LastSyncAt *time.Time `json:"lastSyncAt"`
 	} `json:"inventory"`
-	User string `json:"user"` // who is asking, "" without authentication
-	// Access: what the one who asks may read. Restricted: only a part of what runs.
-	Access model.AccessInfo `json:"access"`
+	User   string   `json:"user"` // who is asking, "" without authentication
+	Access v1Access `json:"access"`
+}
+
+// v1Access is what the one who asks may read: Role is the highest they have
+// somewhere, and Restricted tells that a part of what runs is out of their reach.
+type v1Access struct {
+	Role       string `json:"role"`
+	Restricted bool   `json:"restricted"`
 }
 
 type v1Summary struct {
@@ -131,7 +137,7 @@ func (s *Server) v1Meta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := callerOf(r).access
-	m := v1Meta{Envs: s.envInfos(ds, a), Promotion: s.promotion(a), GitOpsRepo: s.GitOpsRepo, Access: accessInfo(a)}
+	m := v1Meta{Envs: s.envInfos(ds, a), Promotion: s.promotion(a), GitOpsRepo: s.GitOpsRepo, Access: v1Access{Role: a.Max().String(), Restricted: a.Restricted()}}
 	m.VulnDB.BuiltAt, m.VulnDB.CheckedAt = stateTime(ds, store.StateVulnDBBuilt), stateTime(ds, store.StateVulnDBChecked)
 	if t, err := s.Store.StateTime(r.Context(), store.StateInventorySync); err == nil && !t.IsZero() {
 		m.Inventory.LastSyncAt = &t

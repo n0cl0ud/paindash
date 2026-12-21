@@ -66,6 +66,9 @@ at most 20. With an [access policy](configuration.md#access-policy), making one 
   kubectl -n paindash exec deploy/paindash -- paindash token revoke alice@example.com
   ```
 
+  From the pod, as here: they migrate the database, as at startup, so not with a newer version than the
+  one that runs.
+
 - A wrong, expired or revoked token is a 401, even next to a valid session cookie. So is a token made
   with another `PAINDASH_AUTH`.
 
@@ -94,9 +97,9 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 With an [access policy](configuration.md#access-policy), an answer holds what the caller reads, and
 nothing tells that there is more:
 
-- `access` in `/api/v1/meta` is `{"role", "restricted", "tokens", "tokensAdmin", "exceptions"}`: the
-  highest role of the caller, and `restricted` when a part of what runs is out of its reach. Every
-  number and list is then the one of the rest: zero means zero in what the caller reads.
+- `access` in `/api/v1/meta` is `{"role", "restricted"}`: the highest role of the caller, and whether a
+  part of what runs is out of its reach. Every number and list is then the one of the rest: zero means
+  zero in what the caller reads.
 - What exists and that the caller does not read is answered as what does not exist: 404 for a
   workload, a task or a repository, 400 for an environment.
 - A 403 is a role that is missing. `summary` reads `meta` and `summary`, where the scope filters only

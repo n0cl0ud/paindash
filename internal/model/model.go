@@ -293,8 +293,8 @@ type User struct {
 }
 
 // TokenScope names what an API token is limited to, among what its owner
-// reads: with the patterns of the access policy, a literal or one that ends
-// with *. A dimension that is left out limits nothing.
+// reads, with the patterns of the access policy: a name, or one with * for any
+// run of characters. A dimension that is left out limits nothing.
 type TokenScope struct {
 	Envs       []string `json:"envs,omitempty"`
 	Clusters   []string `json:"clusters,omitempty"`
