@@ -231,7 +231,11 @@ func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 	a := callerOf(r).access
 	m.Envs = s.envInfos(ds, a)
 	m.Access = accessInfo(a)
-	m.User = auth.UserFrom(r.Context())
+	if u := auth.UserFrom(r.Context()); u != nil {
+		who := *u
+		who.CanEdit = a.Max() >= access.Editor // of something: each exception tells whether it is theirs
+		m.User = &who
+	}
 	m.VulnDB.BuiltAt = stateTime(ds, store.StateVulnDBBuilt)
 	m.VulnDB.CheckedAt = stateTime(ds, store.StateVulnDBChecked)
 	m.Inventory.Source = s.Source

@@ -35,7 +35,7 @@ func TestStreamEndsWithSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Auth = sessions.Middleware
+	s.Auth, s.Policy = sessions.Middleware, auth.Policy{}.Policy
 	ts.Config.Handler = s.Handler()
 
 	jar, _ := cookiejar.New(nil)

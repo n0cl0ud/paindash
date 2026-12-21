@@ -193,6 +193,10 @@ func (s *Source) Policy() *Policy { return s.current.Load() }
 // Set puts another policy in force, for the requests that follow.
 func (s *Source) Set(p *Policy) { s.current.Store(p) }
 
+// Nobody is the policy that lets nobody in: what is in force when none was
+// given.
+func Nobody() *Policy { return &Policy{id: "nobody", named: map[string]bool{}} }
+
 // ID tells a policy from the next one.
 func (p *Policy) ID() string { return p.id }
 

@@ -120,7 +120,7 @@ func TestExceptionsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Auth = sessions.Middleware
+	srv.Auth, srv.Policy = sessions.Middleware, auth.Policy{Editors: []string{"sec"}}.Policy
 	ts.Config.Handler = srv.Handler()
 
 	client := func(name string) *http.Client {

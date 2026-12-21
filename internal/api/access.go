@@ -126,12 +126,12 @@ func (s *Server) accessOf(r *http.Request) access.Access {
 }
 
 // policy is the access policy in force: the one of the authentication, which
-// lets in the same people.
+// lets in the same people. An authentication without it grants nothing.
 func (s *Server) policy() *access.Policy {
 	if s.Policy != nil {
 		return s.Policy()
 	}
-	return access.FromGroups(nil, nil)
+	return access.Nobody()
 }
 
 // envs are the configured environments that an access can know of: the ones

@@ -229,7 +229,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	now := time.Now()
+	now := s.now()
 	var since time.Time
 	if days, _ := strconv.Atoi(r.URL.Query().Get("days")); days > 0 {
 		since = now.AddDate(0, 0, -days)

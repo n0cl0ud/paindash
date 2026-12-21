@@ -49,7 +49,7 @@ func TestTokensEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Auth, srv.Tokens = sessions.Middleware, auth.NewTokens(st, "local", policy, sessions, log)
+	srv.Auth, srv.Tokens, srv.Policy = sessions.Middleware, auth.NewTokens(st, "local", policy, sessions, log), policy.Policy
 	ts.Config.Handler = srv.Handler()
 
 	signedIn := func(name string) *http.Client {
@@ -199,7 +199,7 @@ func TestTokensNeverWrite(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &model.User{Email: "alice", Subject: "s|alice", CanEdit: true, Token: true})))
 		})
 	}
-	s.Auth, s.Tokens = withToken, auth.NewTokens(nil, "oidc", auth.Policy{}, nil, s.Log)
+	s.Auth, s.Tokens, s.Policy = withToken, auth.NewTokens(nil, "oidc", auth.Policy{}, nil, s.Log), auth.Policy{}.Policy
 	for _, path := range []string{"/api/exceptions", "/api/exceptions/1/revoke", "/api/tokens", "/api/tokens/1/revoke", "/api/tokens/authorize"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")

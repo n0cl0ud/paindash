@@ -202,7 +202,7 @@ func (s *Server) openVEX(w http.ResponseWriter, r *http.Request) {
 		}
 		return out
 	}
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	doc := map[string]any{
 		"@context":  "https://openvex.dev/ns/v0.2.0",
 		"@id":       "urn:paindash:vex:" + strconv.FormatInt(now.Unix(), 10),
@@ -309,8 +309,9 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request) (u model.User,
 	return u, false
 }
 
-// writeAllowed guards the exceptions: they are recorded by editors, or by
-// anyone when authentication is disabled.
+// writeAllowed guards the exceptions: they are recorded by somebody, from the
+// UI, or by anyone when authentication is disabled. Whether that somebody may
+// answer for a given exception is told by its access, for each of them.
 func (s *Server) writeAllowed(w http.ResponseWriter, r *http.Request) bool {
 	if !sameSiteJSON(w, r) {
 		return false
@@ -318,11 +319,7 @@ func (s *Server) writeAllowed(w http.ResponseWriter, r *http.Request) bool {
 	if s.Auth == nil {
 		return true
 	}
-	u, ok := s.identity(w, r)
-	if ok && !u.CanEdit {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "read-only: exceptions are recorded by the editor groups"})
-		return false
-	}
+	_, ok := s.identity(w, r)
 	return ok
 }
 
