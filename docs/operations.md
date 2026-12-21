@@ -222,7 +222,15 @@ kubectl -n paindash exec deploy/paindash -- paindash access check /etc/paindash/
 ```
 
 Fix the file (`auth.access.bindings`, or your ConfigMap): paindash reads it again by itself. A restart
-with an invalid file does not start, which is said in the log of the pod.
+with an invalid file does not start: with the chart, the pod stays in `Init`, and the log of its init
+container says why:
+
+```sh
+kubectl -n paindash logs deploy/paindash -c access-policy
+```
+
+When that log asks for `PAINDASH_DATABASE_URL`, the image is older than 0.9.0: it knows nothing of access
+policies, and would let everybody in. Look for `image.tag` or `image.digest` in your values.
 
 ### No exposure badges
 

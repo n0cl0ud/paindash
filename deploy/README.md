@@ -698,6 +698,10 @@ mounts one of yours instead, with `{"version": 1, "bindings": [...]}`. Check it 
 docker run --rm -v "$PWD:/policy:ro" ghcr.io/n0cl0ud/paindash access check /policy/access.json
 ```
 
+An init container checks the policy first, with the image that is about to run. A pod that stays in `Init`
+has a policy that is not valid, or an image older than 0.9.0, which knows nothing of policies and would let
+everybody in: `kubectl -n paindash logs deploy/paindash -c access-policy`.
+
 Moving from the two lists: the allowed groups become a binding with the role `fixer` and one with the
 grant `tokens:create` (`authenticated: true` in place of `groups` when the list was empty), the editor
 groups a binding with the role `editor`. Empty the two lists (`auth.editorGroups: []`): with
@@ -804,6 +808,11 @@ Known limits:
 helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.8.0 \
   -n paindash -f values.yaml
 ```
+
+Without the file at hand, `--reset-then-reuse-values` (Helm 3.14 or later) takes the values you gave the
+release, and the defaults of the new chart. Not `--reuse-values` from one version to another: it keeps
+the defaults of the chart of before, the digest of its image included, which the pods go on running. And if
+your values pin `image.digest` or `image.tag`, change them with the version.
 
 > [!WARNING]
 > The schema is migrated at startup, each migration in a transaction, and there are no down

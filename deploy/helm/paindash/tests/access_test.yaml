@@ -12,6 +12,8 @@ tests:
     template: deployment.yaml
   - notContains: {path: "spec.template.spec.volumes", any: true, content: {name: access}}
     template: deployment.yaml
+  - notExists: {path: spec.template.spec.initContainers}
+    template: deployment.yaml
 - it: renders with the values of a release of before, which have no access policy at all
   set:
     auth.access: null
@@ -22,6 +24,50 @@ tests:
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_ACCESS_FILE}}
     template: deployment.yaml
   - notContains: {path: "spec.template.spec.volumes", any: true, content: {name: access}}
+    template: deployment.yaml
+- it: refuses the digest of the image of a chart of before, that --reuse-values keeps
+  set:
+    auth.access: null
+    auth.tokenGroupsMaxAge: null
+    image.digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  asserts:
+  - failedTemplate: {errorPattern: "or with --reset-then-reuse-values"}
+    template: deployment.yaml
+- it: refuses the digest of 0.8.0 under the tag of this version, wherever it comes from
+  set:
+    auth.tokenGroupsMaxAge: 720h
+    image.digest: sha256:67678f2abc8a3471e16d79aeeb444a822314822b4af391f0134548687dd29ce3
+  asserts:
+  - failedTemplate: {errorPattern: "or pinned in your values"}
+    template: deployment.yaml
+- it: takes another digest, even when auth.access is left empty
+  set:
+    auth.access: null
+    image.digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  asserts:
+  - matchRegex: {path: "spec.template.spec.containers[0].image", pattern: "@sha256:11111111"}
+    template: deployment.yaml
+- it: checks the policy with the image that is about to run, which may be one that ignores it
+  set:
+    auth.access.bindings: [{name: security, groups: [sec], role: editor}]
+    image: {tag: 0.8.0, digest: sha256:67678f2abc8a3471e16d79aeeb444a822314822b4af391f0134548687dd29ce3}
+    resources: {limits: {memory: 1Gi}}
+  asserts:
+  - lengthEqual: {path: spec.template.spec.initContainers, count: 1}
+    template: deployment.yaml
+  - matchRegex: {path: "spec.template.spec.initContainers[0].image", pattern: ":0.8.0@sha256:67678f2a"}
+    template: deployment.yaml
+  - equal: {path: "spec.template.spec.initContainers[0].args", value: [access, check, /etc/paindash/access/access.json]}
+    template: deployment.yaml
+  - equal: {path: "spec.template.spec.initContainers[0].volumeMounts", value: [{name: access, mountPath: /etc/paindash/access, readOnly: true}]}
+    template: deployment.yaml
+  - equal: {path: "spec.template.spec.initContainers[0].resources.limits.memory", value: 1Gi}
+    template: deployment.yaml
+  - equal: {path: "spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem", value: true}
+    template: deployment.yaml
+  - equal: {path: "spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation", value: false}
+    template: deployment.yaml
+  - notExists: {path: "spec.template.spec.initContainers[0].env"}
     template: deployment.yaml
 - it: writes the bindings as the policy file, and mounts it as a directory
   set:

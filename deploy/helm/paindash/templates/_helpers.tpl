@@ -132,6 +132,13 @@ or an existing one. Empty without a policy.
 {{- end }}
 
 {{- define "paindash.validate" -}}
+{{- /* --reuse-values keeps the defaults of the chart of before, which know no setting of 0.9.0 and hold the digest of its image. */}}
+{{- $reused := not (or (hasKey .Values.auth "access") (hasKey .Values.auth "tokenGroupsMaxAge")) }}
+{{- /* The digest of 0.8.0 without its tag: kept that way too, or pinned in the values as the install guide shows. */}}
+{{- $pinned := and (not .Values.image.tag) (eq (toString .Values.image.digest) "sha256:67678f2abc8a3471e16d79aeeb444a822314822b4af391f0134548687dd29ce3") }}
+{{- if and .Values.image.digest (or $reused $pinned) }}
+{{- fail "image.digest is the one of a release before 0.9.0, kept by --reuse-values or pinned in your values: the pods would go on running that image. Upgrade with your values file (-f values.yaml) or with --reset-then-reuse-values, without image.digest or with the one of this release" }}
+{{- end }}
 {{- $pgEnv := false }}
 {{- $promEnv := false }}
 {{- $pomeriumEnv := false }}

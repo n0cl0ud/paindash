@@ -247,7 +247,9 @@ stays), filtering in the browser, a UI that edits the file (it lives with the de
 everything, per workload. The live stream tells whoever reads something of an environment that it
 changed, not what changed: somebody limited to a namespace sees that the rest moved. The history of
 a part of an environment is recounted from the history facts of that part, since the facts of the
-instance began. What stays, beside these: `SECURITY.md` lists it.
+instance began. What stays, beside these: `SECURITY.md` lists it. An image older than the policy
+ignores it, and lets everybody in: the chart has the image that is about to run check the policy first,
+in an init container, where an old one stops.
 
 ### 28. Claims that hide nothing
 **Decision.** A fix task can be claimed, by a person or an agent, for a day, or two weeks with its pull
