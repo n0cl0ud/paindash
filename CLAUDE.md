@@ -34,7 +34,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | Path | What |
 |---|---|
 | `cmd/paindash` | entry point: configuration from `PAINDASH_*` env vars, wiring, `snapshot`, `scan`, `scanner`, `hash-password` and `token` subcommands |
-| `cmd/paindash-agent`, `internal/agent` | client of `/api/v1` on a user's computer: sign-in through the browser, MCP server on stdio; tested against `internal/api/testdata/v1` |
+| `cmd/paindash-agent`, `internal/agent` | client of `/api/v1` on a user's computer: sign-in through the browser, MCP server on stdio, `api` for scripts; tested against `internal/api/testdata/v1` |
 | `internal/inventory` | `Source` interface; `Prometheus` reads kube-state-metrics series, attributes pods to workloads, derives exposure |
 | `internal/pipeline` | `Syncer` (inventory every 30 s, events), `Worker` (scan queue, hourly DB check, rematch, retries), `Enricher` (KEV, EPSS) |
 | `internal/scan` | syft/grype CLIs, here (`CLI`) or in another process (`Remote`, served by `Handler`), SBOM pruning and match rules (`RulesVersion`), registry auth, OCI provenance labels |

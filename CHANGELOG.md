@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `paindash-agent api <path>` prints the JSON of a `GET` on `/api/v1`, with the sign-in of the agent: a
+  script on the same computer reads paindash without a token of its own
+  ([how](docs/fixing.md#from-a-script)).
+
 ## 0.7.1
 
 The scanners in a pod of their own, by default: syft and grype read the images away from the database

@@ -14,7 +14,7 @@ nothing: it has no access to your repositories.
 |---|---|---|
 | [**Fix prompt**](guide.md#fix-prompts-experimental) | a text to paste, for one workload or one vulnerability | trying it, a one-off |
 | [**paindash-agent**](#paindash-agent) | the list of tasks, and their instructions, through MCP | an agent on your computer: "fix the most urgent task of prod", or "what does paindash want fixed in this repository?" |
-| [**`/api/v1`**](api.md) | the same, over HTTP | your own scripts and CI |
+| [**`/api/v1`**](api.md) | the same, over HTTP | your own scripts and CI; on your computer, [`paindash-agent api`](#from-a-script) signs them in |
 
 ## Where a fix goes
 
@@ -152,6 +152,25 @@ paindash want fixed here?"*.
 
 Answers are cut to what a model can read: about 8,000 tokens, with the total. Advisory descriptions are
 left out.
+
+### From a script
+
+`paindash-agent api` prints the JSON of a `GET` on [`/api/v1`](api.md#endpoints), whole, with the sign-in
+of the agent: a script on the same computer reads paindash without a token of its own.
+
+```sh
+paindash-agent api 'fix-tasks?env=prod&urgent=1' | jq -r '.items[] | "\(.id) \(.repo)"'
+paindash-agent api fix-tasks/fx_0123456789abcdef | jq -r .prompt
+```
+
+The path is one of `/api/v1/`, with or without that prefix; any other, a full address, or a path that
+a proxy could read as another one (`..`, an escaped `%`, `;`, a backslash) is refused, so the token
+only goes there. So are parameters that are not ones (`q=100%`), which paindash would drop without a
+word. It only reads: a claim goes through the MCP tools or the API itself. An error of paindash is
+printed on the standard error, with a status other than 0.
+
+It is for scripts. A coding agent reads paindash through the MCP tools, which cut the answers and tell
+it to take them as data: the names in them come from images that nobody vetted.
 
 ### When it does not work
 
