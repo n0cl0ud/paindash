@@ -409,3 +409,97 @@ func TestAccessNonInterference(t *testing.T) {
 		}
 	}
 }
+
+// The live stream carries to a caller the events that it may read, and no
+// other: the same rule as for the list of events.
+func TestAccessStream(t *testing.T) {
+	x := newSite(t)
+	x.s.pingEvery = time.Hour
+	ts := httptest.NewServer(x.h)
+	defer ts.Close()
+	defer x.s.CloseStreams() // before the server waits for them
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go x.s.Hub.Run(ctx) // sends the invalidations, every second
+	api := model.WorkloadRef{Cluster: "prod-1", Namespace: "pay", Kind: "Deployment", Name: "api"}
+	web := model.WorkloadRef{Cluster: "prod-1", Namespace: "shop-zzb", Kind: "Deployment", Name: "web"}
+	events := []model.LiveEvent{
+		{ID: 1, Env: "prod", Type: model.EventDeployed, Title: "theirs zzb", Workload: &web},
+		{ID: 2, Env: "prod", Type: model.EventVulnsNew, Title: "of the whole env zzb"},
+		{ID: 3, Env: model.AllEnvs, Type: model.EventDBUpdated, Title: "of every env zzb"},
+		{ID: 4, Env: "prod", Type: model.EventExceptionAdd, Title: "an exception of theirs zzb", Scope: &model.EventScope{Namespace: "shop-zzb"}},
+		{ID: 5, Env: "prod", Type: model.EventExceptionAdd, Title: "an exception for pay", Scope: &model.EventScope{Namespace: "pay"}},
+		{ID: 6, Env: model.AllEnvs, Type: model.EventExceptionAdd, Title: "an exception for all workloads", Scope: &model.EventScope{}},
+		{ID: 7, Env: "prod", Type: model.EventDeployed, Title: "its own", Workload: &api},
+	}
+	for groups, want := range map[string]string{
+		"pay-prod": "an exception for pay|an exception for all workloads|its own",
+		"team-pay": "an exception for pay|an exception for all workloads|its own",
+		"cto":      "", // the numbers are refreshed, nothing is told
+		"sec":      "theirs zzb|of the whole env zzb|of every env zzb|an exception of theirs zzb|an exception for pay|an exception for all workloads|its own",
+	} {
+		x.as(groups)
+		res, err := http.Get(ts.URL + "/api/stream?env=prod")
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %v %v", groups, res, err)
+		}
+		lines := make(chan string, 100)
+		go func() {
+			defer close(lines)
+			buf := make([]byte, 0, 4096)
+			chunk := make([]byte, 1024)
+			for {
+				n, err := res.Body.Read(chunk)
+				buf = append(buf, chunk[:n]...)
+				for {
+					line, rest, found := strings.Cut(string(buf), "\n")
+					if !found {
+						break
+					}
+					lines <- line
+					buf = []byte(rest)
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+		deadline := time.After(10 * time.Second)
+		for x.s.Hub.Clients() == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		for i := range events {
+			x.s.Hub.Publish(&events[i])
+		}
+		x.s.Hub.Invalidate("prod")
+		var titles []string
+		for refreshed := false; !refreshed; {
+			select {
+			case line := <-lines:
+				switch {
+				case strings.HasPrefix(line, "data: {\"scopes\""):
+					refreshed = true // sent after the events, to everybody who counts something
+				case strings.HasPrefix(line, "data: "):
+					var ev model.LiveEvent
+					x.must(json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev))
+					titles = append(titles, ev.Title)
+				}
+			case <-deadline:
+				t.Fatalf("%s: nothing after %q", groups, titles)
+			}
+		}
+		res.Body.Close()
+		for range lines {
+		}
+		for x.s.Hub.Clients() != 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := strings.Join(titles, "|"); got != want {
+			t.Errorf("%s is told %q, want %q", groups, got, want)
+		}
+	}
+	x.as("stranger")
+	if res, err := http.Get(ts.URL + "/api/stream?env=prod"); err != nil || res.StatusCode != http.StatusForbidden {
+		t.Errorf("somebody with no binding listens: %v %v", res, err)
+	}
+}
