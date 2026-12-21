@@ -135,6 +135,7 @@ func TestClaims(t *testing.T) {
 	}
 	// Without a repository to compare it with, any pull request could be shown.
 	s.GitOpsRepo, s.views = "", nil
+	who = alice // whoever asked last, in the order of a map, is not who lists
 	for _, x := range v1List(t, h, urgent) {
 		if x.Repo != "" {
 			t.Fatalf("%+v", x)

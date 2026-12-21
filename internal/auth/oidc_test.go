@@ -181,8 +181,9 @@ func TestOIDCSignIn(t *testing.T) {
 		t.Errorf("session: %+v", s)
 	}
 	// Its groups are noted for the API tokens of the user, as of the sign-in,
-	// once whatever the number of requests.
-	for range 3 {
+	// once whatever the number of requests and the time that passes.
+	for i := range 3 {
+		a.now = func() time.Time { return time.Now().Add(time.Duration(i) * 20 * time.Minute) }
 		b.user(t)
 	}
 	if got := table.seen[s.Subject]; s.Subject == "" || len(table.seen) != 1 || table.writes != 1 || strings.Join(got.Groups, ",") != "sec" || got.SeenAt.Unix() != s.SignedIn {

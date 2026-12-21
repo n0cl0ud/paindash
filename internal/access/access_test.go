@@ -123,6 +123,66 @@ func TestLevels(t *testing.T) {
 	}
 }
 
+// What is told of an environment as a whole, its events and its recorded
+// history, is for who has the level on all of it; an environment is known to
+// who can have it on something there; everything, to who is limited by nothing.
+func TestEnvironments(t *testing.T) {
+	p := policy(t, teams+`,
+	{"name": "all of prod", "groups": ["prod-readers"], "role": "reader", "envs": ["prod", "preprod-*"]},
+	{"name": "a cluster of prod", "groups": ["prod-eu"], "role": "reader", "envs": ["prod"], "clusters": ["eu-1"]}`)
+	scope := func(s Selector) *Restriction { return &Restriction{Level: Reader, Selector: s} }
+	for _, tc := range []struct {
+		what, groups string
+		token        *Restriction
+		level        Level
+		reaches      string // of prod, dev: the envs that it can know of
+		whole        string // the envs that it has as a whole
+		everything   bool
+	}{
+		{"security", "sec", nil, Reader, "prod dev", "prod dev", true},
+		{"security, to edit", "sec", nil, Editor, "prod dev", "prod dev", true},
+		{"the direction, to count", "cto", nil, Summary, "prod dev", "prod dev", true},
+		{"the direction, to read", "cto", nil, Reader, "", "", false},
+		{"a team: its namespaces, wherever they run", "team-pay", nil, Reader, "prod dev", "", false},
+		{"the readers of an environment", "prod-readers", nil, Reader, "prod", "prod", false},
+		{"the readers of an environment, to fix", "prod-readers", nil, Fixer, "", "", false},
+		{"the readers of a cluster of it", "prod-eu", nil, Reader, "prod", "", false},
+		{"a namespace of it", "pay-oncall", nil, Reader, "prod", "", false},
+		{"a workload", "contractor", nil, Reader, "prod dev", "", false},
+		{"a token of security for an environment", "sec", scope(Selector{Envs: []string{"dev"}}), Reader, "dev", "dev", false},
+		{"a token of security for a namespace", "sec", scope(Selector{Namespaces: []string{"pay"}}), Reader, "prod dev", "", false},
+		{"a token of security for a cluster", "sec", scope(Selector{Clusters: []string{"eu-1"}}), Reader, "prod dev", "", false},
+		{"a token of security for a workload", "sec", scope(Selector{Workloads: []string{"pay/api"}}), Reader, "prod dev", "", false},
+		{"a token of security for everything", "sec", scope(Selector{}), Reader, "prod dev", "prod dev", true},
+		{"a token that reads, asked to fix", "sec", scope(Selector{}), Fixer, "", "", false},
+		{"a token of the readers of prod, for dev", "prod-readers", scope(Selector{Envs: []string{"dev"}}), Reader, "", "", false},
+		{"a token of the readers of prod, for prod", "prod-readers", scope(Selector{Envs: []string{"prod"}}), Reader, "prod", "prod", false},
+	} {
+		a := p.For(strings.Split(tc.groups, ","), tc.token)
+		var reaches, whole []string
+		for _, env := range []string{"prod", "dev"} {
+			if a.ReachesEnv(env, tc.level) {
+				reaches = append(reaches, env)
+			}
+			if a.WholeEnv(env, tc.level) {
+				whole = append(whole, env)
+			}
+		}
+		if got := strings.Join(reaches, " "); got != tc.reaches {
+			t.Errorf("%s reaches %q, want %q", tc.what, got, tc.reaches)
+		}
+		if got := strings.Join(whole, " "); got != tc.whole {
+			t.Errorf("%s has as a whole %q, want %q", tc.what, got, tc.whole)
+		}
+		if got := a.Everything(tc.level); got != tc.everything {
+			t.Errorf("%s has everything: %t", tc.what, got)
+		}
+	}
+	if a := p.For([]string{"prod-readers"}, nil); !a.ReachesEnv("preprod-eu", Reader) || !a.WholeEnv("preprod-eu", Reader) || a.WholeEnv("preprod", Reader) {
+		t.Error("the patterns of the environments are not followed")
+	}
+}
+
 // An API token keeps at most what its owner has, on what it names.
 func TestTokenRestriction(t *testing.T) {
 	p := policy(t, teams)

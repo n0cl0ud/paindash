@@ -225,7 +225,8 @@ paindash access explain access.json team-pay,pay-oncall prod prod-1 pay/api
 
 paindash does not start with a file that it cannot read, with the lists of groups next to it, or with
 `PAINDASH_AUTH=disabled`. It reads the file again within 10 s of a change (a mounted ConfigMap changes
-when the kubelet next syncs it), and a change applies to the next request, tokens included.
+when the kubelet next syncs it), and a change applies to the next request, tokens included; a live
+stream ends when its environment is not its listener's anymore.
 A file that became invalid changes nothing: the previous policy stays, the log says so at each look, and
 `paindash_access_file_valid` goes to 0 (alert `PaindashAccessPolicyInvalid`).
 

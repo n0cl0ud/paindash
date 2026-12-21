@@ -420,8 +420,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case m := <-msgs:
 			// By what the caller may read now: a policy can change while it listens.
 			a := s.accessOf(r)
-			if a.Max() < access.Summary {
-				return
+			if !a.ReachesEnv(env, access.Summary) {
+				return // nothing of this environment is theirs anymore
 			}
 			if m.Event != nil && !readsEvent(a, m.Event) {
 				continue

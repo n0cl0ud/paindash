@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -22,11 +23,14 @@ import (
 )
 
 // The policy of the tests: a team with a namespace, the ones of it who only
-// read prod, the direction with the numbers of everything, and security.
+// read prod, the direction with the numbers of everything, those who have the
+// numbers of prod, the auditors who read everything, and security.
 const teamsPolicy = `{"version": 1, "bindings": [
 	{"name": "payments", "groups": ["team-pay"], "role": "editor", "namespaces": ["pay"]},
 	{"name": "payments in prod", "groups": ["pay-prod"], "role": "reader", "envs": ["prod"], "namespaces": ["pay"]},
 	{"name": "direction", "groups": ["cto"], "role": "summary"},
+	{"name": "the numbers of prod", "groups": ["prod-numbers"], "role": "summary", "envs": ["prod"]},
+	{"name": "auditors", "groups": ["audit"], "role": "reader"},
 	{"name": "security", "groups": ["sec"], "role": "editor"}]}`
 
 // site is a paindash with its database, a policy, and whoever the test says is
@@ -37,8 +41,8 @@ type site struct {
 	st     *store.Store
 	h      http.Handler
 	who    model.User
-	bearer string // an API token: the request is the one of a script, not of who
-	policy *access.Policy
+	bearer string         // an API token: the request is the one of a script, not of who
+	policy *access.Source // the one in force: a test can put another
 	at     time.Time
 }
 
@@ -50,13 +54,13 @@ func newSiteWith(t *testing.T, policy string) *site {
 	if err != nil || len(warnings) != 0 {
 		t.Fatal(err, warnings)
 	}
-	x := &site{T: t, st: storetest.Open(t), policy: p, at: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}
+	x := &site{T: t, st: storetest.Open(t), policy: access.NewSource(p), at: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}
 	x.s = testServer(nil)
 	x.s.Store, x.s.fixClaims = x.st, nil
 	x.s.Envs, x.s.Promotion, x.s.GitOpsRepo = []string{"prod", "dev"}, []string{"dev", "prod"}, "acme/gitops"
 	x.s.FirstParty = view.FirstParty{Owners: []string{"acme"}, Registries: []string{"registry.example"}}
 	x.s.now = func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC) }
-	x.s.Policy = func() *access.Policy { return p }
+	x.s.Policy = x.policy.Policy
 	x.s.Auth = func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			u := x.who
@@ -186,6 +190,10 @@ func TestAccessNonInterference(t *testing.T) {
 		Author: "sec@example.com", ExpiresAt: time.Now().Add(90 * 24 * time.Hour)})
 	x.must(err)
 	x.event(model.LiveEvent{Env: "prod", Type: model.EventExceptionAdd, Title: "Exception added: CVE-2099-0002 in zlib", Scope: &model.EventScope{}})
+	// One of the team, for its namespace wherever it runs: prod now, dev later.
+	ofPay, err := x.st.AddException(ctx, model.Exception{VulnID: "CVE-2099-0002", Package: "zlib", Namespace: "pay", Justification: "vulnerable_code_not_present", Statement: "Not built with it in pay.",
+		Author: "team-pay@example.com", ExpiresAt: time.Now().Add(60 * 24 * time.Hour)})
+	x.must(err)
 	x.point("prod", 1, "Deployment pay/api deployed")
 
 	// The answers that are compared: every route that reads, about what is theirs
@@ -265,15 +273,23 @@ func TestAccessNonInterference(t *testing.T) {
 			}
 		}
 	}
-	prodFirst := answers("pay-prod")
+	prodFirst, numbersFirst := answers("pay-prod"), answers("prod-numbers")
 
 	// More of pay, in another env: the team reads it, its readers of prod do not.
 	x.runs("dev", "dev-1", "pay", "api", "acme/pay-api:1.1-zzdev", "sha256:payapi11zzdev", model.ExposureNone, zlib)
 	x.event(model.LiveEvent{Env: "dev", Type: model.EventVulnsNew, Title: "New CVEs published: 1 in dev zzdev"})
 	x.point("dev", 0, "Deployment pay/api deployed zzdev")
+	x.event(model.LiveEvent{Env: "dev", Type: model.EventExceptionAdd, Title: "Exception added for all workloads, told in dev zzdev", Scope: &model.EventScope{}})
 	prodSecond, teamSecond := answers("pay-prod"), answers("team-pay")
 	same("the readers of pay in prod", "after pay runs in dev", prodFirst, prodSecond)
+	same("who has the numbers of prod", "after pay runs in dev", numbersFirst, answers("prod-numbers"))
 	without("a reader of pay in prod", prodSecond, "zzdev")
+	if !strings.Contains(prodSecond["/api/meta"].body, `"promotion":["prod"]`) || !strings.Contains(teamSecond["/api/meta"].body, `"promotion":["dev","prod"]`) {
+		t.Errorf("the chain of the environments that each one knows of: %s, and %s", prodSecond["/api/meta"].body, teamSecond["/api/meta"].body)
+	}
+	if vex := prodSecond["/api/exceptions/openvex"].body; !strings.Contains(vex, "payapi1") || !strings.Contains(teamSecond["/api/exceptions/openvex"].body, "payapi11zzdev") {
+		t.Errorf("the exception of pay does not excuse the images of pay that each one reads: %s", vex)
+	}
 	if !strings.Contains(teamSecond["/api/findings?env=prod&limit=5000"].body, "zzdev") || !strings.Contains(teamSecond["/api/workloads?env=dev"].body, "zzdev") {
 		t.Error("the team does not read its image of dev, nor that it fixes prod")
 	}
@@ -344,6 +360,29 @@ func TestAccessNonInterference(t *testing.T) {
 	same("the team of pay", "after the others", teamSecond, teamThird)
 	without("a reader of pay in prod", prodThird, "zzb", "zzdev")
 	without("the team of pay", teamThird, "zzb")
+	// Somebody who counts everything and reads a part: what they read is that part.
+	mixed := answers("cto", "pay-prod")
+	without("who counts everything and reads pay in prod", mixed, "zzb", "zzdev")
+	for path, theirs := range prodThird {
+		if reads := strings.HasPrefix(path, "/api/findings?env=prod") || strings.HasPrefix(path, "/api/workloads?env=prod") || strings.HasPrefix(path, "/api/workloads/prod-1/") || strings.HasPrefix(path, "/api/v1/findings?env=prod") || strings.HasPrefix(path, "/api/events?env=prod") ||
+			strings.HasPrefix(path, "/api/exceptions") || strings.HasPrefix(path, "/api/v1/fix-tasks?env=prod") || strings.HasPrefix(path, "/api/images?env=prod") || strings.HasPrefix(path, "task "); reads && mixed[path] != theirs {
+			t.Errorf("who also counts everything reads something else in %s:\n %d %s\nand a reader of pay in prod\n %d %s", path, mixed[path].code, mixed[path].body, theirs.code, theirs.body)
+		}
+	}
+	// Where they count and do not read: nothing to read. An environment that is in
+	// no configuration and where they read nothing is unknown to a route that reads.
+	for path, want := range map[string]int{"/api/findings?env=dev": 200, "/api/events?env=dev": 200, "/api/v1/fix-tasks?env=dev": 200, "/api/workloads?env=dev": 200,
+		"/api/events?env=lab": 400, "/api/images?env=lab": 400, "/api/summary?env=lab": 200} {
+		if a := mixed[path]; a.code != want || strings.Contains(a.body, "CVE-") || strings.Contains(a.body, "Deployment") || strings.Contains(a.body, "Exception") {
+			t.Errorf("who counts dev and lab reads something of them in %s: %d %s", path, a.code, a.body)
+		}
+	}
+	// Who has the numbers of one environment knows of no other.
+	numbers := answers("prod-numbers")
+	without("who has the numbers of prod", numbers, "zzb", "zzdev", "cve-", `"dev"`, `"lab"`, "dev-1", "lab-1")
+	if !strings.Contains(numbers["/api/meta"].body, `"envs":[{"name":"prod","clusters":["prod-1"]}]`) || !strings.Contains(numbers["/api/history"].body, `"prod":[{`) {
+		t.Errorf("who has the numbers of prod: %s and %s", numbers["/api/meta"].body, numbers["/api/history"].body)
+	}
 	// The direction counts everything, and reads the name of nothing.
 	direction := answers("cto")
 	without("the direction", direction, "zzb", "zzdev", "pay-api", "openssl", "cve-", "sec@example.com", "deployed", "pull denied")
@@ -409,7 +448,13 @@ func TestAccessNonInterference(t *testing.T) {
 		}
 	}
 	x.must(json.Unmarshal([]byte(body), &excs))
-	if len(excs.Items) != 1 || excs.Items[0].ID != everywhere.ID || excs.Items[0].Editable {
+	slices.SortFunc(excs.Items, func(a, b struct {
+		ID       int64
+		Editable bool
+	}) int {
+		return int(a.ID - b.ID)
+	})
+	if len(excs.Items) != 2 || excs.Items[0].ID != everywhere.ID || excs.Items[0].Editable || excs.Items[1].ID != ofPay.ID || !excs.Items[1].Editable {
 		t.Errorf("the team lists %s", body)
 	}
 	for groups, want := range map[string]string{"team-pay": `"canEdit":true`, "pay-prod": `"canEdit":false`, "sec": `"canEdit":true`, "cto": `"canEdit":false`} {
@@ -437,6 +482,65 @@ func TestAccessNonInterference(t *testing.T) {
 	x.as("pay-prod")
 	if code, body := x.call(http.MethodPost, "/api/exceptions", exception("pay", "api")); code != http.StatusForbidden || !strings.Contains(body, "role editor") {
 		t.Errorf("a reader records an exception: %d %s", code, body)
+	}
+	// A task is claimed by who fixes each of its workloads: the image of redis
+	// runs for pay and for the others, and the team fixes pay.
+	x.as("team-pay", "audit")
+	var spanning struct {
+		Items []struct {
+			ID      string
+			Changes []struct{ Workload model.WorkloadRef }
+		}
+	}
+	_, body = x.call(http.MethodGet, "/api/v1/fix-tasks?env=prod&scope=fixable", "")
+	x.must(json.Unmarshal([]byte(body), &spanning))
+	var both, own int
+	for _, task := range spanning.Items {
+		theirs := slices.ContainsFunc(task.Changes, func(c struct{ Workload model.WorkloadRef }) bool { return c.Workload.Namespace != "pay" })
+		mine := slices.ContainsFunc(task.Changes, func(c struct{ Workload model.WorkloadRef }) bool { return c.Workload.Namespace == "pay" })
+		code, answer := x.call(http.MethodPost, "/api/v1/fix-tasks/"+task.ID+"/claim", `{}`)
+		switch {
+		case mine && !theirs:
+			if own++; code != http.StatusOK && code != http.StatusConflict {
+				t.Errorf("an editor of pay claims a task of pay: %d %s", code, answer)
+			}
+		case code != http.StatusForbidden || !strings.Contains(answer, "the role fixer on each of its workloads"):
+			t.Errorf("an editor of pay who reads the rest claims a task of the others (of pay too: %t): %d %s", mine, code, answer)
+		}
+		if mine && theirs {
+			both++
+		}
+	}
+	if both == 0 { // those of pay alone are excused by now
+		t.Errorf("%d tasks of pay alone, %d of pay and of the others: %s", own, both, body)
+	}
+	// What an exception excuses is told from all that runs: the image of redis
+	// also runs where an exception for pay does not apply, and no statement of
+	// anybody excuses it.
+	_, err = x.st.AddException(ctx, model.Exception{VulnID: "CVE-2099-0004", Package: "redis", Namespace: "pay", Justification: "vulnerable_code_not_in_execute_path", Statement: "Not reachable in pay.",
+		Author: "team-pay@example.com", ExpiresAt: time.Now().Add(24 * time.Hour)})
+	x.must(err)
+	for _, groups := range []string{"pay-prod", "team-pay", "sec"} {
+		x.as(groups)
+		_, vex := x.call(http.MethodGet, "/api/exceptions/openvex", "")
+		var doc struct {
+			Statements []struct {
+				Vulnerability struct{ Name string }
+				Products      []map[string]any
+			}
+		}
+		x.must(json.Unmarshal([]byte(vex), &doc))
+		var names []string
+		for _, st := range doc.Statements {
+			names = append(names, fmt.Sprintf("%s for %d products", st.Vulnerability.Name, len(st.Products)))
+			// Said for the reader, by the package and its namespace: no image is named.
+			if st.Vulnerability.Name == "CVE-2099-0004" && (len(st.Products) != 1 || st.Products[0]["@id"] != "pkg:deb/redis?k8s-namespace=pay") {
+				t.Errorf("a statement for %s excuses the image of redis, which runs where the exception does not apply: %v", groups, st.Products)
+			}
+		}
+		if !slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "CVE-2099-0002") }) {
+			t.Errorf("the statements for %s: %v", groups, names)
+		}
 	}
 	x.as("cto")
 	for _, path := range []string{"/api/findings?env=prod", "/api/workloads?env=prod", "/api/events?env=prod", "/api/exceptions", "/api/v1/fix-tasks?env=prod", "/api/images?env=prod"} {
@@ -544,6 +648,36 @@ func TestAccessStream(t *testing.T) {
 	if res, err := http.Get(ts.URL + "/api/stream?env=prod"); err != nil || res.StatusCode != http.StatusForbidden {
 		t.Errorf("somebody with no binding listens: %v %v", res, err)
 	}
+
+	// The policy changes while somebody listens: once prod is not theirs anymore,
+	// they are told nothing more, and the stream ends.
+	x.as("pay-prod")
+	res, err := http.Get(ts.URL + "/api/stream?env=prod")
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatal(res, err)
+	}
+	for x.s.Hub.Clients() == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	x.s.Hub.Publish(&events[6])
+	without, _, err := access.Parse([]byte(strings.Replace(teamsPolicy, `"envs": ["prod"], "namespaces": ["pay"]`, `"envs": ["dev"], "namespaces": ["pay"]`, 1)))
+	x.must(err)
+	x.policy.Set(without)
+	x.s.Hub.Publish(&model.LiveEvent{ID: 8, Env: "prod", Type: model.EventDeployed, Title: "after the change zzb", Workload: &api})
+	ended := make(chan string)
+	go func() {
+		told, _ := io.ReadAll(res.Body)
+		ended <- string(told)
+	}()
+	select {
+	case told := <-ended:
+		if !strings.Contains(told, "its own") || strings.Contains(told, "after the change") {
+			t.Errorf("told %q", told)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the stream of somebody who lost prod goes on")
+	}
+	res.Body.Close()
 }
 
 // An API token does what its owner may now, less what its role and its scope
@@ -552,7 +686,7 @@ func TestAccessTokens(t *testing.T) {
 	x := newSiteWith(t, strings.Replace(teamsPolicy, `"bindings": [`, `"bindings": [
 	{"name": "tokens", "groups": ["sec", "team-pay", "cto", "pay-prod"], "grant": ["tokens:create"]},
 	{"name": "administration of the tokens", "groups": ["sec"], "grant": ["tokens:admin"]},`, 1))
-	x.s.Tokens = auth.NewTokens(x.st, "oidc", auth.Policy{Access: access.NewSource(x.policy)}, nil, x.s.Log)
+	x.s.Tokens = auth.NewTokens(x.st, "oidc", auth.Policy{Access: x.policy}, nil, x.s.Log)
 	x.h = x.s.Handler()
 	ctx := context.Background()
 	openssl := vuln("CVE-2099-0001", model.Critical, "openssl", "deb", "3.0.8", "3.0.9")
@@ -763,7 +897,17 @@ func TestAccessTokens(t *testing.T) {
 	}
 	x.as("stranger")
 	if code, body := x.call(http.MethodPost, "/api/tokens", `{"name": "a", "days": 1}`); code != http.StatusForbidden {
-		t.Errorf("somebody without the grant: %d %s", code, body)
+		t.Errorf("somebody without a binding: %d %s", code, body)
+	}
+	// Who reads everything, and is not granted the making of tokens.
+	x.as("audit")
+	for _, path := range []string{"/api/tokens", "/api/tokens/authorize"} {
+		if code, body := x.call(http.MethodPost, path, `{"name": "a", "days": 1}`); code != http.StatusForbidden || !strings.Contains(body, "it takes the grant tokens:create") {
+			t.Errorf("somebody without the grant posts to %s: %d %s", path, code, body)
+		}
+	}
+	if code, body := x.call(http.MethodGet, "/api/tokens", ""); code != http.StatusOK || !strings.Contains(body, `"items":[]`) {
+		t.Errorf("somebody without the grant lists their tokens: %d %s", code, body)
 	}
 	x.as("sec")
 	var listed struct{ Items []model.APIToken }
