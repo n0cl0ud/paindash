@@ -20,7 +20,7 @@ Per environment, in real time, sorted by what to fix first.
 
 <br>
 
-![To fix in prod: the actively exploited vulnerability first, already fixed in dev and test, with the history of the environment and the live feed](docs/screenshots/todo.png)
+![To fix in prod: the actively exploited vulnerability first, then what dev and test already have fixed, with the history of the environment and the live feed](docs/screenshots/todo.png)
 
 paindash reads the image digests your kubelets actually pulled, from the kube-state-metrics series
 you already collect. It scans each image once with [syft](https://github.com/anchore/syft) and
