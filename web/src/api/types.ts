@@ -420,7 +420,7 @@ export interface HistoryResponse {
   start: string | null; // oldest point recorded, null if none
   now: string;
   envs: Record<string, HistoryPoint[]>; // oldest first
-  scopedSince: Record<string, string> | null; // per env, when its facts begin; null without a scope
+  scopedSince: Record<string, string> | null; // per env that is recounted (a scope, or a caller who reads a part of it), when its facts begin
 }
 
 // GET /api/events?env=prod&limit=50

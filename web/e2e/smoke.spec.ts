@@ -35,6 +35,7 @@ for (const [name, path, heading] of [
   ["workloads", "/workloads", /^Workloads/],
   ["all vulnerabilities", "/vulns", /^All vulnerabilities/],
   ["exceptions", "/exceptions", /^Exceptions/],
+  ["environments", "/overview", /^Environments/],
 ] as const) {
   test(`${name} page`, async ({ page }) => {
     await page.goto(path);
@@ -44,6 +45,16 @@ for (const [name, path, heading] of [
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+test("the environments side by side, each a click away", async ({ page }) => {
+  await page.goto("/overview?env=prod");
+  // Without authentication, the access is the one of an editor of everything.
+  await expect(page.getByText("Partial view")).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /^prod/ })).toHaveAttribute("aria-current", "true");
+  await page.getByRole("row", { name: /^test/ }).getByRole("button", { name: "test" }).click();
+  await expect(page).toHaveURL(/env=test/);
+  await expect(page.getByRole("row", { name: /^test/ })).toHaveAttribute("aria-current", "true");
+});
 
 test("a workload and its fix prompt", async ({ page }) => {
   await page.goto(`/workloads/${workload.cluster}/${workload.namespace}/${workload.kind}/${workload.name}?env=prod`);

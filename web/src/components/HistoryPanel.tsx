@@ -129,12 +129,16 @@ export function HistoryPanel() {
   const series = SERIES.filter((s) => exposureAvailable || s.key !== "highFixableInternet");
   const points = data?.envs[env] ?? [];
   const recorded = points.length - 1; // the last one is the live value
-  // Under a scope the numbers are recounted from facts recorded since
-  // scopedSince: the chart starts there when that is later than the range.
-  const scoped = isScoped(scope);
+  // Under a scope, and for who reads a part of the env, the numbers are
+  // recounted from facts recorded since scopedSince: the chart starts there
+  // when that is later than the range.
+  const filtered = isScoped(scope);
+  const scoped = filtered || data?.scopedSince?.[env] !== undefined;
   const historyStart = (scoped ? data?.scopedSince?.[env] : data?.start) ?? null;
   const young = data !== undefined && historyStart !== null && Date.parse(historyStart) > Date.parse(data.since);
   const chartSince = data && (scoped && young && historyStart ? historyStart : data.since);
+  // No change markers on recounted points, nor for who reads the numbers only.
+  const plain = scoped || (points.length > 0 && points.every((p) => p.changes.length === 0));
   const rangeLabel = RANGES.find((r) => r.days === days)?.label.toLowerCase() ?? "";
   const trendLabel = young && historyStart ? `since ${tickFmt.date.format(Date.parse(historyStart))}` : rangeLabel;
   // The end of the promotion chain (prod), where fixes have to land, compared
@@ -180,9 +184,14 @@ export function HistoryPanel() {
         {open && scoped && (
           <span
             className="rounded bg-surface-2 px-1.5 py-0.5 text-xs whitespace-nowrap text-muted"
-            title="Recounted for the namespace, component and exposure filters from what paindash has recorded since then. Filtered points carry no change markers."
+            title={
+              filtered
+                ? "Recounted for the namespace, component and exposure filters from what paindash has recorded since then. Filtered points carry no change markers."
+                : "Recounted for the part of this environment that you read, from what paindash has recorded since then. These points carry no change markers."
+            }
           >
-            Filtered{historyStart ? ` · since ${day(historyStart)}` : ""}
+            {filtered ? "Filtered" : "Partial"}
+            {historyStart ? ` · since ${day(historyStart)}` : ""}
           </span>
         )}
         {open && (
@@ -262,7 +271,7 @@ export function HistoryPanel() {
               start={historyStart}
               days={days}
               trendLabel={trendLabel}
-              scoped={scoped}
+              scoped={plain}
             />
           )}
         </div>
