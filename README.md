@@ -86,7 +86,10 @@ Then open http://localhost:8080.
 
 **Fit your setup**
 
-- Sign in through Pomerium, your OpenID Connect provider or local accounts; read-only users.
+- Sign in through Pomerium, your OpenID Connect provider or local accounts.
+- **Who reads what**, by group: a team its namespaces, auditors everything without changing it, the direction the
+  numbers of each environment ([access policy](docs/configuration.md#access-policy)). API tokens have a role and a
+  scope of their own.
 - PostgreSQL with a password, or without one on Amazon RDS and Aurora (IAM authentication).
 - Several clusters and environments in one instance, told apart by series labels.
 - A Helm chart and plain manifests; signed amd64 and arm64 images with SLSA provenance and an SBOM.
@@ -107,6 +110,14 @@ Then open http://localhost:8080.
   <tr>
     <td align="center"><sub>A vulnerability, and where it is already fixed</sub></td>
     <td align="center"><sub>The pull requests to open, and who is on it</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/environments.png" alt="The environments side by side by their numbers, as somebody with the role summary sees them, without the name of a vulnerability or a workload"></td>
+    <td width="50%"><img src="docs/screenshots/history.png" alt="The history of prod, with what moved each curve, above all its vulnerabilities"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The numbers only: all that a direction needs to follow</sub></td>
+    <td align="center"><sub>The history of an environment, and what moved it</sub></td>
   </tr>
 </table>
 

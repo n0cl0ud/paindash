@@ -341,6 +341,8 @@ workloads", and **Revoke** only shows on the exceptions that are theirs to revok
 
 ### Environments
 
+![The environments, as the role summary sees them](screenshots/environments.png)
+
 Every environment that you read, side by side: exploited vulnerabilities, critical ones with a fix,
 vulnerabilities by severity, affected workloads, internet-facing ones, images scanned and excepted
 findings. A row opens its environment. It is the whole of paindash for the role `summary`, made for

@@ -94,9 +94,13 @@ All at once, with what you found and a suggestion for each:
 - **URL** that browsers will use, and what routes it there: suggest what the cluster already uses (next
   section).
 - **Sign-in:** `oidc` with an identity provider (issuer and client ID), `pomerium`, or `local` accounts for a
-  few people. Which groups may record exceptions? With `local` accounts behind a proxy or an Ingress, also set
+  few people. With `local` accounts behind a proxy or an Ingress, also set
   `auth.trustedProxies` to the range of its pods (`kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'`):
   otherwise the sign-in limits take all the users for one.
+- **Who reads what:** does everybody who signs in read everything? Then which groups get in (`auth.allowedGroups`),
+  and which ones may record exceptions (`auth.editorGroups`)? If teams should only read their namespaces, or a
+  direction only the numbers, use `auth.access.bindings` instead of these two lists: "Who reads what" in Deploying
+  paindash. Take the names of the groups from the user, never guess them.
 - **Session key** (`oidc` and `local`): suggest `auth.sessionKey.existingSecret`. Without it, the key is in the
   database and in its backups.
 - **Private registries** among the images that run (step 2 lists them): a read-only pull Secret, or an IAM role
