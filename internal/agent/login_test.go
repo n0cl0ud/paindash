@@ -81,7 +81,7 @@ func TestLogin(t *testing.T) {
 	if err := Login(t.Context(), ts.URL+"/", &out, browser("the code")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "as alice@example.com until 2099-01-02") || strings.Contains(out.String(), "pd_") {
+	if !strings.Contains(out.String(), "as alice@example.com until 2099-01-02: the token reads ") || strings.Contains(out.String(), "pd_") {
 		t.Errorf("%s", out.String())
 	}
 	if c, err := loadConfig(); err != nil || c != (Config{ts.URL, "pd_secret"}) {
@@ -128,5 +128,23 @@ func TestLoginWithoutAuthentication(t *testing.T) {
 	}
 	if c, err := loadConfig(); err != nil || c != (Config{URL: ts.URL}) {
 		t.Errorf("%+v %v", c, err)
+	}
+}
+
+// What a token reads is said when it is made: a part of what runs is not all of it.
+func TestMetaReads(t *testing.T) {
+	for _, tc := range [][2]string{
+		{`{"access": {"role": "reader", "restricted": false}}`, "all that runs"},
+		{`{"access": {"role": "reader", "restricted": true}}`, "a part of what runs"},
+		{`{"access": {"role": "fixer", "restricted": true}}`, "a part of what runs, and reserves fix tasks"},
+		{`{"access": {"role": "fixer"}}`, "all that runs, and reserves fix tasks"},
+		{`{"access": {"role": "summary", "restricted": false}}`, "the numbers of all that runs"},
+		{`{"access": {"role": "summary", "restricted": true}}`, "the numbers of a part of what runs"},
+		{`{}`, "all that runs"}, // a paindash of before says nothing of it
+	} {
+		var m meta
+		if err := json.Unmarshal([]byte(tc[0]), &m); err != nil || m.reads() != tc[1] {
+			t.Errorf("%s: %q, want %q (%v)", tc[0], m.reads(), tc[1], err)
+		}
 	}
 }

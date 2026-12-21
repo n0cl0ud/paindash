@@ -381,7 +381,7 @@ func NewServer(version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "paindash", Title: "paindash", Version: version},
 		&mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
 
-	add(s, "environments", "The environments and their clusters, the promotion chain between them, the GitOps repository, and the age of the data.",
+	add(s, "environments", "The environments and their clusters, the promotion chain between them, the GitOps repository, the age of the data, and what this token reads (access.restricted: a part of what runs only, so that zero means zero in that part).",
 		func(ctx context.Context, _ noArgs) (any, error) {
 			var m meta
 			return &m, get(ctx, "/api/v1/meta", nil, &m)

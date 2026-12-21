@@ -104,7 +104,7 @@ func TestTools(t *testing.T) {
 		asked string
 		want  []string
 	}{
-		{"environments", nil, "/api/v1/meta", []string{`"name":"prod"`, `"gitopsRepo":"acme/gitops"`}},
+		{"environments", nil, "/api/v1/meta", []string{`"name":"prod"`, `"gitopsRepo":"acme/gitops"`, `"access":{"role":"editor","restricted":false}`}},
 		{"summary", map[string]any{"env": "prod", "workload": "prod-1/checkout/Deployment/checkout-api"}, "/api/v1/summary?env=prod&wl=checkout%2Fcheckout-api", []string{`"criticalFixable":2`}},
 		{"fix_tasks", map[string]any{"env": "prod", "urgent": true, "kind": "pin"}, "/api/v1/fix-tasks?env=prod&kind=pin&urgent=1", []string{
 			`"id":"fx_ef67e89a28b64f9a"`, `"repo":"acme/gitops"`, `"urgency":"actively exploited, High, exposure: internal"`, `"promoteFrom":"dev"`,

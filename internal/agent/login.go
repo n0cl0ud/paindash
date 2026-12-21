@@ -38,6 +38,24 @@ type meta struct {
 		LastSyncAt text `json:"lastSyncAt"`
 	} `json:"inventory"`
 	User text `json:"user"`
+	// What the token reads. Restricted: a part of what runs only, and every
+	// number or list is the one of that part.
+	Access struct {
+		Role       text `json:"role"`
+		Restricted bool `json:"restricted"`
+	} `json:"access"`
+}
+
+// reads tells what a token reads, in a few words.
+func (m meta) reads() string {
+	what := map[bool]string{false: "all that runs", true: "a part of what runs"}[m.Access.Restricted]
+	switch m.Access.Role {
+	case "summary":
+		return "the numbers of " + what
+	case "fixer":
+		return what + ", and reserves fix tasks"
+	}
+	return what
 }
 
 // Login gets a token of the user for this computer: they agree to it in their
@@ -102,7 +120,7 @@ func Login(ctx context.Context, site string, out io.Writer, open func(url string
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Signed in to %s as %s until %s. Configuration in %s\n", site, m.User, tok.ExpiresAt.Local().Format(time.DateOnly), path)
+	fmt.Fprintf(out, "Signed in to %s as %s until %s: the token reads %s. Configuration in %s\n", site, m.User, tok.ExpiresAt.Local().Format(time.DateOnly), m.reads(), path)
 	return nil
 }
 
