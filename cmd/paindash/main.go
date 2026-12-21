@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -428,8 +429,12 @@ func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
 		}
 		return cli, scan.Rules(cli.Upstream), nil
 	}
-	if parsed, err := url.Parse(u); err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return nil, "", fmt.Errorf("PAINDASH_SCANNER_URL: %q is not the http(s) URL of a scanner", u)
+	switch parsed, err := url.Parse(u); {
+	case err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https":
+		return nil, "", fmt.Errorf("PAINDASH_SCANNER_URL: %q is not the https URL of a scanner", u)
+	case parsed.Scheme == "http":
+		// Until 0.7.1 a scanner listened in clear, on port 8081.
+		return nil, "", fmt.Errorf("PAINDASH_SCANNER_URL: %q: a scanner listens with TLS, on port 8443 unless its PAINDASH_SCANNER_LISTEN says otherwise: https://%s:8443, with the same token", u, parsed.Hostname())
 	}
 	token, err := scannerToken()
 	if err != nil {
@@ -448,8 +453,9 @@ func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
 	return &scan.Remote{URL: u, Token: token, Rules: rules}, rules, nil
 }
 
-// scannerToken is what a scanner asks of its paindash: a file that both have,
-// read at each call. Checked now, as a missing file is a deployment error.
+// scannerToken is what a scanner and its paindash know each other by: a file
+// that both have, read at each call, which never crosses. Checked now, as a
+// missing file is a deployment error.
 func scannerToken() (scan.Token, error) {
 	const name = "PAINDASH_SCANNER_TOKEN_FILE"
 	file := os.Getenv(name)
@@ -484,9 +490,11 @@ func scannerServer(log *slog.Logger) (*http.Server, *scan.Server, error) {
 			log.Warn(name + " is set in the scanner, which has no use for it: an image that takes a scanner over reads it")
 		}
 	}
-	scanner := &scan.Server{Scanner: cli, Rules: scan.Rules(cli.Upstream), Token: token, Registries: registries}
+	scanner := &scan.Server{Scanner: cli, Rules: scan.Rules(cli.Upstream), Token: token, Registries: registries, Warn: log.Warn}
 	return &http.Server{
-		Addr: env("PAINDASH_SCANNER_LISTEN", ":8081"), Handler: scanner.Handler(),
+		Addr: env("PAINDASH_SCANNER_LISTEN", ":8443"), Handler: scanner.Handler(),
+		// With the key of the token, and HTTP/1.1: a connection is a call.
+		TLSConfig: scanner.TLS(), TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 		// No other timeout: an SBOM takes minutes to make, and seconds to cross.
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 	}, scanner, nil
@@ -507,7 +515,7 @@ func serveScanner(ctx context.Context, log *slog.Logger) error {
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("scanner listening", "addr", srv.Addr)
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
 			errc <- err
 		}
 	}()

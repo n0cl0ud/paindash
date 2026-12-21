@@ -215,11 +215,41 @@ holds: same user, same container. A second container in the same pod would share
 given per pod. paindash calls the scanner, not the reverse: the scanner needs no way into paindash nor
 into its database. And it is the same image and the same code as the scans in one pod: one pipeline.
 **Implies.** One more Deployment, a token to keep, and SBOMs that cross the network, 256 MB at most
-each. The token crosses in clear: a NetworkPolicy lets only paindash in. The default of the chart
+each. Neither crosses in clear (31), and a NetworkPolicy lets only paindash in. The default of the chart
 since 0.7.1, with a token that the chart makes: the role that pulls changes pods, so the chart refuses
 to render what an upgrade would break without a word. `scanner.pod.enabled=false` keeps one pod. A scanner that
 an image takes over can still lie about the images it scans. A scanner that is away is no failure of
 the images: the scans wait for it. One that goes away during a scan is, as the image may be why.
+
+### 31. Between paindash and its scanner, TLS with the key of their token
+**Decision.** The token that paindash and its scanner share never crosses. Both derive from it, with
+HKDF-SHA-256, the Ed25519 key and the certificate of the scanner, and what paindash says to be known in
+turn. The scanner serves TLS 1.3 with that certificate; paindash trusts it and no other, under a name of
+its own, and says its part once the handshake is done. Port 8443, and nothing in clear.
+**Why.** The token crossed in clear with each request, and was good until someone changed it: whoever
+listened once on the network of the pods could make the scanner pull, and whoever stood in between
+could read every SBOM and answer in its place. TLS 1.3, from the standard library, ends the three with
+the Secret that was already there: the same values, `existingSecret` included, and nothing to issue or
+to renew. What else was weighed:
+- **A ServiceAccount token of paindash, that the scanner checks.** No secret to keep, and the kubelet
+  renews it. But the scanner checks it with the API of the cluster (TokenReview, behind a
+  ClusterRoleBinding) or with the keys that sign it, which only ServiceAccounts read by default: a token
+  and a way to that API, in the one pod that reads what anyone can publish (30). And it is still a
+  bearer in clear, good for ten minutes at least, said to a scanner that proves nothing of itself.
+- **Mutual TLS with certificates.** An authority made by the chart is keys to make and to keep for
+  itself, the scanner and paindash, and certificates that nothing renews; cert-manager is a dependency.
+  Kubernetes does not issue them by default yet ([Roadmap](../ROADMAP.md)).
+- **A mesh.** The chart cannot ask for one.
+- **Signed requests.** Nothing to say again either, but SBOMs in clear, and a protocol of our own where
+  TLS is one.
+
+**Implies.** The Secret is the whole trust: who reads it asks the scanner, and can answer in its place.
+Nothing changes it by itself; changing it is the rotation, without a restart. Both hold the same
+secret: on this link, the scanner is nobody else than paindash. What derives the keys is the protocol,
+down to the bytes of the certificate as the Go library writes them: a paindash and a scanner that
+derive otherwise do not know each other, and the scans wait, so both are upgraded together, as the
+chart does. Nothing that ends TLS can stand between them. An `http://` URL is refused at startup, with
+the one to set.
 
 ### 27. The MCP server runs on the computer of the user
 **Decision.** `paindash-agent`, a binary of its own, serves MCP over standard input and output and reads

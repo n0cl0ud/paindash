@@ -25,6 +25,10 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
   reach the addresses of the nodes.
 - **Groups of API tokens** read again when their owner signs in (`oidc`, `pomerium`): today they are the ones
   of the day the token was made, for 90 days at most.
+- **A scanner without a secret to keep**, with a certificate that Kubernetes issues and renews (pod
+  certificates): its signer of serving certificates, `kubernetes.io/service-serving`, is alpha in
+  Kubernetes 1.38 and off by default. Until then, paindash and its scanner derive their keys from a
+  token that nothing changes by itself ([decision 31](docs/decisions.md)).
 
 ## Known issues and limits
 
@@ -38,8 +42,11 @@ What is next, roughly in priority order, and the known issues. Decisions behind 
 - **A scanner in a pod of its own that restarts while the mirror of the vulnerability database is
   away** is not ready until the mirror is back, even with a database on its volume: it only tells that
   it has one after an update that worked.
-- **Behind a mesh or a proxy**, a scanner that is away still fails the scans, three attempts each:
-  what answers in its place cannot be told from a scanner that an image stopped.
+- **The link between paindash and its scanner was not tried under a service mesh**: it is TLS from one
+  pod to the other, which a mesh carries as it is or not at all.
+- **One secret for both ends of that link**: the scanner holds what paindash holds of it, and has no
+  identity of its own there. Whoever reads the Secret of the token can ask the scanner, and answer in
+  its place.
 - **No bound on the wait for a scanner**: one that an image took over can hold an image back for as
   long as it refuses to answer for it. It could already lie about what that image contains.
 

@@ -70,9 +70,9 @@ How each workload gets its exposure:
 | `PAINDASH_RETENTION`<br><sub>`retention`</sub> | `720h` | how long images that stopped running, and old events, are kept |
 | `PAINDASH_PROGRESS_INTERVAL`<br><sub>`extraEnv`</sub> | `1m` | progress events while the first scan of a fresh install runs |
 | `PAINDASH_SYFT`, `PAINDASH_GRYPE`<br><sub>`scanner.pod.extraEnv`</sub> | `syft`, `grype` | scanner binaries, from `PATH` |
-| `PAINDASH_SCANNER_URL`<br><sub>set by the chart (`scanner.pod.enabled`)</sub> | | the URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
-| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`scanner.pod.token`, `scanner.pod.existingSecret`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least, read again at each call |
-| `PAINDASH_SCANNER_LISTEN`<br><sub>not set by the chart (port 8081)</sub> | `:8081` | where `paindash scanner` listens |
+| `PAINDASH_SCANNER_URL`<br><sub>set by the chart (`scanner.pod.enabled`)</sub> | | the `https://` URL of a `paindash scanner`: syft and grype then run there, not beside paindash ([below](#a-scanner-in-its-own-process)) |
+| `PAINDASH_SCANNER_TOKEN_FILE`<br><sub>`scanner.pod.token`, `scanner.pod.existingSecret`</sub> | | file of the token that paindash and its scanner share: 32 random characters at least, read again at each call, never sent |
+| `PAINDASH_SCANNER_LISTEN`<br><sub>not set by the chart (port 8443)</sub> | `:8443` | where `paindash scanner` listens, with TLS |
 
 Failed scans are retried every 6 hours. An image published for a single platform is scanned for
 that platform, so amd64 and arm64 nodes can be mixed.
@@ -111,13 +111,20 @@ still holds each SBOM, 256 MB at most, while it stores it.
   `PAINDASH_REMATCH_INTERVAL`.
 - **While the scanner is away,** starting, or not set as paindash is, the scans wait: no image fails,
   no attempt is counted, and `paindash_scans_on_hold` is 1. A scanner that goes away during a scan is
-  a failed scan, as the image may be why. So is a 502, 503 or 504 that a mesh or a proxy answers in
-  its place: nothing tells it from a scanner that an image stopped.
+  a failed scan, as the image may be why.
 - **The token** is read by both from `PAINDASH_SCANNER_TOKEN_FILE`, at each call: a file that changes
-  needs no restart, and the scans wait while the two do not have the same yet. Whoever has it makes
-  the scanner pull an image with its registry credentials: give the file to these two only, and let
-  nothing else reach the port of the scanner. It crosses the network in clear, unless a mesh encrypts
-  it or `PAINDASH_SCANNER_URL` starts with `https://`.
+  needs no restart, and the scans wait while the two do not have the same yet. It never crosses the
+  network. Both derive from it the certificate that the scanner serves TLS 1.3 with, the only one that
+  paindash trusts, and what paindash says next: who listens between the two learns nothing to say
+  again, and reads no SBOM. Whoever reads the token makes the scanner pull an image with its registry
+  credentials, and can answer in its place: give the file to these two only, and let nothing else
+  reach the port of the scanner. It is random (`openssl rand -hex 32`, or the one of the chart): the
+  certificate is shown to whoever reaches the port, and lets a guessed token be checked.
+- **`PAINDASH_SCANNER_URL`** is the address of the scanner itself, in `https://`: its name is not
+  checked, its key is. paindash asks for the name `scanner.paindash.internal`, wherever the scanner
+  is: what routes or filters on the name of a TLS connection sees that one. What ends TLS in front of
+  the scanner, a proxy or an ingress, is not the scanner, and the scans wait. paindash does not start
+  with an `http://` URL.
 
 The chart deploys that scanner and sends paindash to it, unless `scanner.pod.enabled=false`:
 [Scanners in a pod of their own](../deploy/README.md#scanners-in-a-pod-of-their-own). The settings of

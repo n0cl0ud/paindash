@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+The token that paindash and its scanner share no longer crosses the network: the link between the two
+pods is TLS, with a key that both derive from it.
+
+When upgrading: with the chart and the scanner it deploys, there is nothing to set. The token stays as
+it is, `scanner.pod.existingSecret` included, and both pods are upgraded together; the scans wait while
+one of the two is not there yet. Upgrade the image with the chart: an older one, pinned in the values,
+does not listen where the new chart asks. With a scanner of your own (`scanner.pod.enabled=false` and
+`PAINDASH_SCANNER_URL` in `extraEnv`), or manifests of your own: upgrade that scanner too, and
+`PAINDASH_SCANNER_URL` becomes `https://…:8443`. The chart refuses to render with `http://`, and
+paindash to start, and both say which URL to set. In your manifests, the port of the scanner becomes
+8443 in its Service, its NetworkPolicy and its probes, which get `scheme: HTTPS`: see
+`deploy/kubernetes/paindash.yaml`.
+
+- **TLS between paindash and its scanner, with the key of their token:** the token crossed in clear
+  with each request, between the two pods, and so did the SBOMs. Both pods now derive from it the
+  certificate that the scanner serves TLS 1.3 with, the only one that paindash trusts, and what
+  paindash says to be answered. Whoever listens on the network of the pods learns nothing to say
+  again, reads no SBOM, and cannot answer in the place of the scanner. No new value, no certificate to
+  issue nor to renew, and the token still changes without a restart
+  ([why this, rather than a ServiceAccount token or certificates](docs/decisions.md#31-between-paindash-and-its-scanner-tls-with-the-key-of-their-token)).
+  Whoever reads the Secret of the token still holds the link.
+- The scanner listens on port 8443, with TLS, no longer on 8081 (`PAINDASH_SCANNER_LISTEN`). The port
+  of its container has another name, `scanner-tls`: a Service of 0.7.1 finds no such port there.
+- A paindash and a scanner on either side of this version do not answer each other: the scans wait
+  until both are upgraded, without a failed scan.
+- A scanner that can no longer read its token says so in its log, scans for nobody, and goes on
+  answering the kubelet: nothing restarts, and the scans go on once the token is back.
+- Nothing between the two pods answers in the place of the scanner any more: the 502, 503 and 504 of a
+  proxy, which were failed scans, are no longer taken for its answers.
 - `paindash-agent api <path>` prints the JSON of a `GET` on `/api/v1`, with the sign-in of the agent: a
   script on the same computer reads paindash without a token of its own
   ([how](docs/fixing.md#from-a-script)).

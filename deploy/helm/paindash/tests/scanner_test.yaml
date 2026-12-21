@@ -44,7 +44,7 @@ tests:
     registry: {pullSecret: regcred, ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com], allow: [ghcr.io/acme]}
   template: deployment.yaml
   asserts:
-  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, value: "http://RELEASE-NAME-paindash-scanner.NAMESPACE.svc:8081"}}
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, value: "https://RELEASE-NAME-paindash-scanner.NAMESPACE.svc:8443"}}
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/paindash/scanner/token}}
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_REGISTRY_ALLOW, value: ghcr.io/acme}}
   - notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_PULL_SECRET}}
@@ -104,8 +104,11 @@ tests:
       - {name: pull-secret, secret: {secretName: regcred}}
   - notExists: {path: spec.template.metadata.annotations}
   # Ready with its vulnerability DB, alive without.
-  - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: scanner}}
-  - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /healthz, port: scanner}}
+  # Everything on its port is TLS, the probes of the kubelet too.
+  - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: scanner-tls, scheme: HTTPS}}
+  - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /healthz, port: scanner-tls, scheme: HTTPS}}
+  # Not the port name of 0.7.1, "scanner": its Service, by that name, would send what crossed in clear to this port.
+  - equal: {path: "spec.template.spec.containers[0].ports", value: [{name: scanner-tls, containerPort: 8443, protocol: TCP}]}
 
 - it: is not selected by what selects paindash
   set: {scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}}
@@ -124,7 +127,7 @@ tests:
       path: spec.selector
       value: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}
   - template: scanner-service.yaml
-    equal: {path: spec.ports, value: [{name: scanner, port: 8081, targetPort: scanner, protocol: TCP}]}
+    equal: {path: spec.ports, value: [{name: scanner, port: 8443, targetPort: scanner-tls, protocol: TCP}]}
   - template: scanner-service.yaml
     equal: {path: spec.type, value: ClusterIP}
   - template: deployment.yaml
@@ -360,7 +363,7 @@ tests:
 - it: refuses two scanners, the one of the chart and the one of extraEnv
   set:
     scanner.pod: {enabled: true, token: test-test-test-test-test-test-test}
-    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}]
+    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "https://elsewhere:8443"}]
   template: deployment.yaml
   asserts:
   - failedTemplate: {errorPattern: "remove them from extraEnv"}
@@ -374,10 +377,31 @@ tests:
 - it: leaves a scanner of extraEnv alone when the chart deploys none
   set:
     scanner.pod.enabled: false
-    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}, {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/t/token}]
+    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "https://elsewhere:8443"}, {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/t/token}]
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, value: "https://elsewhere:8443"}}
+- it: refuses a scanner of extraEnv that is asked in clear, as until 0.7.1
+  set:
+    scanner.pod.enabled: false
+    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "HTTP://elsewhere:8081"}, {name: PAINDASH_SCANNER_TOKEN_FILE, value: /etc/t/token}]
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "PAINDASH_SCANNER_URL to HTTP://elsewhere:8081: a scanner listens with TLS, on port 8443"}
+- it: leaves it to a demo, which asks no scanner
+  set:
+    demo.enabled: true
+    extraEnv: [{name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}]
   template: deployment.yaml
   asserts:
   - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, value: "http://elsewhere:8081"}}
+- it: leaves a scanner URL that comes from a Secret alone
+  set:
+    scanner.pod.enabled: false
+    extraEnv: [{name: PAINDASH_SCANNER_URL, valueFrom: {secretKeyRef: {name: scanner, key: url}}}]
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_SCANNER_URL, valueFrom: {secretKeyRef: {name: scanner, key: url}}}}
 
 - it: gives the scanner no secret of the sessions nor of OpenID Connect
   values: [../ci/oidc.yaml]
@@ -452,7 +476,7 @@ tests:
       path: spec.ingress
       value:
       - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash, app.kubernetes.io/instance: RELEASE-NAME}}}]
-        ports: [{port: 8081, protocol: TCP}]
+        ports: [{port: 8443, protocol: TCP}]
   - template: scanner-networkpolicy.yaml
     equal: {path: spec.policyTypes, value: [Ingress]}
   - template: scanner-networkpolicy.yaml
@@ -488,7 +512,7 @@ tests:
       - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
       - ports: [{port: 443, protocol: TCP}, {port: 5432, protocol: TCP}, {port: 9090, protocol: TCP}]
       - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}}}]
-        ports: [{port: 8081, protocol: TCP}]
+        ports: [{port: 8443, protocol: TCP}]
 - it: cuts the names of the scanner to 63 characters
   set:
     fullnameOverride: paindash-with-a-name-long-enough-to-be-cut-in-its-scanner-name1

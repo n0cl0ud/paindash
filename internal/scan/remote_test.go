@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
@@ -82,10 +83,26 @@ const (
 	testRef   = "ghcr.io/acme/api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 )
 
+// linked serves h as a scanner does: with the TLS of its token.
+func linked(t *testing.T, h http.Handler, config *tls.Config) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	srv.Listener = tls.NewListener(srv.Listener, config)
+	srv.Start()
+	srv.URL = "https://" + srv.Listener.Addr().String()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// holding is the TLS of whoever holds token.
+func holding(token string) *tls.Config { return new(link).server(fixed(token), nil) }
+
+// anyone asks as the kubelet does: it checks no certificate, and has no token.
+var anyone = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+
 func remote(t *testing.T, s Scanner, rules, token string) *Remote {
 	t.Helper()
-	srv := httptest.NewServer(served(s, rules, token, nil))
-	t.Cleanup(srv.Close)
+	srv := linked(t, served(s, rules, token, nil), holding(token))
 	return &Remote{URL: srv.URL + "/", Token: fixed(testToken), Rules: "rules-1"} // a last slash is not one more
 }
 
@@ -196,7 +213,8 @@ func TestRemoteToken(t *testing.T) {
 		_, errMatch := r.Match(ctx, []byte(`{}`))
 		_, errDB := r.UpdateDB(ctx)
 		for _, err := range []error{errSBOM, errMatch, errDB} {
-			if err == nil || !strings.Contains(err.Error(), "PAINDASH_SCANNER_TOKEN_FILE") {
+			// A scanner that never had a token shows no key: only its own logs say why.
+			if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "PAINDASH_SCANNER_TOKEN_FILE") && name != "a scanner without 2" {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
@@ -204,32 +222,63 @@ func TestRemoteToken(t *testing.T) {
 			t.Errorf("%s: the scanner ran %d times", name, n)
 		}
 	}
-	// Not through the header of another scheme, nor without one.
+	// Whoever checks no key is asked for what paindash says, which is not the
+	// token: not through the header of another scheme, nor without one.
 	fake := &fakeScanner{}
-	srv := httptest.NewServer(served(fake, "rules-1", testToken, nil))
-	defer srv.Close()
-	for _, authorization := range []string{"Basic " + testToken, testToken, "bearer " + testToken} {
+	srv := linked(t, served(fake, "rules-1", testToken, nil), holding(testToken))
+	keys, err := new(link).of(fixed(testToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(authorization string) int {
+		t.Helper()
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/db", nil)
 		req.Header.Set("Authorization", authorization)
-		resp, err := srv.Client().Do(req)
+		req.Header.Set(rulesHeader, "rules-1")
+		resp, err := anyone.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized || fake.calls.Load() != 0 {
-			t.Errorf("%q: %s, %d calls", authorization, resp.Status, fake.calls.Load())
+		return resp.StatusCode
+	}
+	for _, authorization := range []string{"Bearer " + testToken, "Basic " + keys.bearer, keys.bearer, "bearer " + keys.bearer, "Bearer " + keys.bearer + "0", "Bearer", ""} {
+		if status := ask(authorization); status != http.StatusUnauthorized || fake.calls.Load() != 0 {
+			t.Errorf("%q: %d, %d calls", authorization, status, fake.calls.Load())
 		}
 	}
+	if status := ask("Bearer " + keys.bearer); status != http.StatusOK || fake.calls.Load() != 1 {
+		t.Errorf("what paindash says: %d, %d calls", status, fake.calls.Load())
+	}
+	fake.calls.Store(0)
+	// Nor in clear, where who listens would say it again.
+	said := func(state *tls.ConnectionState) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/db", nil)
+		req.Header.Set("Authorization", "Bearer "+keys.bearer)
+		req.Header.Set(rulesHeader, "rules-1")
+		req.TLS = state
+		served(fake, "rules-1", testToken, nil).ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if status := said(nil); status != http.StatusUnauthorized || fake.calls.Load() != 0 {
+		t.Errorf("in clear: %d, %d calls", status, fake.calls.Load())
+	}
+	if status := said(&tls.ConnectionState{}); status != http.StatusOK || fake.calls.Load() != 1 {
+		t.Errorf("over TLS: %d, %d calls", status, fake.calls.Load())
+	}
 	// A scanner without a token has no caller, whatever HTTP lets through.
+	fake.calls.Store(0)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/db", nil)
 	req.Header.Set("Authorization", "Bearer ")
+	req.TLS = &tls.ConnectionState{}
 	served(fake, "rules-1", "", nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized || fake.calls.Load() != 0 {
 		t.Errorf("no token on either side: %d, %d calls", rec.Code, fake.calls.Load())
 	}
-	// The probes of the kubelet have no token.
-	resp, err := srv.Client().Get(srv.URL + "/healthz")
+	// The probes of the kubelet have no token, and check no certificate.
+	resp, err := anyone.Get(srv.URL + "/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +312,7 @@ func TestScannerReferences(t *testing.T) {
 		{[]string{"ghcr.io/acme", "localhost:5000"}, "localhost:5000/api" + d, ""},
 	} {
 		fake := &fakeScanner{}
-		srv := httptest.NewServer(served(fake, "rules-1", testToken, tc.registries))
+		srv := linked(t, served(fake, "rules-1", testToken, tc.registries), holding(testToken))
 		r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 		sbom, err := r.SBOM(ctx, tc.ref)
 		srv.Close()
@@ -295,11 +344,10 @@ func TestRemoteOtherRules(t *testing.T) {
 		t.Errorf("the scanner ran %d times, %d matches", n, len(res.Matches))
 	}
 	// Nor from a scanner that does not ask.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := linked(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(rulesHeader, "rules-3")
 		_, _ = w.Write([]byte(`{"Matches":[{"Vuln":{"ID":"CVE-2099-0001"}}]}`))
-	}))
-	defer srv.Close()
+	}), holding(testToken))
 	r = &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if res, err := r.Match(ctx, []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "rules-3, not rules-1") || len(res.Matches) != 0 {
 		t.Errorf("%v, %d matches", err, len(res.Matches))
@@ -318,10 +366,10 @@ func TestRemoteFollowsNothing(t *testing.T) {
 	}))
 	defer inside.Close()
 	for _, status := range []int{http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := linked(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(rulesHeader, "rules-1")
 			http.Redirect(w, r, inside.URL+"/latest/meta-data/", status)
-		}))
+		}), holding(testToken))
 		r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 		sbom, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
@@ -337,8 +385,12 @@ func TestRemoteFollowsNothing(t *testing.T) {
 		srv.Close()
 	}
 	// Nor through the proxy of the environment, which is for the registries.
-	if transport, ok := scannerClient.Transport.(*http.Transport); !ok || transport.Proxy != nil || !transport.DisableKeepAlives {
-		t.Errorf("%T with a proxy", scannerClient.Transport)
+	keys, err := new(link).of(fixed(testToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport, ok := keys.client.Transport.(*http.Transport); !ok || transport.Proxy != nil || !transport.DisableKeepAlives {
+		t.Errorf("%T with a proxy", keys.client.Transport)
 	}
 }
 
@@ -544,16 +596,21 @@ func TestTokenFile(t *testing.T) {
 	fake := &fakeScanner{}
 	server := &Server{Scanner: fake, Rules: "rules-1", Token: TokenFile(of)}
 	server.loaded.Store(true)
-	srv := httptest.NewServer(server.Handler())
-	defer srv.Close()
+	srv := linked(t, server.Handler(), server.TLS())
 	r := &Remote{URL: srv.URL, Token: TokenFile(ofPaindash), Rules: "rules-1"}
 	if _, err := r.SBOM(ctx, testRef); err != nil {
 		t.Fatalf("the same token: %v", err)
 	}
 	write("scanner", second) // the scanner has the new one first
-	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "refuses the token") {
+	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "does not hold the token") {
 		t.Errorf("a new token, for the scanner only: %v", err)
 	}
+	write("scanner", first)
+	write("paindash", second) // or paindash does
+	if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "does not hold the token") {
+		t.Errorf("a new token, for paindash only: %v", err)
+	}
+	write("scanner", second)
 	write("paindash", second)
 	if _, err := r.SBOM(ctx, testRef); err != nil {
 		t.Errorf("the new token, for both: %v", err)
@@ -566,9 +623,15 @@ func TestTokenFile(t *testing.T) {
 			t.Errorf("paindash, %s: %v", name, err)
 		}
 		write("paindash", second)
-		write("scanner", content)
+		write("scanner", content) // it shows the key it had, and answers nobody
 		if _, err := r.SBOM(ctx, testRef); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "refuses the token") {
 			t.Errorf("scanner, %s: %v", name, err)
+		}
+		// The kubelet still gets its answers: a scanner without its token is not one to restart.
+		if resp, err := anyone.Get(srv.URL + "/healthz"); err != nil || resp.StatusCode != http.StatusOK {
+			t.Errorf("scanner, %s: the probe of the kubelet: %v", name, err)
+		} else {
+			resp.Body.Close()
 		}
 		write("scanner", second)
 	}
@@ -598,18 +661,18 @@ func TestTokenFile(t *testing.T) {
 // paindash waits. One that goes away during a scan may do so for the image.
 func TestRemoteUnavailable(t *testing.T) {
 	ctx := context.Background()
-	// What a mesh or a proxy answers in place of a scanner that an image stopped
-	// (502, 503, 504) is a failed scan: that image would be tried forever.
+	// Only what the scanner says of itself makes paindash wait: any other answer
+	// is a failed scan, or an image that stops it would be tried forever.
 	for status, want := range map[int]bool{
 		http.StatusUnauthorized: true, http.StatusConflict: true,
 		http.StatusBadGateway: false, http.StatusServiceUnavailable: false, http.StatusGatewayTimeout: false,
 		http.StatusInternalServerError: false, http.StatusBadRequest: false, http.StatusForbidden: false,
 		http.StatusNotFound: false, http.StatusRequestEntityTooLarge: false, http.StatusTooManyRequests: false,
 	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set(rulesHeader, "rules-1") // as a proxy that copies the headers of an answer before
+		srv := linked(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(rulesHeader, "rules-1")
 			http.Error(w, "why", status)
-		}))
+		}), holding(testToken))
 		r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 		_, errSBOM := r.SBOM(ctx, testRef)
 		_, errMatch := r.Match(ctx, []byte(`{}`))
@@ -623,10 +686,10 @@ func TestRemoteUnavailable(t *testing.T) {
 	}
 	// Only the scanner says that it is not ready.
 	for status, want := range map[int]bool{http.StatusServiceUnavailable: true, http.StatusBadGateway: false, http.StatusGatewayTimeout: false, http.StatusInternalServerError: false} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := linked(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set(notReadyHeader, "1")
 			http.Error(w, "why", status)
-		}))
+		}), holding(testToken))
 		_, err := (&Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}).SBOM(ctx, testRef)
 		srv.Close()
 		if err == nil || errors.Is(err, ErrUnavailable) != want {
@@ -634,10 +697,10 @@ func TestRemoteUnavailable(t *testing.T) {
 		}
 	}
 	// An answer made with other rules, by what is not this scanner.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := linked(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(rulesHeader, "rules-2")
 		_, _ = w.Write([]byte(`{}`))
-	}))
+	}), holding(testToken))
 	r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if _, err := r.Match(ctx, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "other matching rules") {
 		t.Errorf("other rules: %v", err)
@@ -651,12 +714,11 @@ func TestRemoteUnavailable(t *testing.T) {
 		}
 	}
 	// Gone once asked: the scanner was there, and the image may be what stopped it.
-	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	gone := linked(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 			conn.Close()
 		}
-	}))
-	defer gone.Close()
+	}), holding(testToken))
 	r = &Remote{URL: gone.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if _, err := r.SBOM(ctx, testRef); err == nil || errors.Is(err, ErrUnavailable) || !strings.HasPrefix(err.Error(), "scanner: ") {
 		t.Errorf("gone during the scan: %v", err)
@@ -676,12 +738,11 @@ func TestServerDB(t *testing.T) {
 	loadEvery = time.Millisecond
 	fake := &fakeScanner{built: time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)}
 	server := &Server{Scanner: fake, Rules: "rules-1", Token: fixed(testToken)}
-	srv := httptest.NewServer(server.Handler())
-	defer srv.Close()
+	srv := linked(t, server.Handler(), server.TLS())
 	r := &Remote{URL: srv.URL, Token: fixed(testToken), Rules: "rules-1"}
 	get := func(path string) int {
 		t.Helper()
-		resp, err := srv.Client().Get(srv.URL + path)
+		resp, err := anyone.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -727,8 +788,7 @@ func TestServerDB(t *testing.T) {
 
 	// Its paindash asking for an update is a way to have one too.
 	asked := &Server{Scanner: &fakeScanner{built: fake.built}, Rules: "rules-1", Token: fixed(testToken)}
-	srv2 := httptest.NewServer(asked.Handler())
-	defer srv2.Close()
+	srv2 := linked(t, asked.Handler(), asked.TLS())
 	r2 := &Remote{URL: srv2.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if built, err := r2.UpdateDB(ctx); err != nil || !built.Equal(fake.built) {
 		t.Errorf("asked for an update: %s, %v", built, err)
@@ -740,8 +800,7 @@ func TestServerDB(t *testing.T) {
 	never := &fakeScanner{}
 	never.noDB.Store(1 << 30)
 	without := &Server{Scanner: never, Rules: "rules-1", Token: fixed(testToken)}
-	srv3 := httptest.NewServer(without.Handler())
-	defer srv3.Close()
+	srv3 := linked(t, without.Handler(), without.TLS())
 	r3 := &Remote{URL: srv3.URL, Token: fixed(testToken), Rules: "rules-1"}
 	if _, err := r3.UpdateDB(ctx); err == nil || errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "the mirror is away") {
 		t.Errorf("an update that fails: %v", err)
@@ -782,7 +841,7 @@ func TestServerDB(t *testing.T) {
 }
 
 func TestRemoteUnreachable(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
+	srv := linked(t, http.NotFoundHandler(), holding(testToken))
 	r := &Remote{URL: srv.URL, Token: fixed(testToken)}
 	if _, err := r.UpdateDB(context.Background()); err == nil || !strings.Contains(err.Error(), "scanner: 404") {
 		t.Errorf("another server: %v", err)

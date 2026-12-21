@@ -192,6 +192,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and .Values.registry.ecrRegistries .Values.scanner.pod.serviceAccount.create (hasKey .Values.serviceAccount.annotations $role) (not (hasKey .Values.scanner.pod.serviceAccount.annotations $role)) }}
 {{- fail "registry.ecrRegistries: the images are pulled by the pod of the scanner, with its own ServiceAccount: give scanner.pod.serviceAccount.annotations the eks.amazonaws.com/role-arn of a role that pulls from ECR (or a ServiceAccount of yours: scanner.pod.serviceAccount.create=false and its name), or set scanner.pod.enabled=false to keep syft and grype beside paindash" }}
 {{- end }}
+{{- else if not .Values.demo.enabled }}
+{{- /* A scanner of one's own, asked as until 0.7.1: paindash would not start. A demo asks none. */}}
+{{- range .Values.extraEnv }}
+{{- if and (eq .name "PAINDASH_SCANNER_URL") (hasPrefix "http://" (lower (toString (default "" .value)))) }}
+{{- fail (printf "extraEnv sets PAINDASH_SCANNER_URL to %s: a scanner listens with TLS, on port 8443 unless its PAINDASH_SCANNER_LISTEN says otherwise. Upgrade it too, and set its https:// URL, with the same token" .value) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- range $class, $level := .Values.exposure.ingressClasses }}
 {{- if not (has $level (list "internet" "internal")) }}

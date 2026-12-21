@@ -37,7 +37,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `cmd/paindash-agent`, `internal/agent` | client of `/api/v1` on a user's computer: sign-in through the browser, MCP server on stdio, `api` for scripts; tested against `internal/api/testdata/v1` |
 | `internal/inventory` | `Source` interface; `Prometheus` reads kube-state-metrics series, attributes pods to workloads, derives exposure |
 | `internal/pipeline` | `Syncer` (inventory every 30 s, events), `Worker` (scan queue, hourly DB check, rematch, retries), `Enricher` (KEV, EPSS) |
-| `internal/scan` | syft/grype CLIs, here (`CLI`) or in another process (`Remote`, served by `Handler`), SBOM pruning and match rules (`RulesVersion`), registry auth, OCI provenance labels |
+| `internal/scan` | syft/grype CLIs, here (`CLI`) or in another process (`Remote`, served by `Server` over TLS: `link.go`), SBOM pruning and match rules (`RulesVersion`), registry auth, OCI provenance labels |
 | `internal/dbauth` | passwords of the database that are not in its URL: IAM tokens for Amazon RDS (`PAINDASH_DATABASE_AUTH`) |
 | `internal/store` | PostgreSQL (pgx), embedded migrations `migrations/NNN_*.sql` run at startup; `Dataset` loads the read model |
 | `internal/view` | pure read model: findings, summary, workloads, scope, promotion hints, image origin |
@@ -113,6 +113,11 @@ added. `internal/api/testdata/v1` shows what a change does to it.
   (`templates/scanner-deployment.yaml`), with the settings of the scans and nothing of paindash (database,
   auth, `extraEnv`). A new setting of the scans goes to both templates, or to the right one, and to
   `deploy/kubernetes/paindash.yaml`. The binary alone still runs syft and grype itself.
+- **The link to the scanner** (`internal/scan/link.go`) is TLS 1.3 with a certificate that both sides
+  derive from the token they share, byte for byte. The salt, the labels and that certificate are the
+  protocol: with other ones, a paindash and a scanner of two versions refuse each other (`TestLinkKeys`
+  has the values), which is to say in the changelog. No `InsecureSkipVerify`: paindash trusts that
+  certificate only.
 
 ## Before you open a PR
 

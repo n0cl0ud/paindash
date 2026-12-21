@@ -24,7 +24,8 @@ The latest release.
 - **Scanners.** syft and grype parse the content of images nobody vetted. The chart runs them in
   [a pod of their own](deploy/README.md#scanners-in-a-pod-of-their-own), which holds the registry
   credentials above and nothing of paindash: no database, no identity provider secret, no session
-  key, and not the IAM role of its pod with IRSA or EKS Pod Identity. Beside paindash
+  key, and not the IAM role of its pod with IRSA or EKS Pod Identity. paindash asks it over TLS 1.3,
+  and each knows the other by a token that never crosses the network. Beside paindash
   (`scanner.pod.enabled=false`, or the binary alone), they are separate processes with a reduced environment, and that is what they are given,
   not a sandbox: they run as the same user in the same container, and a scanner that an image takes
   over can read the rest there, the environment of paindash and the IAM role of its pod included.
@@ -75,7 +76,9 @@ What paindash reads is written by others. What each of them could try, and what 
 | **The same** | hide a vulnerable package, by removing it from the package database | nothing: no scanner sees what is not declared |
 | **A coding agent, or a script, gone wrong** | use its token | it reads `/api/v1/` and, if allowed, says what it works on: it cannot record an exception to silence what it should fix, and a claim hides nothing |
 | **Whoever reads the database or a backup** | list what you run and its vulnerabilities; make a session for anyone if the key is in it | `PAINDASH_SESSION_KEY_FILE`. API tokens are only there as hashes, useless by themselves |
-| **Another pod of the cluster** | reach port 9090, or port 8080 without the proxy | the chart's NetworkPolicy; port 8080 checks who is asking in every mode but `disabled` |
+| **Whoever listens between paindash and its scanner, or stands there**: a pod with raw sockets on a bridged network, a node, the network itself | read their token and the SBOMs, ask the scanner in the place of paindash, answer paindash in the place of the scanner | TLS 1.3 between the two, with a certificate that both derive from their token: paindash trusts no other one, says nothing before, and the token itself is never sent. **Not covered:** whoever also reads that Secret, and a token that is not random: the certificate, shown to whoever reaches the port, lets a guess be checked |
+| **Whoever reads the Secret of that token**: rights on the namespace or a pod created there, the node of one of the two pods, a backup, the values of the release when the token is in them | make the scanner pull an image with the registry credentials and read its SBOM, and answer paindash in its place | it opens nothing of paindash, of its database nor of the cluster. `PAINDASH_REGISTRY_ALLOW`, registry credentials that only read, and a new token in the Secret: both pods read it again, without a restart |
+| **Another pod of the cluster** | reach port 9090, port 8080 without the proxy, or the port of the scanner | the chart's NetworkPolicy; port 8080 checks who is asking in every mode but `disabled`; the scanner scans for who holds its token, and for nobody else |
 
 ## Verifying a release
 

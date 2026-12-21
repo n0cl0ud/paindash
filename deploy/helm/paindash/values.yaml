@@ -148,16 +148,17 @@ scanner:
   # that build; cpes: vendor:product in the NVD.
   #   - {name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}
   upstreamPackages: []
-  # syft and grype in a pod of their own, that paindash asks over HTTP. They read images that anyone can publish:
+  # syft and grype in a pod of their own, that paindash asks over TLS. They read images that anyone can publish:
   # there, they hold what pulls them (registry.pullSecret, ECR through the ServiceAccount below) and the grype DB
   # (persistence), and nothing of paindash: no database nor IAM role of it, no session key, no OIDC secret.
   pod:
-    # Deploys it: a Deployment, <name>-scanner, its Service on port 8081, and a NetworkPolicy that lets only paindash in.
+    # Deploys it: a Deployment, <name>-scanner, its Service on port 8443, and a NetworkPolicy that lets only paindash in.
     # false keeps syft and grype in the pod of paindash. A demo (demo.enabled) scans nothing, and has no such pod.
     enabled: true
-    # Token that paindash gives its scanner, stored in a Secret: 32 random characters at least (openssl rand -hex 32).
-    # Empty: the chart makes one at the first install and keeps it. Rendered without the cluster, as by helm template
-    # or Argo CD, it would make another one each time: give one here, or existingSecret.
+    # Token that paindash and its scanner share, stored in a Secret: 32 random characters at least (openssl rand
+    # -hex 32). It never crosses: both derive from it the key of the TLS between them. Empty: the chart makes one at
+    # the first install and keeps it. Rendered without the cluster, as by helm template or Argo CD, it would make
+    # another one each time: give one here, or existingSecret.
     token: ""
     # Existing Secret holding the token; takes precedence over token. Both pods read it again when it changes.
     existingSecret: ""

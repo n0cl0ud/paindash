@@ -116,7 +116,7 @@ spec:
           value: POMERIUM_AUDIENCE
         # syft and grype, in the pod of the scanner below.
         - name: PAINDASH_SCANNER_URL
-          value: http://paindash-scanner.paindash.svc:8081
+          value: https://paindash-scanner.paindash.svc:8443
         - name: PAINDASH_SCANNER_TOKEN_FILE
           value: /etc/paindash/scanner/token
         - name: TMPDIR
@@ -226,19 +226,22 @@ spec:
         - name: HOME
           value: /scratch
         ports:
-        - name: scanner
-          containerPort: 8081
+        - name: scanner-tls
+          containerPort: 8443
           protocol: TCP
         # Ready once it has a vulnerability DB: it scans nothing before, and paindash waits for it.
+        # Over TLS, like everything on that port: the kubelet checks no certificate.
         readinessProbe:
           httpGet:
             path: /readyz
-            port: scanner
+            port: scanner-tls
+            scheme: HTTPS
           timeoutSeconds: 5
         livenessProbe:
           httpGet:
             path: /healthz
-            port: scanner
+            port: scanner-tls
+            scheme: HTTPS
           periodSeconds: 20
           timeoutSeconds: 5
         resources:
@@ -295,13 +298,13 @@ spec:
   selector:
     app.kubernetes.io/name: paindash-scanner
   ports:
-  # For paindash, and nobody else: see the NetworkPolicy of the same name.
+  # For paindash, and nobody else: see the NetworkPolicy of the same name. TLS, with the key of the token.
   - name: scanner
-    port: 8081
-    targetPort: scanner
+    port: 8443
+    targetPort: scanner-tls
     protocol: TCP
 ---
-# The token of the scanner crosses in clear, and only paindash has a use for its port.
+# Only paindash has a use for the port of the scanner, and only who holds their token is answered there.
 # For a network plugin that enforces NetworkPolicies; the kubelet's probes always pass.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -320,7 +323,7 @@ spec:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: paindash
-    ports: [{port: 8081, protocol: TCP}]
+    ports: [{port: 8443, protocol: TCP}]
 ---
 apiVersion: v1
 kind: Service
@@ -385,4 +388,4 @@ spec:
 #   - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
 #   - ports: [{port: 443, protocol: TCP}, {port: 5432, protocol: TCP}, {port: 9090, protocol: TCP}]
 #   - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash-scanner}}}]
-#     ports: [{port: 8081, protocol: TCP}]
+#     ports: [{port: 8443, protocol: TCP}]

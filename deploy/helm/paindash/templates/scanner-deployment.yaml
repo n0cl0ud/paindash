@@ -76,19 +76,23 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
         ports:
-        - name: scanner
-          containerPort: 8081
+        # Not the name it had in clear: the Service of an older chart finds no such port here.
+        - name: scanner-tls
+          containerPort: 8443
           protocol: TCP
         # Ready once it has a vulnerability DB: it scans nothing before, and paindash waits for it.
+        # Over TLS, like everything on that port: the kubelet checks no certificate.
         readinessProbe:
           httpGet:
             path: /readyz
-            port: scanner
+            port: scanner-tls
+            scheme: HTTPS
           timeoutSeconds: 5
         livenessProbe:
           httpGet:
             path: /healthz
-            port: scanner
+            port: scanner-tls
+            scheme: HTTPS
           periodSeconds: 20
           timeoutSeconds: 5
         {{- with .Values.scanner.pod.resources }}

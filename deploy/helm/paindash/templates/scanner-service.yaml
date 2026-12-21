@@ -11,9 +11,9 @@ spec:
   selector:
     {{- include "paindash.scannerSelectorLabels" . | nindent 4 }}
   ports:
-  # For paindash, and nobody else: see the NetworkPolicy of the same name.
+  # For paindash, and nobody else: see the NetworkPolicy of the same name. TLS, with the key of the token.
   - name: scanner
-    port: 8081
-    targetPort: scanner
+    port: 8443
+    targetPort: scanner-tls
     protocol: TCP
 {{- end }}

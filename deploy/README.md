@@ -244,10 +244,12 @@ scanner:
   keys, and everything of `extraEnv`, `envFrom` and `extraVolumes`, which the scanner does not get. It
   has its own `scanner.pod.extraEnv`, `scanner.pod.extraVolumes`, `scanner.pod.extraVolumeMounts` and
   `scanner.pod.resources`: the 4Gi are for the scans, and `resources` can be lowered for paindash.
-- **The token** is what paindash gives the scanner with each request. The chart makes one at the
-  first install and keeps it. Both pods read it again when it changes, within a minute or two, and the
-  scans wait meanwhile. A chart rendered without the cluster, as by `helm template` or Argo CD, would
-  make another token each time: give it one, `scanner.pod.token` or a Secret of yours:
+- **The token** is what paindash and its scanner know each other by. It never crosses the network:
+  both derive from it the certificate of the TLS between them, on port 8443, and what paindash says
+  next. Nothing to issue nor to renew. The chart makes one at the first install and keeps it. Both pods
+  read it again when it changes, within a minute or two, and the scans wait meanwhile: that is how to
+  rotate it. A chart rendered without the cluster, as by `helm template` or Argo CD, would make another
+  token each time: give it one, `scanner.pod.token` or a Secret of yours:
 
   ```sh
   kubectl -n paindash create secret generic paindash-scanner --from-literal=token="$(openssl rand -hex 32)"
@@ -258,13 +260,16 @@ scanner:
     pod:
       existingSecret: paindash-scanner   # key "token"
   ```
-- **The network:** a NetworkPolicy lets only the pod of paindash reach port 8081 of the scanner, with
-  or without `networkPolicy.enabled`, for a network plugin that enforces them. The token crosses in
-  clear between the two pods.
+- **The network:** a NetworkPolicy lets only the pod of paindash reach port 8443 of the scanner, with
+  or without `networkPolicy.enabled`, for a network plugin that enforces them. With or without one,
+  that port scans for who holds the token and for nobody else, and who listens between the two pods
+  learns nothing to say again. Whoever reads the Secret of the token is one who holds it: rights on
+  the namespace, the node of one of the two pods. A token of your own is random (`openssl rand -hex
+  32`): the certificate, shown to whoever reaches the port, lets a guess be checked.
 - **One scanner:** one replica, `Recreate`, like paindash. It loads the vulnerability DB when it
   starts, and is ready once it has it. While it is away, or not ready, the scans wait: nothing fails,
-  `paindash_scans_on_hold` is 1, and the alert `PaindashScansOnHold` fires after 15 minutes. Not
-  behind a mesh or a proxy, whose own answer in place of the scanner is a failed scan
+  `paindash_scans_on_hold` is 1, and the alert `PaindashScansOnHold` fires after 15 minutes. Nothing
+  that ends TLS stands in front of it, a proxy or an ingress: paindash trusts the scanner itself
   ([why](../docs/configuration.md#a-scanner-in-its-own-process)).
 - **A demo** (`demo.enabled`) scans nothing, and has no such pod.
 
@@ -764,5 +769,6 @@ When something looks wrong afterwards: [Operating paindash](../docs/operations.m
 
 One replica, `Recreate` strategy: the old pod stops before the new one starts, so the UI is
 unavailable for a few seconds. The grype DB on the PersistentVolumeClaim is kept. A [scanner in a pod
-of its own](#scanners-in-a-pod-of-their-own) is upgraded with paindash, by the same chart: one with
-other matching rules is refused until both have the same, and the scans wait meanwhile.
+of its own](#scanners-in-a-pod-of-their-own) is upgraded with paindash, by the same chart, and the
+image with the chart: a scanner of 0.7.1 or before, which listened in clear, or one with other matching
+rules, is refused until both are the same, and the scans wait meanwhile.

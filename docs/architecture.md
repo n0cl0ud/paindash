@@ -348,7 +348,7 @@ flowchart LR
         WORKER["Scan queue and rematch<br/>scan.Remote"]
     end
     subgraph sc ["scanner pod: paindash scanner"]
-        HANDLER["scan.Handler<br/>port 8081, bearer token"]
+        HANDLER["scan.Server<br/>port 8443, TLS 1.3"]
         SYFT["syft"]
         GRYPE["grype"]
         VDB[("grype DB<br/>on its volume")]
@@ -366,9 +366,15 @@ flowchart LR
     WORKER -->|"SBOMs, findings"| PG
 ```
 
-- **Three calls**, each with the token that both read from `PAINDASH_SCANNER_TOKEN_FILE`: the SBOM of a
-  reference, the matches of an SBOM (parsed by the scanner, answered as JSON), and the update of the
-  vulnerability database. A reference is 4 KiB at most, an SBOM and an answer 256 MB.
+- **Three calls**, over TLS 1.3: the SBOM of a reference, the matches of an SBOM (parsed by the scanner,
+  answered as JSON), and the update of the vulnerability database. A reference is 4 KiB at most, an SBOM
+  and an answer 256 MB.
+- **Each knows the other by the token** that both read from `PAINDASH_SCANNER_TOKEN_FILE`, and that never
+  crosses (`scan/link.go`). Both derive from it, with HKDF-SHA-256, the Ed25519 key and the certificate
+  that the scanner serves with, and what paindash says once the handshake is done. paindash trusts that
+  certificate and no other: neither the authorities of the system, nor the name in the URL. The token is
+  read again at each call, on both sides: a Secret that changes restarts nothing
+  ([why](decisions.md#31-between-paindash-and-its-scanner-tls-with-the-key-of-their-token)).
 - **The scanner checks what it pulls:** a reference with its digest, of a registry of
   `PAINDASH_REGISTRY_ALLOW` when there is such a list, and never of an address local to its pod, whoever
   asks. Its credentials are the ones of the registries: the pull secret, and its own ServiceAccount for
@@ -383,7 +389,7 @@ flowchart LR
   own](../deploy/README.md#scanners-in-a-pod-of-their-own)).
 - **A scanner that could not be asked** says nothing of the image (`scan.ErrUnavailable`): not
   reached, starting without its vulnerability DB yet (it loads it by itself, and answers a 503 of its
-  own until then, not the one of a proxy in front of it), another token or other rules. The image
+  own until then), another token, another version of the link or other rules. The image
   goes back in the queue without a counted attempt, the scans wait 30 seconds, and
   `paindash_scans_on_hold` is 1. One that goes away once asked is a failed scan, counted: the image
   may be what stopped it.

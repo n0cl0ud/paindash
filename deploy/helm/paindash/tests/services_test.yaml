@@ -64,7 +64,7 @@ tests:
       - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
       - ports: [{port: 443, protocol: TCP}, {port: 5432, protocol: TCP}, {port: 9090, protocol: TCP}]
       - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: paindash-scanner, app.kubernetes.io/instance: RELEASE-NAME}}}]
-        ports: [{port: 8081, protocol: TCP}]
+        ports: [{port: 8443, protocol: TCP}]
   - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
 - it: has no way to a scanner when syft and grype stay beside paindash
   set:

@@ -23,7 +23,7 @@ spec:
         matchLabels:
           {{- include "paindash.selectorLabels" . | nindent 10 }}
     ports:
-    - port: 8081
+    - port: 8443
       protocol: TCP
   {{- if .Values.networkPolicy.enabled }}
   egress:

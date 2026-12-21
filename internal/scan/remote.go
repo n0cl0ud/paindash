@@ -3,8 +3,7 @@ package scan
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +25,7 @@ import (
 const (
 	rulesHeader = "Paindash-Rules"
 	// notReadyHeader is on the 503 of a scanner without a vulnerability DB yet:
-	// what stands in front of it has its own 503, which may be about the image.
+	// a 503 without it says something else, which may be about the image.
 	notReadyHeader  = "Paindash-Not-Ready"
 	maxRef          = 4 << 10
 	maxScannerError = 1 << 10 // syft and grype: the end of what they print, where the cause is
@@ -51,18 +50,21 @@ func (u unavailable) Is(target error) bool { return target == ErrUnavailable }
 // pulled and parsed there, away from the database and the secrets of paindash.
 // Server is its other end.
 type Remote struct {
-	URL   string // of the scanner: http://paindash-scanner:8081
-	Token Token  // what it expects from its callers
+	URL   string // of the scanner: https://paindash-scanner:8443
+	Token Token  // what it shares with its callers, and never crosses: see link
 	// Rules are the matching rules of paindash. A scanner with other ones is
 	// another version of it, or has other settings: its matches would be
 	// recorded as made with these.
 	Rules string
+
+	link link
 }
 
 // Token gives the token that paindash and its scanner share: where no
 // NetworkPolicy is enforced, it is all that stands between a caller and the
 // credentials of the registries. It is asked for at each call, so that the
-// Secret that holds it changes without a restart of either.
+// Secret that holds it changes without a restart of either. Who reads it can
+// ask the scanner, and answer in its place.
 type Token func() (string, error)
 
 // TokenFile reads the token from a file, such as a mounted Secret.
@@ -79,19 +81,6 @@ func TokenFile(path string) Token {
 		return token, nil
 	}
 }
-
-// scannerClient asks the scanner, and nothing else. It follows no redirection:
-// a scanner that an image took over would send paindash to what paindash can
-// reach, and bring the answer back as an SBOM. It has no proxy: the one of the
-// environment is for the registries. And it makes a connection for each call:
-// one kept from the call before fails the same way whether the scanner
-// restarted meanwhile or went away during the scan, which is not the same.
-var scannerClient = func() *http.Client {
-	direct := http.DefaultTransport.(*http.Transport).Clone()
-	direct.Proxy = nil
-	direct.DisableKeepAlives = true
-	return &http.Client{Transport: direct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}()
 
 func (r *Remote) SBOM(ctx context.Context, ref string) ([]byte, error) {
 	return r.post(ctx, "/sbom", "text/plain", []byte(ref))
@@ -159,10 +148,10 @@ func (r *Remote) UpdateDB(ctx context.Context) (time.Time, error) {
 var remoteTimeout = 20 * time.Minute
 
 // post returns what the scanner answers, or its error as it would be without
-// the network in between. A scanner that was not reached, or that says itself
-// that it does not work for this paindash yet, is ErrUnavailable. One that goes
-// away during a scan is not, as the image may be why: a mesh or a proxy in
-// front of it then answers 502, 503 or 504 in its place.
+// the network in between. A scanner that was not reached, that does not show
+// the key of the token, or that says itself that it does not work for this
+// paindash yet, is ErrUnavailable. One that goes away during a scan is not, as
+// the image may be why.
 func (r *Remote) post(ctx context.Context, path, contentType string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
@@ -172,17 +161,24 @@ func (r *Remote) post(ctx context.Context, path, contentType string, body []byte
 	if err != nil {
 		return nil, fmt.Errorf("scanner: %w", err)
 	}
-	token, err := r.Token()
-	if err != nil {
-		return nil, unavailable{fmt.Errorf("the token of the scanner: %w", err)}
+	if req.URL.Scheme != "https" {
+		return nil, unavailable{errors.New("PAINDASH_SCANNER_URL: a scanner is asked over https, and what paindash says to it never crosses in clear")}
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	keys, err := r.link.of(r.Token)
+	if err != nil {
+		return nil, unavailable{fmt.Errorf("the token of the scanner, PAINDASH_SCANNER_TOKEN_FILE: %w", err)}
+	}
+	req.Header.Set("Authorization", "Bearer "+keys.bearer)
 	req.Header.Set(rulesHeader, r.Rules)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := scannerClient.Do(req)
+	resp, err := keys.client.Do(req)
 	if err != nil {
+		// Nothing was said to it: the connection is made once the key is checked.
+		if other := new(tls.CertificateVerificationError); errors.As(err, &other) {
+			return nil, unavailable{fmt.Errorf("the scanner does not hold the token of paindash, or something ends TLS in front of it: both need the same PAINDASH_SCANNER_TOKEN_FILE (%s)", truncate(other.Err.Error(), 200))} // what answers there chooses that text
+		}
 		if err = fmt.Errorf("scanner: %w", err); !reached.Load() {
 			return nil, unavailable{err}
 		}
@@ -235,7 +231,10 @@ type Server struct {
 	// Allowed): a reference to pull is a way to use the credentials of the
 	// registries, which go nowhere else, whoever asks.
 	Registries []string
+	// Warn, when there is one, is told that the token can no longer be read.
+	Warn func(msg string, args ...any)
 
+	link     link
 	updating sync.Mutex  // one update of the vulnerability DB at a time
 	loaded   atomic.Bool // there is one: without it, every match fails
 }
@@ -272,13 +271,20 @@ func (s *Server) updateDB(ctx context.Context) (time.Time, error) {
 	return built, err
 }
 
+// TLS is how a Server listens: with the key of its token, for the paindash
+// that holds it too. Its Handler scans for nobody otherwise.
+func (s *Server) TLS() *tls.Config {
+	_, _ = s.link.of(s.Token) // the key it shows from then on, should the token no longer be read
+	return s.link.server(s.Token, s.Warn)
+}
+
 func (s *Server) Handler() http.Handler {
 	authorized := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			token, err := s.Token()
+			keys, err := s.link.of(s.Token)
 			got, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			sum, want := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(token))
-			if err != nil || token == "" || !bearer || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+			// In clear, what paindash says could be said again by who listened.
+			if err != nil || r.TLS == nil || !bearer || !keys.said(got) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
