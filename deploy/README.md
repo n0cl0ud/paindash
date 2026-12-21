@@ -426,7 +426,7 @@ With a coding agent, [this prompt](install-prompt.md) goes through the steps bel
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.7.1@sha256:5a7c9356f3bb5db4ef65c34cba5516e2b21f3bfdfe3d2b267ec3a9445a11cd8a \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.8.0 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -442,7 +442,7 @@ Then install the chart published with each release:
 ```sh
 kubectl create namespace paindash
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.7.1 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.8.0 \
   -n paindash -f values.yaml
 ```
 
@@ -621,7 +621,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.7.1@sha256:5a7c9356f3bb5db4ef65c34cba5516e2b21f3bfdfe3d2b267ec3a9445a11cd8a hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.8.0 hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...
@@ -756,7 +756,7 @@ Known limits:
 ## Upgrades
 
 ```sh
-helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.7.1 \
+helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.8.0 \
   -n paindash -f values.yaml
 ```
 

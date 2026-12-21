@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 The token that paindash and its scanner share no longer crosses the network: the link between the two
 pods is TLS, with a key that both derive from it.
