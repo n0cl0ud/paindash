@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -32,6 +33,9 @@ type fakeIdP struct {
 
 	mu     sync.Mutex
 	claims map[string]any // added to the next ID tokens
+	info   map[string]any // what the userinfo endpoint answers; nil: 503
+	asked  int            // requests to the userinfo endpoint
+	issuer string         // default: the URL of the server
 	codes  map[string]grant
 }
 
@@ -54,7 +58,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer": f.srv.URL, "authorization_endpoint": f.srv.URL + "/authorize",
+			"issuer": cmp.Or(f.issuer, f.srv.URL), "userinfo_endpoint": f.srv.URL + "/userinfo", "authorization_endpoint": f.srv.URL + "/authorize",
 			"token_endpoint": f.srv.URL + "/token", "jwks_uri": f.srv.URL + "/jwks",
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 		})
@@ -66,6 +70,17 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		}}})
 	})
 	mux.HandleFunc("POST /token", f.token)
+	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.asked++
+		if f.info == nil || r.Header.Get("Authorization") != "Bearer at" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(f.info)
+	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -100,7 +115,7 @@ func (f *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	g, found := f.codes[r.PostForm.Get("code")]
 	delete(f.codes, r.PostForm.Get("code")) // a code is used once
-	claims := map[string]any{"iss": f.srv.URL, "aud": clientID, "sub": "u-1", "nonce": g.nonce,
+	claims := map[string]any{"iss": cmp.Or(f.issuer, f.srv.URL), "aud": clientID, "sub": "u-1", "nonce": g.nonce,
 		"iat": time.Now().Unix(), "exp": time.Now().Add(5 * time.Minute).Unix()}
 	for k, v := range f.claims {
 		claims[k] = v
@@ -323,11 +338,148 @@ func TestOIDCProviderDown(t *testing.T) {
 	}
 }
 
-func TestStringsAt(t *testing.T) {
-	claims := map[string]any{"groups": []any{"a", 1, "b"}, "one": "x", "realm_access": map[string]any{"roles": []any{"r"}}}
-	for path, want := range map[string]string{"groups": "a,b", "one": "x", "realm_access.roles": "r", "missing": "", "one.deeper": ""} {
-		if got := strings.Join(stringsAt(claims, path), ","); got != want {
+func TestGroupsAt(t *testing.T) {
+	var claims map[string]any
+	if err := json.Unmarshal([]byte(`{
+		"groups": ["a", 1, "b"], "one": "x", "none": [], "null": null, "flags": {"admin": false},
+		"realm_access": {"roles": ["r"]},
+		"resource_access": {"paindash.example.com": {"roles": ["c"]}},
+		"https://example.com/groups": ["auth0"],
+		"cognito:groups": ["pool"],
+		"urn:zitadel:iam:org:project:roles": {"viewer": {"1": "acme.test"}, "admin": {"1": "acme.test"}},
+		"listed": [{"admin": {"1": "acme.test"}}, {"viewer": {"1": "acme.test"}}]
+	}`), &claims); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"groups": "a,b", "one": "x", "none": "", "null": "-", "flags": "", "missing": "-", "one.deeper": "-", "realm_access.none": "-", ".": "-", "": "-",
+		"realm_access.roles":                         "r",
+		"resource_access.paindash.example.com.roles": "c",
+		"https://example.com/groups":                 "auth0",
+		"cognito:groups":                             "pool",
+		"urn:zitadel:iam:org:project:roles":          "admin,viewer",
+		"listed":                                     "admin,viewer",
+	} {
+		groups, found := groupsAt(claims, path)
+		got := strings.Join(groups, ",")
+		if !found {
+			got = "-"
+		}
+		if got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+}
+
+// What the ID token does not say is asked at the userinfo endpoint.
+func TestOIDCUserInfo(t *testing.T) {
+	overage := map[string]any{"preferred_username": "alice", "_claim_names": map[string]any{"groups": "src1"},
+		"_claim_sources": map[string]any{"src1": map[string]any{"endpoint": "https://graph.example.com/getMemberObjects"}}}
+	for _, tc := range []struct {
+		name       string
+		token      map[string]any
+		info       map[string]any
+		open       bool // anybody is let in
+		user       string
+		groups     string
+		asked      int
+		status     int
+		says       string
+		tokensKept bool
+		apart      bool // the endpoint gave groups to somebody before
+	}{
+		{name: "all in the ID token", token: map[string]any{"preferred_username": "alice", "groups": []string{"paindash"}},
+			info: map[string]any{"sub": "u-1", "preferred_username": "other", "groups": []string{"admin"}}, user: "alice", groups: "paindash"},
+		{name: "all at the endpoint", info: map[string]any{"sub": "u-1", "email": "a@example.com", "email_verified": true, "groups": []string{"paindash"}},
+			user: "a@example.com", groups: "paindash", asked: 1},
+		{name: "the name of the ID token stays", token: map[string]any{"preferred_username": "alice"},
+			info: map[string]any{"sub": "u-1", "email": "a@example.com", "email_verified": true, "groups": []string{"paindash"}}, user: "alice", groups: "paindash", asked: 1},
+		{name: "the groups of the ID token stay", token: map[string]any{"groups": []string{"paindash"}},
+			info: map[string]any{"sub": "u-1", "preferred_username": "alice", "groups": []string{"admin"}}, user: "alice", groups: "paindash", asked: 1},
+		{name: "no group in the ID token is an answer", token: map[string]any{"preferred_username": "alice", "groups": []string{}},
+			info: map[string]any{"sub": "u-1", "groups": []string{"paindash"}}, status: http.StatusForbidden, says: "not allowed in paindash"},
+		{name: "an email that is not verified", info: map[string]any{"sub": "u-1", "email": "boss@example.com", "groups": []string{"paindash"}},
+			user: "u-1", groups: "paindash", asked: 1},
+		{name: "about somebody else", info: map[string]any{"sub": "u-2", "preferred_username": "bob", "groups": []string{"paindash"}},
+			asked: 1, status: http.StatusForbidden, says: "not allowed in paindash"},
+		{name: "about nobody", apart: true, info: map[string]any{"groups": []string{"paindash"}},
+			asked: 1, status: http.StatusForbidden, says: "did not give your groups", tokensKept: true},
+		// Maybe they left their last group: a refusal, that their tokens learn.
+		{name: "down, never gave groups", asked: 1, status: http.StatusForbidden, says: "not allowed in paindash"},
+		{name: "down, gave groups before", apart: true, asked: 1, status: http.StatusForbidden, says: "did not give your groups", tokensKept: true},
+		{name: "an email that the ID token says is not verified", token: map[string]any{"email_verified": false, "groups": []string{"paindash"}},
+			info: map[string]any{"sub": "u-1", "email": "boss@example.com", "email_verified": true}, user: "u-1", groups: "paindash", asked: 1},
+		{name: "down, groups known", token: map[string]any{"groups": []string{"paindash"}}, user: "u-1", groups: "paindash", asked: 1},
+		{name: "down, anybody is let in", open: true, user: "u-1", asked: 1},
+		{name: "too many groups", token: overage, status: http.StatusForbidden, says: "too many groups", tokensKept: true},
+		{name: "too many groups, anybody is let in", token: overage, open: true, user: "alice"},
+		{name: "no groups anywhere", info: map[string]any{"sub": "u-1"}, asked: 1, status: http.StatusForbidden, says: "not allowed in paindash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeIdP(t)
+			f.claims, f.info = tc.token, tc.info
+			table := newTable(time.Now)
+			subject := subjectOf(f.srv.URL, "u-1")
+			// Signed in before, with an API token that has this group.
+			if err := table.SeePrincipal(context.Background(), subject, []string{"paindash"}, time.Now().Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			policy := Policy{Allowed: []string{"paindash"}, Editors: []string{"admin"}, Principals: NewPrincipals(table, testLog)}
+			if tc.open {
+				policy.Allowed = nil
+			}
+			a, b := oidcSite(t, f, policy, "")
+			if tc.apart {
+				f.claims, f.info = map[string]any{"sub": "u-0"}, map[string]any{"sub": "u-0", "groups": []string{"paindash"}}
+				f.login(t, newBrowser(a.Middleware(echo), site), "/")
+				f.claims, f.info, f.asked = tc.token, tc.info, 0
+			}
+			res := f.login(t, b, "/")
+			if want := cmp.Or(tc.status, http.StatusSeeOther); res.StatusCode != want {
+				t.Fatalf("%d, want %d", res.StatusCode, want)
+			}
+			if page := body(res); !strings.Contains(page, tc.says) {
+				t.Errorf("page: %s", page)
+			}
+			u := b.user(t)
+			if (u != nil) != (tc.user != "") || u != nil && (u.Email != tc.user || strings.Join(u.Groups, ",") != tc.groups) {
+				t.Errorf("user: %+v", u)
+			}
+			if f.asked != tc.asked {
+				t.Errorf("userinfo asked %d times, want %d", f.asked, tc.asked)
+			}
+			if tc.status != 0 && (len(table.seen[subject].Groups) == 1) != tc.tokensKept {
+				t.Errorf("groups of the API tokens: %v", table.seen[subject].Groups)
+			}
+		})
+	}
+}
+
+// The slash at the end of an issuer is easy to forget: the one of the provider
+// is taken. Another issuer is refused.
+func TestOIDCIssuerSlash(t *testing.T) {
+	for _, tc := range []struct {
+		configured, discovered string
+		ok                     bool
+	}{{"", "/", true}, {"/", "", true}, {"/", "/", true}, {"", "/other", false}, {"", "//", false}} {
+		f := newFakeIdP(t)
+		f.issuer = f.srv.URL + tc.discovered
+		f.set(map[string]any{"preferred_username": "alice", "groups": []string{}})
+		a, err := NewOIDC(context.Background(), OIDCConfig{Issuer: f.srv.URL + tc.configured, ClientID: clientID, ClientSecret: clientSecret},
+			SessionConfig{Key: testKey(), PublicURL: site, Log: testLog})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := newBrowser(a.Middleware(echo), site)
+		if !tc.ok {
+			if res := b.do(http.MethodGet, "/auth/login", nil); res.StatusCode != http.StatusBadGateway {
+				t.Errorf("%+v: %d", tc, res.StatusCode)
+			}
+			continue
+		}
+		f.login(t, b, "/")
+		if u := b.user(t); u == nil || u.Email != "alice" {
+			t.Errorf("%+v: %+v", tc, u)
 		}
 	}
 }

@@ -203,7 +203,9 @@ bypasses, so they wait for a deliberate threat model (roadmap).
 **Implies.** Local accounts are checked on every request (removed, locked by a `*` or given a new
 password: signed out), OpenID Connect users and groups at sign-in only: their sessions last 1 h
 instead of 12, which the UI renews by itself. Refresh tokens would shorten that, for one more secret
-to keep per user.
+to keep per user. OpenID Connect is the only protocol of single sign-on: SAML and LDAP come through a
+provider that speaks both (Keycloak). Checking signed XML is where SAML implementations keep being
+bypassed, and binding to a directory would show paindash the passwords.
 
 ### 26. API tokens that cannot hide anything
 **Decision.** Personal tokens for scripts and agents, in every authentication mode: made in the UI,

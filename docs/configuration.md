@@ -152,7 +152,7 @@ syft and grype (`PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*`, `GRYPE_*`, the prox
 | `PAINDASH_OIDC_CLIENT_ID`<br><sub>`auth.oidc.clientId`</sub> | | `oidc` (required): the client |
 | `PAINDASH_OIDC_CLIENT_SECRET`<br><sub>`auth.oidc.existingSecret`</sub> | | `oidc`: the client secret; none for a public client (PKCE only) |
 | `PAINDASH_OIDC_SCOPES`<br><sub>`auth.oidc.scopes`</sub> | `openid,email,profile` | `oidc`: scopes requested |
-| `PAINDASH_OIDC_GROUPS_CLAIM`<br><sub>`auth.oidc.groupsClaim`</sub> | `groups` | `oidc`: ID token claim holding the groups; a dotted path such as `realm_access.roles` reaches into objects |
+| `PAINDASH_OIDC_GROUPS_CLAIM`<br><sub>`auth.oidc.groupsClaim`</sub> | `groups` | `oidc`: claim holding the groups, in the ID token, else at the userinfo endpoint; a dotted path such as `realm_access.roles` reaches into objects. [By provider](../deploy/README.md#openid-connect) |
 | `PAINDASH_OIDC_TRUST_EMAIL`<br><sub>`auth.oidc.trustEmail`</sub> | `false` | `oidc`: name users by their email even when the provider does not send `email_verified` (Entra ID); one it says is not verified is never used |
 | `PAINDASH_USERS_FILE`<br><sub>`auth.local.existingSecret`</sub> | | `local` (required): the accounts, `name:bcrypt-hash[:group,…]` lines (`paindash hash-password`), read again when the file changes; `*` in front of a hash locks the account |
 | `PAINDASH_TRUSTED_PROXIES`<br><sub>`auth.trustedProxies`</sub> | | `local`: addresses or CIDRs of the reverse proxies in front of paindash, e.g. the pods' range `10.42.0.0/16`. Their `X-Forwarded-For` then names the client for the sign-in rate limits; without it, everyone behind a proxy counts as one client |

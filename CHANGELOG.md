@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+Sign-in with any OpenID Connect provider.
+
+When upgrading, with `oidc`: when an ID token has no groups, or only `sub` to name the user, paindash now
+asks the userinfo endpoint of the provider.
+
+- The groups found there count: check that the ones your policy names are meant.
+- Where egress is filtered, let paindash reach it (`graph.microsoft.com` for Entra ID): a sign-in that needs
+  it waits up to 10 seconds, then has only what the ID token says.
+- Somebody who was named by an identifier gets their name. Their API tokens and the fix tasks they
+  reserved keep the one of before: to revoke all their tokens, see `paindash token list`.
+
+- **Groups and names from the userinfo endpoint**, when the ID token has none (Authelia, GitLab): everybody
+  was refused, or named by an identifier.
+- **Groups under a claim whose name has dots**, such as `https://example.com/groups` (Auth0) or the roles
+  of a Keycloak client named by its host, and **roles sent as an object** (Zitadel).
+- **The slash at the end of an issuer** (Auth0, Authentik) can be forgotten, or be there for nothing.
+- **Entra ID, more than 200 groups:** when the policy keeps the user out, the page says why, and their API
+  tokens keep their rights meanwhile.
+- `paindash token revoke <user>` also revokes the tokens that the same user made under another name.
+- When a sign-in is refused, the log has the groups that the provider sent, or the names of the claims.
+- What to set for each provider, for a private CA, and for SAML and LDAP:
+  [OpenID Connect](deploy/README.md#openid-connect).
+
 ## 0.9.0
 
 Who reads what: an access policy gives each group a role on a part of what runs, and the same paindash

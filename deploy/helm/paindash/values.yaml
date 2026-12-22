@@ -103,7 +103,8 @@ auth:
     existingSecretKey: client-secret
     # Scopes (binary default openid, email, profile); add "groups" where the provider needs it.
     scopes: []
-    # ID token claim holding the groups (binary default "groups"); a dotted path reaches into objects, e.g. realm_access.roles.
+    # Claim holding the groups, in the ID token, else at the userinfo endpoint (binary default "groups"); a dotted
+    # path reaches into objects, e.g. realm_access.roles. What each provider sends: deploy/README.md#openid-connect.
     groupsClaim: ""
     # Name users by their email even when the provider does not say that it is verified, as Entra ID (binary default false).
     trustEmail: false

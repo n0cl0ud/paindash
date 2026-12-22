@@ -189,7 +189,8 @@ func (a *Sessions) signIn(w http.ResponseWriter, r *http.Request, s session, rd 
 		note(r.Context(), s.Subject, a.policy.relevant(s.Groups), time.Unix(now.Unix(), 0))
 	}
 	if !allowed {
-		a.log.Warn("sign-in refused: in none of the allowed groups", "user", s.Email)
+		// Their names as the provider writes them: object IDs, a leading slash...
+		a.log.Warn("sign-in refused: in none of the allowed groups", "user", s.Email, "groups", s.Groups[:min(len(s.Groups), 50)], "count", len(s.Groups))
 		a.render(w, http.StatusForbidden, page{Title: "Access denied", Message: "Your account is not allowed in paindash. Ask an administrator to add you to an allowed group."})
 		return
 	}

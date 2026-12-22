@@ -1375,9 +1375,11 @@ func (s *Store) RevokeToken(ctx context.Context, id int64, subject string) (bool
 	return tag.RowsAffected() > 0, err
 }
 
-// RevokeTokensOf deletes all the tokens of whoever has that name.
+// RevokeTokensOf deletes all the tokens of whoever has that name on one of
+// them: the others can have another name, the one of that day.
 func (s *Store) RevokeTokensOf(ctx context.Context, owner string) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE owner = $1`, owner)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE owner = $1
+		OR subject IN (SELECT subject FROM api_tokens WHERE owner = $1 AND subject <> '')`, owner)
 	return tag.RowsAffected(), err
 }
 

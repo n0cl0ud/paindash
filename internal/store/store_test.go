@@ -752,8 +752,19 @@ func TestTokenStore(t *testing.T) {
 	if n, err := st.RevokeToken(ctx, a.ID, "s|alice"); err != nil || !n {
 		t.Errorf("%v %v", n, err)
 	}
-	if n, err := st.RevokeTokensOf(ctx, "bob"); err != nil || n != 1 {
+	// All of bob: the token he made under another name too, not the one of
+	// somebody else, nor one that belongs to no known account.
+	for _, tok := range []model.APIToken{{Name: "d", Owner: "u-1", Subject: "s|bob"}, {Name: "e", Owner: "bob"}, {Name: "f", Owner: "nobody"}} {
+		tok.Mode, tok.Role, tok.ExpiresAt = "oidc", "reader", time.Now().Add(time.Hour)
+		if _, err := st.AddToken(ctx, []byte(tok.Name), tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := st.RevokeTokensOf(ctx, "bob"); err != nil || n != 3 {
 		t.Errorf("all of bob: %d %v", n, err)
+	}
+	if n, err := st.RevokeTokensOf(ctx, "nobody"); err != nil || n != 1 {
+		t.Errorf("no subject: %d %v", n, err)
 	}
 	if left, err := st.Tokens(ctx, ""); err != nil || len(left) != 1 || left[0].Name != "b" {
 		t.Errorf("%+v %v", left, err)

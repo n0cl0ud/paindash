@@ -617,9 +617,49 @@ auth:
 A user is named by the `email` claim when the provider says that it is verified (`email_verified`),
 else by `preferred_username`, else by `sub`: that name signs the exceptions. Entra ID never sends
 `email_verified`: set `auth.oidc.trustEmail=true` to name its users by their email. Groups are read
-at sign-in. The provider is discovered at the first sign-in, so
+at sign-in, in the ID token, else at the userinfo endpoint of the provider, which paindash also asks for
+the name when the ID token only has `sub`. The provider is discovered at the first sign-in, so
 paindash starts while it is unreachable. Signing out of paindash does not sign out of the provider:
 signing in again can be immediate.
+
+Any OpenID Connect provider works that has a discovery document and signs its ID tokens with a public
+key (RS, PS, ES or EdDSA algorithms; not HS256). What differs is where the groups are, and what they
+look like: write them in the policy as the provider sends them.
+
+| Provider | Issuer | Groups |
+|---|---|---|
+| Keycloak | `https://<host>/realms/<realm>` | a "Group Membership" mapper on the client, named `groups`; with "Full group path", they start with a slash: `/paindash`. Roles: `groupsClaim: realm_access.roles`, once their mapper adds them to the ID token |
+| Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | the groups claim of the app registration: object IDs, not names. See below for app roles |
+| Okta | `https://<org>.okta.com`, or an authorization server of yours | a `groups` claim in the ID token, with a filter, and `groups` in `scopes` |
+| Auth0 | `https://<tenant>.<region>.auth0.com/` | an Action adds a claim named by a URL of yours: `groupsClaim: https://example.com/groups` |
+| Google | `https://accounts.google.com` | none. `groupsClaim: hd` makes the Workspace domain the only group: `allowedGroups: [example.com]`. Without it, any Google account that the client accepts gets in |
+| AWS Cognito | `https://cognito-idp.<region>.amazonaws.com/<pool-id>` | `groupsClaim: "cognito:groups"` |
+| GitLab | `https://gitlab.com`, or yours | the paths of the groups, at the userinfo endpoint |
+| Authelia | `https://<host>` | `groups` in `scopes`, at the userinfo endpoint |
+| Zitadel | `https://<host>` | `groupsClaim: "urn:zitadel:iam:org:project:roles"`: the names of the roles |
+| Dex | the `issuer` of its configuration | `groups` in `scopes` |
+
+paindash is tried with Keycloak, Authelia and Dex; the other rows come from the documentation of the
+providers. Nobody gets in, or not as they should: the log of paindash has the groups it read, and the
+claims it got when there were none ([Operations](../docs/operations.md#sign-in-is-refused-access-denied)).
+
+**Entra ID, above 200 groups:** the token of somebody in more groups than that has none: they have
+no more rights than somebody without a group, and when that keeps them out, the page says why. Have the application send only the groups assigned to it, or define
+app roles, assign them to groups, and set `groupsClaim: roles`.
+
+**A provider with a certificate of a private CA:** mount the CA, and add it to those of the image.
+
+```yaml
+extraVolumes: [{name: sso-ca, configMap: {name: sso-ca}}]        # the CA in PEM, under a key such as ca.crt
+extraVolumeMounts: [{name: sso-ca, mountPath: /etc/paindash/ca, readOnly: true}]
+extraEnv: [{name: SSL_CERT_DIR, value: /etc/paindash/ca}]
+```
+
+<a id="saml-and-ldap"></a>
+**SAML, LDAP, Active Directory, GitHub:** paindash speaks OpenID Connect only. Put a provider that
+speaks both in between: Keycloak ("Identity providers" for SAML and GitHub, "User federation" for LDAP),
+or Dex for LDAP and GitHub. Not Dex for SAML: its authors
+[warn against that connector](https://dexidp.io/docs/connectors/saml/).
 
 ### Local accounts
 

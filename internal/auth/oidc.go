@@ -1,15 +1,20 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -23,8 +28,9 @@ type OIDCConfig struct {
 	ClientID     string
 	ClientSecret string   // empty for a public client (PKCE only)
 	Scopes       []string // default openid, email, profile
-	// GroupsClaim names the ID token claim holding the groups (default
-	// "groups"); a dotted path reaches into objects, e.g. realm_access.roles.
+	// GroupsClaim names the claim holding the groups (default "groups"), read
+	// in the ID token, else at the userinfo endpoint; a dotted path reaches into
+	// objects, e.g. realm_access.roles.
 	GroupsClaim string
 	// TrustEmail names users by their email even when the provider does not
 	// say that it is verified (Entra ID never does).
@@ -36,9 +42,18 @@ type oidcLogin struct {
 	redirect string
 	client   *http.Client
 
-	mu    sync.Mutex
+	mu   sync.Mutex
+	prov *provider
+}
+
+// provider is what the discovery of the identity provider gave.
+type provider struct {
+	*oidc.Provider
 	oauth *oauth2.Config
 	ver   *oidc.IDTokenVerifier
+	// groupsApart: the userinfo endpoint gave groups that an ID token did not
+	// have, once. Only then does its failure mean that the groups are not known.
+	groupsApart atomic.Bool
 }
 
 // loginState travels in the login cookie between the redirect to the identity
@@ -76,7 +91,7 @@ func NewOIDC(ctx context.Context, cfg OIDCConfig, sc SessionConfig) (*Sessions, 
 	// Discovered now in the background, to log a wrong issuer early without
 	// delaying the start.
 	go func() {
-		if _, _, err := a.oidc.provider(ctx); err != nil {
+		if _, err := a.oidc.provider(ctx); err != nil {
 			a.log.Warn("OpenID Connect provider unreachable, retried at the next sign-in", "issuer", cfg.Issuer, "err", err)
 		}
 	}()
@@ -87,26 +102,55 @@ func (o *oidcLogin) ctx(ctx context.Context) context.Context {
 	return oidc.ClientContext(ctx, o.client)
 }
 
-func (o *oidcLogin) provider(ctx context.Context) (*oauth2.Config, *oidc.IDTokenVerifier, error) {
+func (o *oidcLogin) provider(ctx context.Context) (*provider, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.oauth == nil {
+	if o.prov == nil {
 		p, err := oidc.NewProvider(o.ctx(ctx), o.cfg.Issuer)
+		// The issuers of some end with a slash (Auth0, Authentik), easy to forget
+		// or to add. Nothing else may differ.
+		if e, ok := errors.AsType[*oidc.IssuerMismatchError](err); ok && strings.TrimSuffix(e.Discovered, "/") == strings.TrimSuffix(o.cfg.Issuer, "/") {
+			p, err = oidc.NewProvider(o.ctx(ctx), e.Discovered)
+		}
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		o.oauth = &oauth2.Config{
-			ClientID: o.cfg.ClientID, ClientSecret: o.cfg.ClientSecret,
-			Endpoint: p.Endpoint(), RedirectURL: o.redirect, Scopes: o.cfg.Scopes,
+		o.prov = &provider{
+			Provider: p,
+			oauth: &oauth2.Config{
+				ClientID: o.cfg.ClientID, ClientSecret: o.cfg.ClientSecret,
+				Endpoint: p.Endpoint(), RedirectURL: o.redirect, Scopes: o.cfg.Scopes,
+			},
+			ver: p.Verifier(&oidc.Config{ClientID: o.cfg.ClientID}),
 		}
-		o.ver = p.Verifier(&oidc.Config{ClientID: o.cfg.ClientID})
 	}
-	return o.oauth, o.ver, nil
+	return o.prov, nil
+}
+
+// userInfo asks the userinfo endpoint what the ID token does not say. Nil when
+// the provider has no such endpoint.
+func (o *oidcLogin) userInfo(ctx context.Context, p *provider, tok *oauth2.Token, subject string) (map[string]any, error) {
+	if p.UserInfoEndpoint() == "" {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(o.ctx(ctx), 10*time.Second)
+	defer cancel()
+	info, err := p.UserInfo(ctx, oauth2.StaticTokenSource(tok))
+	if err != nil {
+		return nil, err
+	}
+	// OpenID Connect Core 5.3.2: an answer about somebody else is not to be used.
+	if info.Subject != subject {
+		return nil, errors.New("the userinfo endpoint answered for another subject than the ID token")
+	}
+	var claims map[string]any
+	err = info.Claims(&claims)
+	return claims, err
 }
 
 // startOIDC sends the browser to the identity provider.
 func (a *Sessions) startOIDC(w http.ResponseWriter, r *http.Request, rd string) {
-	conf, _, err := a.oidc.provider(r.Context())
+	p, err := a.oidc.provider(r.Context())
 	if err != nil {
 		a.log.Error("OpenID Connect provider unreachable", "issuer", a.oidc.cfg.Issuer, "err", err)
 		a.render(w, http.StatusBadGateway, page{Title: "Sign-in unavailable", Message: "The identity provider cannot be reached. Try again in a moment.", Link: "/auth/login?rd=" + url.QueryEscape(rd), LinkText: "Try again"})
@@ -119,7 +163,7 @@ func (a *Sessions) startOIDC(w http.ResponseWriter, r *http.Request, rd string) 
 		return
 	}
 	a.setCookie(w, loginCookie, v, 10*time.Minute)
-	http.Redirect(w, r, conf.AuthCodeURL(ls.State, oidc.Nonce(ls.Nonce), oauth2.S256ChallengeOption(ls.Verifier)), http.StatusFound)
+	http.Redirect(w, r, p.oauth.AuthCodeURL(ls.State, oidc.Nonce(ls.Nonce), oauth2.S256ChallengeOption(ls.Verifier)), http.StatusFound)
 }
 
 // callback answers GET /auth/callback, where the identity provider sends the
@@ -139,26 +183,23 @@ func (a *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 	if e := q.Get("error"); e != "" {
 		a.log.Warn("sign-in refused by the identity provider", "error", e, "description", q.Get("error_description"))
 		why := strings.TrimSpace(e + " " + q.Get("error_description"))
-		if r := []rune(why); len(r) > 200 {
-			why = string(r[:200]) + "…"
-		}
-		a.render(w, http.StatusForbidden, page{Title: "Sign-in refused", Message: "The identity provider refused the sign-in: " + why, Link: retry, LinkText: "Try again"})
+		a.render(w, http.StatusForbidden, page{Title: "Sign-in refused", Message: "The identity provider refused the sign-in: " + clip(why, 200), Link: retry, LinkText: "Try again"})
 		return
 	}
-	conf, ver, err := a.oidc.provider(r.Context())
+	p, err := a.oidc.provider(r.Context())
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
 	ctx := a.oidc.ctx(r.Context())
-	tok, err := conf.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(ls.Verifier))
+	tok, err := p.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(ls.Verifier))
 	if err != nil {
 		a.log.Warn("OpenID Connect code exchange failed", "err", err)
 		a.render(w, http.StatusBadGateway, page{Title: "Sign-in failed", Message: "The identity provider did not confirm the sign-in.", Link: retry, LinkText: "Try again"})
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	idt, err := ver.Verify(ctx, raw)
+	idt, err := p.ver.Verify(ctx, raw)
 	if err != nil || subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(ls.Nonce)) != 1 {
 		a.log.Warn("invalid ID token", "err", err)
 		a.render(w, http.StatusBadGateway, page{Title: "Sign-in failed", Message: "The identity provider sent an invalid ID token.", Link: retry, LinkText: "Try again"})
@@ -176,7 +217,62 @@ func (a *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 		a.render(w, http.StatusForbidden, page{Title: "Sign-in refused", Message: "The identity provider did not say who you are.", Link: retry, LinkText: "Try again"})
 		return
 	}
-	a.signIn(w, r, session{Email: who, Subject: subjectOf(idt.Issuer, idt.Subject), Groups: stringsAt(claims, a.oidc.cfg.GroupsClaim), Method: methodOIDC}, ls.RD)
+	path := a.oidc.cfg.GroupsClaim
+	groups, found := groupsAt(claims, path)
+	unread := "" // why the groups of the user are not known
+	switch {
+	case !found && overage(claims, path):
+		unread = tooManyGroups
+	case !found || who == idt.Subject:
+		// Some providers only give these at the userinfo endpoint (Authelia,
+		// GitLab). What the ID token says stays.
+		info, err := a.oidc.userInfo(r.Context(), p, tok, idt.Subject)
+		if err != nil {
+			a.log.Warn("the userinfo endpoint of the identity provider did not answer", "user", who, "err", clip(err.Error(), 300))
+			if !found && p.groupsApart.Load() {
+				unread = "The identity provider did not give your groups."
+			}
+			break
+		}
+		if !found {
+			groups, found = groupsAt(info, path)
+			switch {
+			case found:
+				p.groupsApart.Store(true)
+			case overage(info, path):
+				unread = tooManyGroups
+			}
+		}
+		if who == idt.Subject {
+			if _, said := claims["email_verified"]; said {
+				delete(info, "email") // about the email, the ID token has the last word
+			}
+			who = cmp.Or(identity(info, a.oidc.cfg.TrustEmail), who)
+		}
+	}
+	if !found {
+		level := slog.LevelInfo // some leave the claim out for who has no group
+		if unread != "" {
+			level = slog.LevelWarn
+		}
+		a.log.Log(r.Context(), level, "the identity provider gave no groups", "user", who, "claim", path, "why", unread, "claims", slices.Sorted(maps.Keys(claims)))
+		// Not a refusal to note: it would take the rights of their API tokens away.
+		if unread != "" && !a.policy.allows(nil) {
+			a.render(w, http.StatusForbidden, page{Title: "Sign-in failed", Message: unread, Link: retry, LinkText: "Try again"})
+			return
+		}
+	}
+	a.signIn(w, r, session{Email: who, Subject: subjectOf(idt.Issuer, idt.Subject), Groups: groups, Method: methodOIDC}, ls.RD)
+}
+
+const tooManyGroups = "You are in too many groups for the identity provider to list them. Ask an administrator to have it send only the groups assigned to paindash, or roles."
+
+// overage tells whether the provider left the groups out because there are too
+// many of them, as Entra ID does above 200.
+func overage(claims map[string]any, path string) bool {
+	elsewhere, _ := claims["_claim_names"].(map[string]any)
+	_, ok := elsewhere[path]
+	return ok || claims["hasgroups"] == true
 }
 
 // identity names the user: the email when the provider says it is verified
@@ -202,29 +298,62 @@ func identity(claims map[string]any, trustEmail bool) string {
 	return ""
 }
 
-// stringsAt reads a list of strings (or a single string) at a dotted path.
-func stringsAt(claims map[string]any, path string) []string {
-	var v any = claims
-	for _, k := range strings.Split(path, ".") {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
+// groupsAt reads the groups at a path, and tells whether there is something
+// there: a list of strings, a single one, or an object whose keys are the
+// groups, alone or in a list (the roles of Zitadel).
+func groupsAt(claims map[string]any, path string) (groups []string, found bool) {
+	v, found := valueAt(claims, path)
+	switch v := v.(type) {
+	case nil:
+		return nil, false
+	case []any:
+		for _, x := range v {
+			groups = append(groups, groupNames(x)...)
 		}
-		v = m[k]
+	default:
+		groups = groupNames(v)
 	}
+	return groups, found
+}
+
+func groupNames(v any) []string {
 	switch v := v.(type) {
 	case string:
 		return []string{v}
-	case []any:
-		var out []string
+	case map[string]any:
+		// {"admin": {"<organization>": "<domain>"}}, and not {"admin": false}.
 		for _, x := range v {
-			if s, ok := x.(string); ok {
-				out = append(out, s)
+			if _, ok := x.(map[string]any); !ok {
+				return nil
 			}
 		}
-		return out
+		return slices.Sorted(maps.Keys(v))
 	}
 	return nil
+}
+
+// valueAt follows a dotted path. The name of a claim can have dots itself, as
+// https://example.com/groups (Auth0) or the client IDs of Keycloak: the longest
+// name that is there goes first.
+func valueAt(claims map[string]any, path string) (any, bool) {
+	if v, ok := claims[path]; ok {
+		return v, true
+	}
+	for i := strings.LastIndexByte(path, '.'); i > 0; i = strings.LastIndexByte(path[:i], '.') {
+		if m, ok := claims[path[:i]].(map[string]any); ok {
+			if v, ok := valueAt(m, path[i+1:]); ok {
+				return v, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 func random() string {

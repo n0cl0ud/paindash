@@ -183,11 +183,29 @@ The session ended and the page could not renew it by itself. Reload. If it comes
 - `PAINDASH_PUBLIC_URL` is not the address in the browser: the cookie is not sent back;
 - several replicas: there must be exactly one.
 
+### Sign-in is refused: "Access denied"
+
+The provider signed the user in, and none of their groups is one that paindash lets in. Its log says which
+ones it read:
+
+- `sign-in refused: in none of the allowed groups`, with `groups`: write them in the policy as they are
+  there. Entra ID sends object IDs, Keycloak a leading slash (`/paindash`).
+- `the identity provider gave no groups`, with `claims`, the names of what the ID token has: the groups are
+  under another name (`auth.oidc.groupsClaim`), need a scope (`auth.oidc.scopes`), or the client is not
+  set to send them. [By provider](../deploy/README.md#openid-connect).
+
+"You are in too many groups" and "The identity provider did not give your groups" are not refusals:
+paindash does not know the groups, and the policy lets nobody in without one. The API tokens of the user keep theirs meanwhile. If the userinfo
+endpoint fails before it gave groups to anybody since paindash started, paindash cannot tell, and refuses:
+"Access denied", and the tokens of the user stop until their next sign-in.
+
 ### Someone left, or a token leaked
 
 [Who loses access, and when](../deploy/README.md#sessions). Revoke their API tokens:
 `kubectl -n paindash exec deploy/paindash -- paindash token revoke alice@example.com`, or in the UI
-with the grant `tokens:admin` (**API tokens**, "Tokens of everyone").
+with the grant `tokens:admin` (**API tokens**, "Tokens of everyone"). A token has the name its owner had
+that day: give one that `paindash token list` shows, and all the tokens of that user go, whatever their name.
+A name that is only an identifier is the `sub` of the user at the provider.
 
 With `oidc` and `pomerium`, a token has the groups that were last read for its owner, and sleeps
 when that was more than `PAINDASH_TOKEN_GROUPS_MAX_AGE` ago (7 days): somebody who is gone from the
