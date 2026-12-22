@@ -426,7 +426,7 @@ With a coding agent, [this prompt](install-prompt.md) goes through the steps bel
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.1 \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.1@sha256:82928871070df530f4f319f88c691fb55d6213749d8f5e8040f1875f1592195b \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -669,7 +669,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.9.1 hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.9.1@sha256:82928871070df530f4f319f88c691fb55d6213749d8f5e8040f1875f1592195b hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...

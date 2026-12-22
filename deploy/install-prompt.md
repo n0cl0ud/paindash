@@ -70,7 +70,7 @@ for the user you are talking to.
    (`PAINDASH_DEFAULT_ENV=prod`, `PAINDASH_ENVS=prod,staging`):
 
    ```sh
-   kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.1 \
+   kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.1@sha256:82928871070df530f4f319f88c691fb55d6213749d8f5e8040f1875f1592195b \
      --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
    kubectl wait pod/paindash-snapshot --timeout=2m --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
    kubectl logs paindash-snapshot; kubectl delete pod paindash-snapshot
