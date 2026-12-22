@@ -2,8 +2,8 @@ apiVersion: v2
 name: paindash
 description: CVE dashboard of the images actually running in Kubernetes, inventoried through kube-state-metrics.
 type: application
-version: 0.9.0
-appVersion: "0.9.0"
+version: 0.9.1
+appVersion: "0.9.1"
 home: https://github.com/n0cl0ud/paindash
 sources:
 - https://github.com/n0cl0ud/paindash
@@ -14,3 +14,7 @@ keywords:
 - grype
 - syft
 - kube-state-metrics
+annotations:
+  # The digest of the image of this version, written by contribs/package-release. Not in values.yaml:
+  # helm upgrade --reuse-values keeps the values of the chart of before, never this.
+  paindash/image-digest: ""

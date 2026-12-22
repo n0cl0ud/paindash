@@ -3,9 +3,10 @@
 image:
   # Image repository.
   repository: ghcr.io/n0cl0ud/paindash
-  # Image tag; defaults to the chart appVersion.
+  # Image tag; defaults to the chart appVersion, by its digest in the chart of a release. Set it, even to
+  # that version, to pull by tag, e.g. from a mirror where the digest is another one.
   tag: ""
-  # Image digest (sha256:...); when set, the image is pulled by digest.
+  # Image digest (sha256:...), of another image than the one of the chart.
   digest: ""
   # Image pull policy.
   pullPolicy: IfNotPresent

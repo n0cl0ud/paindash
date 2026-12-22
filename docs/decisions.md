@@ -367,4 +367,4 @@ release is packaged afterwards, with that digest.
 A tag is what people pull: it must not exist before the checks pass.
 **Implies.** A failed scan leaves an untagged image in the registry. The sources cannot name the digest
 of their own image: the published chart and manifests do, and the documentation follows after the
-release.
+release. The chart has it in an annotation, not in its values, which outlive it (`--reuse-values`).

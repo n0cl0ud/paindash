@@ -40,6 +40,25 @@ tests:
   asserts:
   - failedTemplate: {errorPattern: "or pinned in your values"}
     template: deployment.yaml
+- it: refuses the digest of 0.9.0, the last one that the values had
+  set:
+    image.digest: sha256:51a001c3c2c9c0b03c8c489ff870011dcb3bd0d47532685b7263ded8eb6b078f
+  asserts:
+  - failedTemplate: {errorPattern: "is the one of an older release"}
+    template: deployment.yaml
+- it: refuses it under the tag of this version too
+  chart: {appVersion: 9.9.9}
+  set:
+    image: {tag: 9.9.9, digest: sha256:51a001c3c2c9c0b03c8c489ff870011dcb3bd0d47532685b7263ded8eb6b078f}
+  asserts:
+  - failedTemplate: {errorPattern: "is the one of an older release"}
+    template: deployment.yaml
+- it: takes it under its own tag
+  set:
+    image: {tag: 0.9.0, digest: sha256:51a001c3c2c9c0b03c8c489ff870011dcb3bd0d47532685b7263ded8eb6b078f}
+  asserts:
+  - matchRegex: {path: "spec.template.spec.containers[0].image", pattern: ":0.9.0@sha256:51a001c3"}
+    template: deployment.yaml
 - it: takes another digest, even when auth.access is left empty
   set:
     auth.access: null

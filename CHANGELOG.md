@@ -1,17 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
-Sign-in with any OpenID Connect provider.
+Sign-in with any OpenID Connect provider, wherever it puts the groups.
 
-When upgrading, with `oidc`: when an ID token has no groups, or only `sub` to name the user, paindash now
-asks the userinfo endpoint of the provider.
+When upgrading from 0.9.0, the database does not change. Two things to check.
+
+With the chart, upgrade with your values file (`-f values.yaml`) or `--reset-then-reuse-values`:
+`--reuse-values` keeps the digest of the image of 0.9.0, that this chart refuses, for the last time. The
+published chart now has the digest of its image by itself: remove `image.digest` from your values,
+and `image.tag` too, which now pulls by tag, whatever the version. If you had emptied `image.digest` for
+that, set `image.tag`.
+
+With `oidc`, when an ID token has no groups, or only `sub` to name the user, paindash now asks the
+userinfo endpoint of the provider:
 
 - The groups found there count: check that the ones your policy names are meant.
 - Where egress is filtered, let paindash reach it (`graph.microsoft.com` for Entra ID): a sign-in that needs
   it waits up to 10 seconds, then has only what the ID token says.
 - Somebody who was named by an identifier gets their name. Their API tokens and the fix tasks they
   reserved keep the one of before: to revoke all their tokens, see `paindash token list`.
+
+What is new:
 
 - **Groups and names from the userinfo endpoint**, when the ID token has none (Authelia, GitLab): everybody
   was refused, or named by an identifier.
@@ -24,6 +34,7 @@ asks the userinfo endpoint of the provider.
 - When a sign-in is refused, the log has the groups that the provider sent, or the names of the claims.
 - What to set for each provider, for a private CA, and for SAML and LDAP:
   [OpenID Connect](deploy/README.md#openid-connect).
+- The change over 90 days no longer sticks out of the History card.
 
 ## 0.9.0
 

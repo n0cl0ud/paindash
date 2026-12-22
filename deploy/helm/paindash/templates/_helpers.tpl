@@ -92,8 +92,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "paindash.image" -}}
 {{- $tag := .Values.image.tag | default .Chart.AppVersion | toString }}
-{{- if .Values.image.digest }}
-{{- printf "%s:%s@%s" .Values.image.repository $tag .Values.image.digest }}
+{{- /* The published chart knows the digest of its own version, and of no other tag. */}}
+{{- $own := ternary "" (index (.Chart.Annotations | default dict) "paindash/image-digest") (not (empty .Values.image.tag)) }}
+{{- with .Values.image.digest | default $own }}
+{{- printf "%s:%s@%s" $.Values.image.repository $tag . }}
 {{- else }}
 {{- printf "%s:%s" .Values.image.repository $tag }}
 {{- end }}
@@ -132,12 +134,14 @@ or an existing one. Empty without a policy.
 {{- end }}
 
 {{- define "paindash.validate" -}}
-{{- /* --reuse-values keeps the defaults of the chart of before, which know no setting of 0.9.0 and hold the digest of its image. */}}
+{{- /* Up to 0.9.0 the digest of the image was a default of values.yaml, that --reuse-values keeps. Before 0.9.0, the values know no setting of 0.9.0. */}}
 {{- $reused := not (or (hasKey .Values.auth "access") (hasKey .Values.auth "tokenGroupsMaxAge")) }}
-{{- /* The digest of 0.8.0 without its tag: kept that way too, or pinned in the values as the install guide shows. */}}
-{{- $pinned := and (not .Values.image.tag) (eq (toString .Values.image.digest) "sha256:67678f2abc8a3471e16d79aeeb444a822314822b4af391f0134548687dd29ce3") }}
+{{- /* The digests of 0.8.0 and 0.9.0 under the tag of this version: kept that way too, or pinned in the values as the install guide shows. */}}
+{{- $pinned := and (eq (.Values.image.tag | default .Chart.AppVersion | toString) .Chart.AppVersion) (has (toString .Values.image.digest) (list
+  "sha256:67678f2abc8a3471e16d79aeeb444a822314822b4af391f0134548687dd29ce3"
+  "sha256:51a001c3c2c9c0b03c8c489ff870011dcb3bd0d47532685b7263ded8eb6b078f")) }}
 {{- if and .Values.image.digest (or $reused $pinned) }}
-{{- fail "image.digest is the one of a release before 0.9.0, kept by --reuse-values or pinned in your values: the pods would go on running that image. Upgrade with your values file (-f values.yaml) or with --reset-then-reuse-values, without image.digest or with the one of this release" }}
+{{- fail "image.digest is the one of an older release, kept by --reuse-values or pinned in your values: the pods would go on running that image. Upgrade with your values file (-f values.yaml) or with --reset-then-reuse-values, without image.digest and image.tag" }}
 {{- end }}
 {{- $pgEnv := false }}
 {{- $promEnv := false }}

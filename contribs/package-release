@@ -45,7 +45,7 @@ replace() {
 }
 
 cp -r deploy/helm/paindash "${tmp}/paindash"
-replace "${tmp}/paindash/values.yaml" "s|^  digest: \"\"$|  digest: \"${digest}\"|" "  digest: \"${digest}\""
+replace "${tmp}/paindash/Chart.yaml" "s|^(  paindash/image-digest:) \"\"$|\1 \"${digest}\"|" "  paindash/image-digest: \"${digest}\""
 tar -C "${tmp}" -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -euc '
   mkdir /tmp/charts && cd /tmp/charts && tar -xf -
   helm package paindash >&2

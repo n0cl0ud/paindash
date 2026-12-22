@@ -30,10 +30,10 @@ extraEnv sets {{ join ", " . }}: the pod of the scanner does not get them. If th
 them to scanner.pod.extraEnv (and the volume of a CA to scanner.pod.extraVolumes).
 {{- end }}
 {{- end }}
-{{- if not .Values.image.digest }}
+{{- if not (contains "@" (include "paindash.image" .)) }}
 
 The image is pulled by tag, which can move: pin it with image.digest, given in the release notes of
-{{ include "paindash.image" . }} and already set in the chart published with each release.
+{{ include "paindash.image" . }}. The chart published with each release does it by itself.
 {{- end }}
 {{- if eq .Values.auth.mode "disabled" }}
 

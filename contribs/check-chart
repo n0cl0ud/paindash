@@ -55,4 +55,29 @@ version=$(sed -n 's/^version: //p' deploy/helm/paindash/Chart.yaml)
 contribs/package-release "${version}" "ghcr.io/n0cl0ud/paindash@sha256:$(printf '0%.0s' {1..64})" "${release}"
 docker run --rm -i "${KUBECONFORM}" -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
   < "${release}/paindash-${version}.yaml"
+# The packaged chart pulls its image by digest, unless told another tag or digest,
+# in its three containers: the check of the access policy, paindash, the scanner.
+image() {
+  docker run --rm -i --entrypoint sh "${HELM}" -euc '
+    cat > /tmp/chart.tgz
+    helm template p /tmp/chart.tgz --set prometheus.url=http://prometheus --set auth.mode=local --set auth.publicUrl=https://p.example.com \
+      --set auth.local.existingSecret=users --set "auth.access.bindings[0].name=a,auth.access.bindings[0].role=reader,auth.access.bindings[0].groups[0]=a" \
+      --set database.url=postgres://db/p "$@" |
+      sed -n "s/^ *image: //p" | sort | uniq -c | sed "s/^ *//"' sh "$@" < "${release}/paindash-${version}.tgz"
+}
+repository=ghcr.io/n0cl0ud/paindash zeros=$(printf '0%.0s' {1..64}) ones=$(printf '1%.0s' {1..64})
+expect() {
+  local want="3 $1" got
+  shift
+  got=$(image "$@")
+  if [[ ${got} != "${want}" ]]; then
+    echo "✗ packaged chart ($*): image ${got}, want ${want}" >&2
+    exit 1
+  fi
+}
+expect "${repository}:${version}@sha256:${zeros}"
+expect "mirror.example.com/paindash:${version}@sha256:${zeros}" --set image.repository=mirror.example.com/paindash
+expect "${repository}:1.2.3" --set image.tag=1.2.3
+expect "${repository}:${version}" --set "image.tag=${version}"
+expect "${repository}:${version}@sha256:${ones}" --set "image.digest=sha256:${ones}"
 echo "✓ chart and manifests"

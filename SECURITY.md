@@ -99,7 +99,7 @@ distribute: the certificate names the workflow and the tag it ran for. With
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3:
 
 ```sh
-VERSION=0.9.0
+VERSION=0.9.1
 for artifact in paindash:$VERSION charts/paindash:$VERSION; do
   cosign verify ghcr.io/n0cl0ud/$artifact \
     --certificate-identity=https://github.com/n0cl0ud/paindash/.github/workflows/docker.yml@refs/tags/v$VERSION \
@@ -108,7 +108,7 @@ done
 ```
 
 `paindash-agent` is verified by [its checksums](docs/fixing.md#install). The first signed release is
-0.4.0. The digest printed is the one to deploy: `image.digest` in the
-chart, already set in the published one. The provenance and the SBOM are attached to the image:
+0.4.0. The digest printed is the one to deploy: the published chart pulls it by itself, and
+from a clone it is `image.digest`. The provenance and the SBOM are attached to the image:
 `docker buildx imagetools inspect ghcr.io/n0cl0ud/paindash:$VERSION --format '{{json .Provenance}}'`
 (or `.SBOM`).

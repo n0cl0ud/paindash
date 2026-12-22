@@ -366,11 +366,13 @@ function Trend({ delta, neutral, label }: { delta: number; neutral: boolean; lab
   const tone = neutral ? "bg-surface-2 text-ink-2" : delta < 0 ? "bg-good/10 text-good-text" : "bg-bad/10 text-bad-text";
   return (
     <span
-      className={cx("rounded px-1 text-xs font-semibold whitespace-nowrap tabular-nums", tone)}
+      className={cx("rounded px-1 text-xs font-semibold tabular-nums", tone)}
       title={`${delta > 0 ? "+" : "−"}${int(Math.abs(delta))} over ${label}`}
     >
-      {delta < 0 ? "▼" : "▲"} {int(Math.abs(delta))}
-      <span className="ml-1 font-normal opacity-75">{label}</span>
+      <span className="whitespace-nowrap">
+        {delta < 0 ? "▼" : "▲"} {int(Math.abs(delta))}
+      </span>{" "}
+      <span className="font-normal whitespace-nowrap opacity-75">{label}</span>
     </span>
   );
 }
@@ -561,7 +563,7 @@ function HistoryChart({
                 </svg>
               </div>
               <div className="flex flex-col items-end justify-center gap-0.5 sm:items-stretch">
-                <span className="flex items-baseline gap-2">
+                <span className="flex flex-wrap items-baseline justify-end gap-x-2 gap-y-0.5 sm:justify-start">
                   <span className="text-xl leading-none font-semibold text-ink">{int(last)}</span>
                   <Trend delta={last - startValue(points, s.key, t0)} neutral={s.key === "excepted"} label={trendLabel} />
                 </span>

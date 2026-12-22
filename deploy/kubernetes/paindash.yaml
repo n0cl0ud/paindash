@@ -88,7 +88,7 @@ spec:
       containers:
       - name: paindash
         # EDIT if you pin by digest: append @sha256:<digest>, given by the release notes.
-        image: ghcr.io/n0cl0ud/paindash:0.9.0@sha256:51a001c3c2c9c0b03c8c489ff870011dcb3bd0d47532685b7263ded8eb6b078f
+        image: ghcr.io/n0cl0ud/paindash:0.9.1
         imagePullPolicy: IfNotPresent
         env:
         - name: PAINDASH_DATABASE_URL
@@ -210,7 +210,7 @@ spec:
       containers:
       - name: scanner
         # EDIT if you pin by digest: append @sha256:<digest>, given by the release notes.
-        image: ghcr.io/n0cl0ud/paindash:0.9.0@sha256:51a001c3c2c9c0b03c8c489ff870011dcb3bd0d47532685b7263ded8eb6b078f
+        image: ghcr.io/n0cl0ud/paindash:0.9.1
         imagePullPolicy: IfNotPresent
         args: ["scanner"]
         env:
