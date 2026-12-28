@@ -502,6 +502,13 @@ type Exception struct {
 	State            string     `json:"state"`
 }
 
+// InstalledPackage is a package that an image contains, and the first places
+// where it is.
+type InstalledPackage struct {
+	Name, Version, Type string
+	Locations           []string
+}
+
 // ExpiringWithin is how early an active exception is flagged as expiring.
 const ExpiringWithin = 14 * 24 * time.Hour
 
@@ -608,6 +615,7 @@ const (
 	EventExceptionAdd  EventType = "exception_added"
 	EventExceptionRev  EventType = "exception_revoked"
 	EventExceptionExp  EventType = "exception_expired"
+	EventExceptionSoon EventType = "exception_expiring"
 )
 
 // AllEnvs is the env of events that concern every environment.

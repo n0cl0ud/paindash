@@ -252,6 +252,9 @@ export function TopBar({
             <NavLink to={href("/vulns")} className={tab}>
               All vulnerabilities
             </NavLink>
+            <NavLink to={href("/packages")} className={tab}>
+              Packages
+            </NavLink>
             <NavLink to={href("/exceptions")} className={tab}>
               Exceptions
             </NavLink>

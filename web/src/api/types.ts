@@ -379,6 +379,7 @@ export type LiveEventType =
   | "db_updated" // vulnerability database refreshed
   | "exception_added"
   | "exception_revoked"
+  | "exception_expiring" // two weeks before
   | "exception_expired"; // the finding is back in the lists
 
 export interface LiveEvent {
@@ -434,4 +435,35 @@ export interface EventsResponse {
 //   ": ping" comment every 15s (heartbeat)
 export interface InvalidateMessage {
   scopes: ("summary" | "findings" | "workloads")[];
+}
+
+// GET /api/v1/packages?q=log4j | ?name=log4j-core (docs/api.md): what the running
+// images contain, with a vulnerability or without.
+export interface PackagesResponse {
+  items: InstalledPackage[];
+  total: number;
+  imagesNotSearched: number; // not scanned yet, or that could not be
+}
+
+export interface InstalledPackage {
+  name: string;
+  type: string;
+  versions: PackageVersion[]; // oldest first
+}
+
+export interface PackageVersion {
+  version: string;
+  envs: string[];
+  images: number;
+  workloads: number;
+  containers?: PackageContainer[]; // with ?name= only
+}
+
+export interface PackageContainer extends WorkloadRef {
+  env: string;
+  container: string;
+  image: string;
+  digest: string;
+  exposure: Exposure;
+  locations: string[];
 }

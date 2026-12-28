@@ -94,3 +94,58 @@ func TestCronJobBetweenRuns(t *testing.T) {
 		t.Errorf("%+v %v", cs, err)
 	}
 }
+
+// An exception is announced once before it expires, while it can be renewed,
+// then once when it did.
+func TestExceptionExpiryAnnounced(t *testing.T) {
+	b := newBench(t)
+	s := &Syncer{Store: b.Store, Hub: b.Hub, Emit: b.Emit, Log: b.Log}
+	const day = 24 * time.Hour
+	ids := map[string]int64{}
+	for name, left := range map[string]time.Duration{"long": 60 * day, "short": 10 * day, "revoked": 60 * day} {
+		e, err := b.Store.AddException(b.ctx, model.Exception{VulnID: "CVE-2099-0001", Package: name, Justification: "component_not_present", Author: "alice", ExpiresAt: time.Now().Add(left)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = e.ID
+	}
+	announced := func(left time.Duration, names ...string) []string {
+		t.Helper()
+		for _, name := range names {
+			if _, err := b.db.Exec(b.ctx, `UPDATE exceptions SET expires_at = $2 WHERE id = $1`, ids[name], time.Now().Add(left)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, err := b.Store.Events(b.ctx, "prod", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.expireExceptions(b.ctx)
+		s.expireExceptions(b.ctx)
+		after, err := b.Store.Events(b.ctx, "prod", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, ev := range after[:len(after)-len(before)] {
+			out = append(out, string(ev.Type)+": "+ev.Title)
+		}
+		return out
+	}
+	if got := announced(0); len(got) != 0 { // the short one is known to be
+		t.Errorf("right away: %v", got)
+	}
+	if got := announced(15*day, "long"); len(got) != 0 {
+		t.Errorf("two weeks before, and a day: %v", got)
+	}
+	if _, _, err := b.Store.RevokeException(b.ctx, ids["revoked"], "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := "exception_expiring: Exception expires on " + time.Now().Add(13*day).UTC().Format("Jan 2, 2006") + ": CVE-2099-0001 in long"
+	if got := announced(13*day, "long", "revoked"); !slices.Equal(got, []string{want}) {
+		t.Errorf("got %v, want %s", got, want)
+	}
+	if got := announced(-time.Minute, "long", "revoked"); !slices.Equal(got, []string{"exception_expired: Exception expired: CVE-2099-0001 in long is back in the lists"}) {
+		t.Errorf("expired: %v", got)
+	}
+}

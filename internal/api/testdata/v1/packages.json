@@ -1,0 +1,22 @@
+{
+  "imagesNotSearched": 0,
+  "items": [
+    {
+      "name": "log4j-core",
+      "type": "java-archive",
+      "versions": [
+        {
+          "version": "2.14.1",
+          "envs": [
+            "prod",
+            "test",
+            "dev"
+          ],
+          "images": 3,
+          "workloads": 3
+        }
+      ]
+    }
+  ],
+  "total": 1
+}

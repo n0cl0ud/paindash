@@ -187,6 +187,8 @@ func TestAccessNonInterference(t *testing.T) {
 	x.runs("prod", "prod-1", "pay", "broken", "acme/pay-broken:1", "sha256:paybroken", model.ExposureNone)
 	_, err := x.st.FailScan(ctx, "sha256:paybroken", "pull denied for acme/pay-broken", 0)
 	x.must(err)
+	x.contains("sha256:payapi1", pkg("lib-shared", "1.0", "npm", "/pay/node_modules"), pkg("lib-of-pay", "1.0", "npm"))
+	x.contains("sha256:redis701", pkg("lib-shared", "0.9", "npm"))
 	x.event(model.LiveEvent{Env: "prod", Type: model.EventVulnsNew, Title: "New CVEs published: 2 in prod", Delta: &model.Delta{Added: 2}})
 	everywhere, err := x.st.AddException(ctx, model.Exception{VulnID: "CVE-2099-0002", Package: "zlib", Justification: "vulnerable_code_not_present", Statement: "Not built with it, anywhere.",
 		Author: "sec@example.com", ExpiresAt: time.Now().Add(90 * 24 * time.Hour)})
@@ -220,6 +222,7 @@ func TestAccessNonInterference(t *testing.T) {
 		"/api/v1/fix-tasks?env=prod", "/api/v1/fix-tasks?env=prod&scope=fixable", "/api/v1/fix-tasks?env=dev", "/api/v1/fix-tasks?env=lab", "/api/v1/fix-tasks?env=prod&repo=acme/shop-zzb-web",
 		"/api/v1/fix-tasks/fx_0000000000000000",
 		"/api/v1/repos/acme/pay-api", "/api/v1/repos/acme/shop-zzb-web", "/api/v1/repos/acme/gitops", "/api/v1/repos/acme/nothing",
+		"/api/v1/packages?q=lib", "/api/v1/packages?q=lib&limit=1", "/api/v1/packages?name=lib-shared", "/api/v1/packages?name=lib-of-zzb", "/api/v1/packages?q=lib&env=dev", "/api/v1/packages?q=lib&env=lab", "/api/v1/packages?q=lib&ns=shop-zzb",
 	}
 	// Every route that reads is among them: a new one is to add here.
 	for _, rt := range x.s.routes() {
@@ -304,6 +307,8 @@ func TestAccessNonInterference(t *testing.T) {
 	x.runs("prod", "prod-1", "shop-zzb", "cache", "library/redis:7.0.1", "sha256:redis701", model.ExposureNone, redis)
 	x.runs("dev", "dev-1", "shop-zzb", "web", "acme/shop-zzb-web:2.1", "sha256:shopzzbweb21", model.ExposureNone)
 	x.runs("lab", "lab-1", "lab-zzb", "job", "acme/lab-zzb-job:1", "sha256:labzzbjob", model.ExposureNone, theirs)
+	x.contains("sha256:shopzzbweb2", pkg("lib-shared", "1.0", "npm", "/zzb/node_modules"), pkg("lib-shared", "3.0-zzb", "npm"), pkg("lib-of-zzb", "1.0", "npm"))
+	x.contains("sha256:labzzbjob", pkg("lib-shared", "1.0", "npm"), pkg("lib-of-zzb", "1.0", "npm"), pkg("lib-of-pay", "2.0", "npm"))
 	// An environment that everybody knows of, where only the others run something:
 	// the team reaches it, and learns nothing of what happens there, nor when.
 	x.runs("staging", "staging-1", "shop-zzb", "web", "acme/shop-zzb-stage:1", "sha256:shopzzbstage", model.ExposureNone, theirs)
@@ -423,7 +428,7 @@ func TestAccessNonInterference(t *testing.T) {
 	// Security reads everything, the others included.
 	whole := answers("sec")
 	for _, path := range []string{"/api/findings?env=prod&limit=5000", "/api/events?env=prod", "/api/exceptions", "/api/history", "/api/images?env=lab", "/api/v1/fix-tasks?env=prod", "/api/meta",
-		"/api/exceptions/openvex?include=not-linked", "/api/workloads" + shop} {
+		"/api/exceptions/openvex?include=not-linked", "/api/workloads" + shop, "/api/v1/packages?q=lib", "/api/v1/packages?name=lib-of-zzb"} {
 		if a := whole[path]; a.code != http.StatusOK || !strings.Contains(strings.ToLower(a.body), "zzb") && path != "/api/meta" || path == "/api/meta" && !strings.Contains(a.body, `"lab"`) {
 			t.Errorf("security does not read the others in %s: %d %s", path, a.code, a.body)
 		}

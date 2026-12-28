@@ -317,7 +317,8 @@ serviceMonitor:
 
 prometheusRule:
   # Creates a Prometheus Operator PrometheusRule with the alerts of files/alerts.yaml: exploited vulnerability on an
-  # internet-facing workload, scans failing, scans on hold, stale vulnerability database, stale inventory, paindash gone.
+  # internet-facing workload, scans failing, scans on hold, stale vulnerability database, stale inventory, access policy
+  # that cannot be read, exception about to expire, paindash gone.
   enabled: false
   # Extra labels, e.g. to match the Prometheus ruleSelector.
   labels: {}

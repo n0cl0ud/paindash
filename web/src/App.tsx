@@ -15,6 +15,7 @@ import { atLeast, EnvContext, withEnv, type EnvCtx } from "./lib/env";
 import { NO_SCOPE, parseScope, scopeKey, type Scope } from "./lib/scope";
 import { ExceptionsView } from "./views/ExceptionsView";
 import { FindingsView } from "./views/FindingsView";
+import { PackagesView } from "./views/PackagesView";
 import { OverviewView } from "./views/OverviewView";
 import { TodoView } from "./views/TodoView";
 import { TokensView } from "./views/TokensView";
@@ -67,9 +68,10 @@ function Shell({ meta }: { meta: Meta }) {
     [reads, rawNs, rawWl, rawExp, exposureAvailable],
   );
   const onWorkloadPage = location.pathname.startsWith("/workloads/");
-  // Exceptions apply to every env, tokens to none: no KPIs nor scope bar there
-  // (?env= and the scope stay in the URL for the other tabs).
-  const aside = location.pathname === "/exceptions" || location.pathname === "/tokens";
+  // Exceptions apply to every env, packages are searched in all of them, tokens
+  // have none: no KPIs nor scope bar there (?env= and the scope stay in the URL
+  // for the other tabs).
+  const aside = ["/exceptions", "/packages", "/tokens"].includes(location.pathname);
 
   // Keep ?env= in the URL so that every view is a shareable link.
   useEffect(() => {
@@ -175,6 +177,7 @@ function Shell({ meta }: { meta: Meta }) {
               <Route path="/workloads" element={<WorkloadsView />} />
               <Route path="/workloads/:cluster/:namespace/:kind/:name" element={<WorkloadDetailView />} />
               <Route path="/vulns" element={<FindingsView />} />
+              <Route path="/packages" element={<PackagesView />} />
               <Route path="/exceptions" element={<ExceptionsView />} />
               <Route path="/overview" element={<OverviewView />} />
               {meta.user && <Route path="/tokens" element={<TokensView />} />}

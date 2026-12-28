@@ -725,6 +725,7 @@ func (s *Store) SaveMatches(ctx context.Context, digest string, sbom []byte, res
 		}
 		b.Queue(`UPDATE images SET status = 'scanned', error = NULL, retry_at = NULL,
 				sbom = COALESCE($2, sbom), sbom_at = CASE WHEN $2::bytea IS NULL THEN sbom_at ELSE now() END,
+				packages_version = CASE WHEN $2::bytea IS NULL THEN packages_version ELSE 0 END,
 				matched_at = now(), db_built_at = $3, distro = $4, distro_eol = $5
 			WHERE digest = $1`, digest, gz, nullTime(res.DBBuilt), res.Distro, res.DistroEOL)
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
@@ -1752,9 +1753,10 @@ func (s *Store) Exceptions(ctx context.Context) ([]model.Exception, error) {
 }
 
 func (s *Store) AddException(ctx context.Context, e model.Exception) (model.Exception, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO exceptions (vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author, expires_at, author_subject)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+exceptionCols,
-		e.VulnID, e.Package, e.Namespace, e.Workload, e.Container, e.MaxVersion, e.Justification, e.Statement, e.Author, e.ExpiresAt, e.AuthorSubject)
+	rows, err := s.pool.Query(ctx, `INSERT INTO exceptions (vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author, expires_at, author_subject, expiring_notified)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10 <= now() + $12) RETURNING `+exceptionCols,
+		e.VulnID, e.Package, e.Namespace, e.Workload, e.Container, e.MaxVersion, e.Justification, e.Statement, e.Author, e.ExpiresAt, e.AuthorSubject,
+		model.ExpiringWithin) // one made for less than that is not announced as expiring right away
 	if err != nil {
 		return e, err
 	}
@@ -1780,6 +1782,17 @@ func (s *Store) RevokeException(ctx context.Context, id int64, by, subject strin
 	}
 	s.changed()
 	return out[0], true, nil
+}
+
+// ExpiringUnnotified returns the exceptions that started to expire
+// (model.ExpiringWithin) since the last call, and marks them as notified.
+func (s *Store) ExpiringUnnotified(ctx context.Context) ([]model.Exception, error) {
+	rows, err := s.pool.Query(ctx, `UPDATE exceptions SET expiring_notified = true
+		WHERE NOT expiring_notified AND revoked_at IS NULL AND expires_at > now() AND expires_at <= now() + $1 RETURNING `+exceptionCols, model.ExpiringWithin)
+	if err != nil {
+		return nil, err
+	}
+	return scanExceptions(rows)
 }
 
 // ExpiredUnnotified returns the exceptions that expired since the last call,

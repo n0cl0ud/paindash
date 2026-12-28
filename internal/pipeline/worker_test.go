@@ -674,3 +674,43 @@ func TestUnknownBuild(t *testing.T) {
 		t.Errorf("matched against %s, want %s", got, built)
 	}
 }
+
+// The packages of an image are listed after its scan, and from the stored SBOM
+// for the ones scanned before.
+func TestPackagesListed(t *testing.T) {
+	b := newBench(t)
+	b.scanner.sbom = func(ref string) ([]byte, error) {
+		return fmt.Appendf(nil, `{"artifacts": [{"name": "lib-%s", "version": "1", "type": "npm"}]}`, ref), nil
+	}
+	b.run("api", "web")
+	for b.scanNext() {
+	}
+	found := func() (names []string) {
+		t.Helper()
+		hits, _, err := b.Store.SearchPackages(b.ctx, []string{"sha256:api", "sha256:web"}, "lib-", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hits {
+			names = append(names, h.Name)
+		}
+		return names
+	}
+	if got := found(); !slices.Equal(got, []string{"lib-api", "lib-web"}) {
+		t.Fatalf("after the scans: %v", got)
+	}
+	// As a release without the table left them.
+	if _, err := b.db.Exec(b.ctx, `TRUNCATE packages; UPDATE images SET packages_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	b.hold("sha256:web") // being scanned
+	b.backfillPackages(b.ctx)
+	if got := found(); !slices.Equal(got, []string{"lib-api"}) {
+		t.Errorf("while web is scanned: %v", got)
+	}
+	b.unclaim("sha256:web")
+	b.backfillPackages(b.ctx)
+	if got := found(); !slices.Equal(got, []string{"lib-api", "lib-web"}) || len(b.scanning) != 0 {
+		t.Errorf("after the backfill: %v, %v held", got, b.scanning)
+	}
+}

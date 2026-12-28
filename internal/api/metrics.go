@@ -50,6 +50,9 @@ var (
 		"1 while the scans wait for the vulnerability database or for a scanner that is away.", nil, nil)
 	descAccessValid = prometheus.NewDesc("paindash_access_file_valid",
 		"1 while the file of the access policy is one. 0: it is gone or invalid, and the previous policy stays in force.", nil, nil)
+	descException = prometheus.NewDesc("paindash_exception_expiry_timestamp_seconds",
+		"When each active exception expires, the last one of those with the same labels. namespace, workload and container are empty where it covers all of them.",
+		[]string{"vulnerability", "package", "namespace", "workload", "container"}, nil)
 	descClients = prometheus.NewDesc("paindash_stream_clients",
 		"Browsers connected to the live stream.", nil, nil)
 	descComputed = prometheus.NewDesc("paindash_metrics_computed_timestamp_seconds",
@@ -70,7 +73,7 @@ type collector struct {
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descOnHold, descAccessValid, descClients, descComputed} {
+	for _, d := range []*prometheus.Desc{descVulns, descKEV, descCritFix, descImages, descWorkload, descWorkloadKEV, descEOL, descExposure, descDBBuilt, descSync, descSkipped, descOnHold, descAccessValid, descException, descClients, descComputed} {
 		ch <- d
 	}
 }
@@ -131,6 +134,16 @@ func (c *collector) refresh(ctx context.Context) error {
 		add(descAccessValid, valid)
 	}
 	now := time.Now()
+	expiry := map[[5]string]time.Time{}
+	for _, e := range ds.Exceptions {
+		k := [5]string{e.VulnID, e.Package, e.Namespace, e.Workload, e.Container}
+		if e.RevokedAt == nil && e.ExpiresAt.After(now) && e.ExpiresAt.After(expiry[k]) {
+			expiry[k] = e.ExpiresAt
+		}
+	}
+	for k, t := range expiry {
+		add(descException, float64(t.Unix()), k[:]...)
+	}
 	pending := map[string]bool{}
 	for _, e := range c.s.envInfos(ds, access.Open()) {
 		env := e.Name

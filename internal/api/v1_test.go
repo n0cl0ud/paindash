@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/scan"
+	"github.com/n0cl0ud/paindash/internal/store"
 	"github.com/n0cl0ud/paindash/internal/store/storetest"
 )
 
@@ -24,7 +26,11 @@ var update = flag.Bool("update", false, "rewrite the answers of testdata/v1")
 // files (go test ./internal/api -update).
 func TestV1Contract(t *testing.T) {
 	s := demoServer(t)
-	s.Store = storetest.Open(t) // only meta reads it
+	s.Store = storetest.Open(t) // only meta and the packages read it
+	contains(t, s, "catalog", model.InstalledPackage{Name: "log4j-core", Version: "2.14.1", Type: "java-archive", Locations: []string{"/app/lib/log4j-core-2.14.1.jar"}})
+	if err := s.Store.SetState(t.Context(), store.StateInventorySync, ""); err != nil { // the time of the test
+		t.Fatal(err)
+	}
 	s.cachedAt = s.Store.Version()
 	h := s.Handler()
 	id := v1List(t, h, "env=prod&repo=acme/catalog")[0].ID
@@ -36,6 +42,8 @@ func TestV1Contract(t *testing.T) {
 		"fix-tasks": "/api/v1/fix-tasks?env=prod&kind=pin&repo=acme/gitops&urgent=1",
 		"fix-task":  "/api/v1/fix-tasks/" + id,
 		"repo":      "/api/v1/repos/acme/edge-api",
+		"packages":  "/api/v1/packages?q=log4j",
+		"package":   "/api/v1/packages?name=log4j-core&env=prod",
 		"error":     "/api/v1/fix-tasks/fx_0000000000000000",
 	} {
 		code, body := get(h, path)
@@ -61,6 +69,23 @@ func TestV1Contract(t *testing.T) {
 		}
 		if got.String() != strings.ReplaceAll(string(want), "\r\n", "\n") {
 			t.Errorf("the answer of %s changed: go test ./internal/api -update, then read the diff of %s", path, file)
+		}
+	}
+}
+
+// contains records what the images of a workload of the demo have, in the store
+// of the test.
+func contains(t *testing.T, s *Server, workload string, pkgs ...model.InstalledPackage) {
+	t.Helper()
+	for _, c := range s.all().Containers {
+		if c.Name != workload {
+			continue
+		}
+		if err := s.Store.ApplyInventory(t.Context(), store.InventoryChange{Added: []model.Container{c}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.SetPackages(t.Context(), c.Digest, scan.PackagesVersion, pkgs); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

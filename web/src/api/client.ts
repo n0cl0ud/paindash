@@ -17,6 +17,7 @@ import {
   type ImagesResponse,
   type Meta,
   type NewApiToken,
+  type PackagesResponse,
   type PromptResponse,
   type Severity,
   type Summary,
@@ -288,6 +289,9 @@ export const api = {
       scope,
     }),
   revokeToken: (id: number) => postJson<{ id: number }>(`/api/tokens/${id}/revoke`),
+  /** by.q: the names that contain it. by.name: that package, with the containers that have it. Every env. */
+  packages: (by: { q: string } | { name: string }, signal?: AbortSignal) =>
+    getJson<PackagesResponse>(`/api/v1/packages?${qs(by)}`, signal).then((r) => ({ ...r, items: arr(r.items) })),
   fixTasks: (env: string, signal?: AbortSignal) =>
     getJson<{ items: FixTask[] }>(`/api/v1/fix-tasks?${qs({ env })}`, signal).then((r) => ({ items: arr(r.items) })),
   fixTask: (id: string, signal?: AbortSignal) => getJson<FixTask>(`/api/v1/fix-tasks/${enc(id)}`, signal),
@@ -375,6 +379,12 @@ export const queries = {
     queryOptions({
       queryKey: ["findings", env, "tasks", id],
       queryFn: ({ signal }) => api.fixTask(id, signal),
+    }),
+  /** Not env-scoped: what runs anywhere. */
+  packages: (by: { q: string } | { name: string }) =>
+    queryOptions({
+      queryKey: ["packages", by],
+      queryFn: ({ signal }) => api.packages(by, signal),
     }),
   /** Not env-scoped: exceptions apply to every env. */
   exceptions: () =>

@@ -51,6 +51,7 @@ func (s *Server) routes() []route {
 		{pattern: "GET /api/v1/fix-tasks/{id}", level: access.Reader, handle: (*Server).v1TaskByID},
 		{pattern: "POST /api/v1/fix-tasks/{id}/claim", level: access.Fixer, handle: (*Server).claimTask},
 		{pattern: "POST /api/v1/fix-tasks/{id}/release", level: access.Fixer, handle: (*Server).releaseTask},
+		{pattern: "GET /api/v1/packages", level: access.Reader, handle: (*Server).v1Packages},
 		{pattern: "GET /api/v1/repos/{owner}/{name}", level: access.Reader, handle: (*Server).v1Repo},
 	}
 	// The API tokens of the signed-in user. Without authentication there is

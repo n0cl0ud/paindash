@@ -63,7 +63,10 @@ export function useLiveStream(env: string): LiveStatus {
         void qc.invalidateQueries({ queryKey: ["history"] });
       }
       // Exceptions (all envs) are added, revoked and expire along with findings.
-      if (scopes.includes("findings")) void qc.invalidateQueries({ queryKey: ["exceptions"] });
+      if (scopes.includes("findings")) {
+        void qc.invalidateQueries({ queryKey: ["exceptions"] });
+        void qc.invalidateQueries({ queryKey: ["packages"] });
+      }
       // A workload detail is made of both findings and workload data.
       if (scopes.includes("findings") || scopes.includes("workloads")) {
         void qc.invalidateQueries({ queryKey: ["workload", env] });

@@ -104,10 +104,11 @@ func (w *Worker) Run(ctx context.Context) {
 		wg.Add(1)
 		go func() { defer wg.Done(); w.scanLoop(ctx) }()
 	}
-	wg.Add(3)
+	wg.Add(4)
 	go func() { defer wg.Done(); w.rematchLoop(ctx) }()
 	go func() { defer wg.Done(); w.initialProgressLoop(ctx) }()
 	go func() { defer wg.Done(); w.backfillProvenance(ctx) }()
+	go func() { defer wg.Done(); w.packagesLoop(ctx) }()
 	wg.Wait()
 }
 
@@ -138,6 +139,69 @@ func (w *Worker) backfillProvenance(ctx context.Context) {
 	}
 	w.Log.Info("provenance backfilled", "images", len(provs))
 	w.Hub.Invalidate(model.AllEnvs)
+}
+
+// packagesLoop lists the packages of the images that were scanned before they
+// were recorded, from their stored SBOM, then of the ones that a scan could not
+// save.
+func (w *Worker) packagesLoop(ctx context.Context) {
+	for {
+		w.backfillPackages(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
+	}
+}
+
+func (w *Worker) backfillPackages(ctx context.Context) {
+	digests, err := w.Store.PackagesMissing(ctx, scan.PackagesVersion)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.Log.Warn("packages backfill", "err", err)
+		}
+		return
+	}
+	done := 0
+	for _, d := range digests {
+		if ctx.Err() != nil {
+			return
+		}
+		// A scan of that image lists them itself, from a newer SBOM.
+		w.claims.Lock()
+		mine := w.hold(d)
+		w.claims.Unlock()
+		if !mine {
+			continue
+		}
+		sbom, err := w.Store.SBOM(ctx, d)
+		if err == nil {
+			err = w.savePackages(ctx, d, sbom)
+		}
+		w.unclaim(d)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.Log.Warn("packages backfill", "digest", d, "err", err)
+			}
+			continue
+		}
+		done++
+	}
+	if done > 0 {
+		w.Log.Info("packages listed from the stored sboms", "images", done)
+	}
+}
+
+func (w *Worker) savePackages(ctx context.Context, digest string, sbom []byte) error {
+	pkgs, more, err := scan.Packages(sbom)
+	if err != nil {
+		return err
+	}
+	if more {
+		w.Log.Warn("more packages than paindash lists: the search does not have them all", "digest", digest, "listed", len(pkgs))
+	}
+	return w.Store.SetPackages(ctx, digest, scan.PackagesVersion, pkgs)
 }
 
 // claim takes the next image of the queue, if any.
@@ -279,6 +343,9 @@ func (w *Worker) scan(ctx context.Context, digest, ref string) (ch store.ScanCha
 	}
 	if err := w.Store.SetSBOMVersion(ctx, digest, scan.SBOMVersion); err != nil {
 		log.Warn("save sbom version", "err", err)
+	}
+	if err := w.savePackages(ctx, digest, sbom); err != nil {
+		log.Warn("save packages: tried again within an hour", "err", err)
 	}
 	if w.Enricher != nil {
 		w.Enricher.Apply(ctx, vulnIDs(res.Matches))

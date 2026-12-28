@@ -34,6 +34,7 @@ for (const [name, path, heading] of [
   ["to fix", "/", /^To fix/],
   ["workloads", "/workloads", /^Workloads/],
   ["all vulnerabilities", "/vulns", /^All vulnerabilities/],
+  ["packages", "/packages?q=openssl", /^Packages/],
   ["exceptions", "/exceptions", /^Exceptions/],
   ["environments", "/overview", /^Environments/],
 ] as const) {
@@ -104,6 +105,24 @@ test("what the Go binaries do not link is listed on request", async ({ page, req
   // The export has them when asked, and only then.
   const statements = async (path: string) => (await (await request.get(path)).json()).statements.length;
   expect(await statements("/api/exceptions/openvex?include=not-linked")).toBeGreaterThan(await statements("/api/exceptions/openvex"));
+});
+
+test("who runs a package, in every environment", async ({ page, request }) => {
+  await expect
+    .poll(async () => (await (await request.get("/api/v1/packages?q=openssl")).json()).total, { timeout: 90_000 })
+    .toBeGreaterThan(0);
+  await page.goto("/packages?env=prod");
+  await expect(page.getByText("Search a package")).toBeVisible();
+  await page.getByLabel("Name of a package").fill("OpenSS");
+  await expect(page).toHaveURL(/q=OpenSS/);
+  const item = page.getByRole("button", { name: "openssl", exact: true });
+  await expect(item).toBeVisible();
+  if ((await item.getAttribute("aria-expanded")) === "false") await item.click();
+  const row = page.getByRole("table").getByRole("row").nth(1);
+  await expect(row).toContainText("/var/lib/dpkg/status");
+  const name = await row.getByRole("link").innerText();
+  await row.getByRole("link").click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(name.split("/")[1]);
 });
 
 test("somebody takes a pull request, and gives it back", async ({ page }) => {

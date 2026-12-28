@@ -249,6 +249,10 @@ container daemon involved.
   `org.opencontainers.image.revision` recorded in the SBOM are stored on the image (bounded to 300
   characters: they come from the image). They decide where fix prompts send a fix. Images scanned
   before this existed are backfilled from their stored SBOM at startup.
+- **Packages.** What the SBOM lists goes to the `packages` table, for the search of a package, less the
+  misidentified binaries that the matching leaves out too. An image declares what it wants: 50,000
+  packages at most, 5 paths for each, 512 bytes for each text. `images.packages_version` tells the images
+  that are listed; at startup, then every hour, the others are, from their stored SBOM.
 
 ### Matching
 
@@ -529,6 +533,7 @@ are no down migrations.
 erDiagram
     images ||--o{ containers : "runs as"
     images ||--o{ findings : "has"
+    images ||--o{ packages : "contains"
     vulns ||--o{ findings : "matched as"
     images |o..o{ deployments : "digest, no FK"
     vulns |o..o{ exceptions : "vuln_id, no FK"
@@ -552,6 +557,7 @@ erDiagram
         integer sbom_version "scan.SBOMVersion that made it"
         text distro "debian 11.7"
         boolean distro_eol "past its end of life at the last match"
+        integer packages_version "scan.PackagesVersion that listed its packages, 0: none"
     }
     containers {
         text cluster PK
@@ -612,6 +618,13 @@ erDiagram
         text source "os, build-info, manifest, heuristic"
         text location "file in the image"
     }
+    packages {
+        text digest FK
+        text name
+        text version
+        text type
+        text_array locations "the first 5"
+    }
     exceptions {
         bigserial id PK
         text vuln_id
@@ -630,6 +643,7 @@ erDiagram
         text author_subject "account, empty before 0.9.2"
         text revoked_by_subject
         boolean expiry_notified
+        boolean expiring_notified "14 days before"
     }
     events {
         bigserial id PK
@@ -683,7 +697,8 @@ erDiagram
 ```
 
 `text_array` stands for PostgreSQL `text[]` and `double` for `double precision`. Dashed lines are
-matched by value, without a foreign key. Deleting an image cascades to its findings.
+matched by value, without a foreign key. Deleting an image cascades to its findings
+and its packages.
 
 | Table | Holds |
 |---|---|
@@ -691,6 +706,7 @@ matched by value, without a foreign key. Deleting an image cascades to its findi
 | `containers` | what runs now; rows are deleted when they stop running |
 | `deployments` | append-only: what each workload container ran, to compare a new image with the previous one |
 | `vulns`, `findings` | vulnerability metadata, and matches per image digest and package (purl) |
+| `packages` | what each image contains, from its SBOM, for the search of a package. Not in the dataset: it is asked for the images that the caller reads |
 | `exceptions` | OpenVEX statements; never deleted (revoked and expired ones are the audit trail) |
 | `events` | the live feed, per environment (`*` for every one), pruned after the retention period; the events of an exception carry its namespace and workload (`scope`), for who may read it |
 | `history` | headline numbers per environment over time |

@@ -56,32 +56,43 @@ func (s *Syncer) Run(ctx context.Context) {
 	}
 }
 
-// expireExceptions announces the exceptions that just expired: their
-// findings are back in the lists.
+// expireExceptions announces the exceptions that expire soon, while there is
+// time to renew them, and the ones that just did: their findings are back in
+// the lists.
 func (s *Syncer) expireExceptions(ctx context.Context) {
+	soon, err := s.Store.ExpiringUnnotified(ctx)
+	if err != nil {
+		s.Log.Warn("expiring exceptions", "err", err)
+	}
+	for _, e := range soon {
+		s.announceException(ctx, e, model.EventExceptionSoon, fmt.Sprintf("Exception expires on %s: %s in %s%s",
+			e.ExpiresAt.UTC().Format("Jan 2, 2006"), e.VulnID, e.Package, e.Scope()))
+	}
 	expired, err := s.Store.ExpiredUnnotified(ctx)
 	if err != nil {
 		s.Log.Warn("expired exceptions", "err", err)
 		return
 	}
 	for _, e := range expired {
-		// In the feed (and history) of the envs it covered, or of every env if none.
-		envs, err := s.Store.ExceptionEnvs(ctx, e)
-		if err != nil {
-			s.Log.Warn("exception envs", "err", err)
-		}
-		if len(envs) == 0 {
-			envs = []string{model.AllEnvs}
-		}
-		for _, env := range envs {
-			s.Emit.Emit(ctx, model.LiveEvent{
-				Env: env, Type: model.EventExceptionExp, Scope: &model.EventScope{Namespace: e.Namespace, Workload: e.Workload},
-				Title: fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, e.Scope()),
-			})
-		}
+		s.announceException(ctx, e, model.EventExceptionExp, fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, e.Scope()))
 	}
 	if len(expired) > 0 {
 		s.Hub.Invalidate(model.AllEnvs)
+	}
+}
+
+// announceException tells about an exception in the feed (and history) of the
+// envs it covers, or of every env if none.
+func (s *Syncer) announceException(ctx context.Context, e model.Exception, typ model.EventType, title string) {
+	envs, err := s.Store.ExceptionEnvs(ctx, e)
+	if err != nil {
+		s.Log.Warn("exception envs", "err", err)
+	}
+	if len(envs) == 0 {
+		envs = []string{model.AllEnvs}
+	}
+	for _, env := range envs {
+		s.Emit.Emit(ctx, model.LiveEvent{Env: env, Type: typ, Scope: &model.EventScope{Namespace: e.Namespace, Workload: e.Workload}, Title: title})
 	}
 }
 

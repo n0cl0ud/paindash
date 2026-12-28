@@ -56,6 +56,7 @@ Then open http://localhost:8080.
 
 - Findings sorted by urgency: actively exploited (CISA KEV), severity, exposure, EPSS.
 - The fixed version of the release line you run, not the first one of the advisory.
+- Who runs a library, in which versions and where, before a vulnerability in it has a number.
 - "Already fixed in test, promote" hints along your promotion chain (dev → test → prod).
 - The exposure of each workload (internet-facing, internal or not exposed), from Ingresses,
   LoadBalancer Services and Traefik IngressRoutes.

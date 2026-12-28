@@ -89,7 +89,7 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 | `/api/v1/fix-tasks` | `items`, most urgent first, without their prompts | `env`, `scope`, `repo=owner/name`, `kind`, `urgent=1` |
 | `/api/v1/fix-tasks/{id}` | one task, with its `prompt` | |
 | `/api/v1/repos/{owner}/{name}` | what runs from a GitHub repository in every environment (`images`), and the `tasks` whose pull request goes there | `scope` |
-
+| `/api/v1/packages` | who runs a package, in every environment: [packages](#packages) | `q=` or `name=`, `env`, scope filters, `limit` (100, at most 1000) |
 | `POST /api/v1/fix-tasks/{id}/claim`, `…/release` | reserve a task, or give it back: [claims](#claims) | |
 
 404 means that it is not there anymore: the workload stopped, the task has nothing left to fix.
@@ -105,6 +105,30 @@ nothing tells that there is more:
 - A 403 is a role that is missing. `summary` reads `meta` and `summary`, where the scope filters only
   count what the caller reads as a `reader`; everything else takes `reader`; claims take `fixer` on
   every workload of the task.
+
+## Packages
+
+What the running images contain, from their SBOM, whether a vulnerability is known in it or not. Unlike
+the other lists, it covers every environment without `env`.
+
+- `q=log4j` finds the packages whose name contains it, whatever the case (2 characters at least): the
+  package of that very name first, then the ones that most images have.
+- `name=log4j-core` is that package only, and adds to each version its `containers`: environment,
+  workload, image, exposure, and `locations`, the first 5 paths where the image has it.
+
+`items` has one entry per name and type of package, each with its `versions`, oldest first, and for each
+version its `envs` and the number of `images` and `workloads`. `total` counts the packages found.
+**`imagesNotSearched`** counts the images whose content is not known, because their scan is waiting or
+failed: an empty answer is a no only when it is 0.
+
+A package goes by the name that its ecosystem gives it: `log4j-core` without its Maven group,
+`golang.org/x/net`, `@babel/core`, `libssl3` for the OpenSSL of Debian. A library compiled into a binary
+that declares nothing is in no SBOM.
+
+```sh
+curl -fsS -H "$auth" "$PAINDASH_URL/api/v1/packages?name=log4j-core" |
+  jq -r '.items[].versions[] | .version as $v | .containers[] | [$v, .env, .namespace, .name, .image] | @tsv'
+```
 
 ## Fix tasks
 

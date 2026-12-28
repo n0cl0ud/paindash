@@ -26,11 +26,11 @@ export const EVENT_TYPES: Record<LiveEventType, { icon: IconName; label: string;
   db_updated: { icon: "database", label: "CVE DB updated", tone: "bg-accent-fill/15 text-accent" },
   exception_added: { icon: "shieldOff", label: "Exception added", tone: "bg-surface-2 text-ink-2" },
   exception_revoked: { icon: "undo", label: "Exception revoked", tone: "bg-warn/20 text-warn-text" },
+  exception_expiring: { icon: "clock", label: "Exception expiring soon", tone: "bg-warn/20 text-warn-text" },
   exception_expired: { icon: "clock", label: "Exception expired (back in the lists)", tone: "bg-warn/20 text-warn-text" },
 };
 
-const isExceptionEvent = (t: LiveEventType) =>
-  t === "exception_added" || t === "exception_revoked" || t === "exception_expired";
+const isExceptionEvent = (t: LiveEventType) => t.startsWith("exception_");
 
 export const EVENT_FALLBACK = { icon: "alert", label: "Event", tone: "bg-surface-2 text-muted" } as const;
 

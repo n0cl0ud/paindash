@@ -339,11 +339,24 @@ type sbomDoc struct {
 	Distro   string          `json:"distro"`
 	EOL      bool            `json:"eol"`
 	Packages []model.Package `json:"packages"`
-	Source   struct {        // like syft-json, for scan.Provenance
+	// The same, as syft-json has them, for scan.Packages.
+	Artifacts []demoArtifact `json:"artifacts"`
+	Source    struct {       // like syft-json, for scan.Provenance
 		Metadata struct {
 			Labels map[string]string `json:"labels"`
 		} `json:"metadata"`
 	} `json:"source"`
+}
+
+type demoArtifact struct {
+	Name      string             `json:"name"`
+	Version   string             `json:"version"`
+	Type      string             `json:"type"`
+	Locations []demoArtifactPath `json:"locations"`
+}
+
+type demoArtifactPath struct {
+	Path string `json:"path"`
 }
 
 func (s *Scanner) SBOM(ctx context.Context, ref string) ([]byte, error) {
@@ -375,7 +388,9 @@ func sbomOf(ref string, img image) sbomDoc {
 		if rebuilt(img.wl) && pkgType(p) == "deb" {
 			v += rebuild
 		}
-		doc.Packages = append(doc.Packages, model.Package{Name: p, Version: v, Type: pkgType(p), PURL: purl(p, v)})
+		pkg := model.Package{Name: p, Version: v, Type: pkgType(p), PURL: purl(p, v)}
+		doc.Packages = append(doc.Packages, pkg)
+		doc.Artifacts = append(doc.Artifacts, demoArtifact{pkg.Name, pkg.Version, pkg.Type, []demoArtifactPath{{demoLocation(pkg)}}})
 	}
 	return doc
 }

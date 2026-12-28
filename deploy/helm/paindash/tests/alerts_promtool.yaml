@@ -89,6 +89,43 @@ tests:
       exp_annotations:
         summary: "The access policy of paindash cannot be read: the previous one stays in force"
         runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-access-policy-is-not-read
+- name: exceptions that expire
+  interval: 1h
+  input_series:
+  # Everywhere, in 10 days; for a workload, in 9 days, and renewed after 4 days (the longest one counts, whichever pod
+  # tells it); for a namespace, in 9 days.
+  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0001",package="zlib",namespace="",workload="",container="",instance="a"}', values: '864000x240'}
+  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0002",package="curl",namespace="shop",workload="web",container="",instance="a"}', values: '777600x96 8640000x140'}
+  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0003",package="bash",namespace="shop",workload="",container="",instance="a"}', values: '777600x215'}
+  - {series: 'paindash_stream_clients', values: '1x240'}
+  alert_rule_test:
+  - {eval_time: 47h, alertname: PaindashExceptionExpiring}
+  - eval_time: 72h
+    alertname: PaindashExceptionExpiring
+    exp_alerts:
+    - exp_labels: {severity: warning, vulnerability: CVE-2099-0002, package: curl, namespace: shop, workload: web}
+      exp_annotations:
+        summary: "The exception for CVE-2099-0002 in curl expires in 6d 0h 0m 0s"
+        description: "It covers shop/web. Its findings are then back in the lists."
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#recording-an-exception-and-its-expiry
+    - exp_labels: {severity: warning, vulnerability: CVE-2099-0003, package: bash, namespace: shop}
+      exp_annotations:
+        summary: "The exception for CVE-2099-0003 in bash expires in 6d 0h 0m 0s"
+        description: "It covers the namespace shop. Its findings are then back in the lists."
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#recording-an-exception-and-its-expiry
+  - eval_time: 144h
+    alertname: PaindashExceptionExpiring
+    exp_alerts:
+    - exp_labels: {severity: warning, vulnerability: CVE-2099-0001, package: zlib}
+      exp_annotations:
+        summary: "The exception for CVE-2099-0001 in zlib expires in 4d 0h 0m 0s"
+        description: "It covers all workloads. Its findings are then back in the lists."
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#recording-an-exception-and-its-expiry
+    - exp_labels: {severity: warning, vulnerability: CVE-2099-0003, package: bash, namespace: shop}
+      exp_annotations:
+        summary: "The exception for CVE-2099-0003 in bash expires in 3d 0h 0m 0s"
+        description: "It covers the namespace shop. Its findings are then back in the lists."
+        runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#recording-an-exception-and-its-expiry
 - name: gone
   interval: 1m
   input_series:

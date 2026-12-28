@@ -284,8 +284,8 @@ While active, an exception removes the containers it covers from the finding. Wh
 them, the finding is **excepted**: out of the lists and counts, shown again with **Show excepted**.
 When it covers only some, the finding stays, with the others.
 
-An exception is **expiring** in its last 14 days, then **expired**: the finding comes back on its
-own, with an event. It can also be **revoked** at any time. Exceptions are never deleted: expired and
+An exception is **expiring** in its last 14 days, which an event announces, then **expired**: the finding
+comes back on its own, with another event. It can also be **revoked** at any time. Exceptions are never deleted: expired and
 revoked ones stay as an audit trail. There is no edit: to extend one, record a new one.
 
 ### History points
@@ -313,7 +313,7 @@ much, not what moved it.
 - **Environment switcher**, with the clusters of the selected environment next to it. Keys `1` to
   `9` switch environments. The environment is kept in the URL (`?env=`), so every view is a
   shareable link.
-- **Tabs:** To fix (with its count), Workloads, All vulnerabilities, Exceptions, Environments.
+- **Tabs:** To fix (with its count), Workloads, All vulnerabilities, Packages, Exceptions, Environments.
 - **Badges:** `DEMO` in demo mode; `No auth` when authentication is disabled; "N exceptions
   expiring soon" (links to Exceptions); the live stream status (Live, Connecting, Reconnecting,
   Offline after 20 s without a connection); the signed-in user; what they may do (see
@@ -433,6 +433,17 @@ workloads, first seen.
 The header gives the total and how many suspect, excepted and [not linked](#not-linked) findings are
 hidden. The number of not linked ones counts those that are also suspect or excepted, which show with
 their own toggle. The first 1,000 results are shown.
+
+### Packages
+
+Who runs a library, whether a vulnerability is known in it or not: the question of the day when one is
+announced, before any database has it. Type a part of its name (`?q=log4j` in the URL): each package comes
+with its versions, how many workloads run each of them (`×3`), and their environments. Open one for the
+workloads, their images, and where the package is in them.
+
+It searches **every environment** at once, whatever the scope filters, in what you can read. "N images not
+searched" are those whose scan is waiting or failed: what they contain is not known. Packages go by the name
+that their ecosystem gives them: see [the API](api.md#packages), which answers the same to scripts.
 
 ### Finding drawer
 
@@ -649,8 +660,9 @@ untrusted:
    default, 180 at most; it ends at the end of the chosen day).
 3. **Record exception**: what it covers leaves the lists and counts, in every environment; an
    "Exception added" event is recorded, and the exception is listed under **Exceptions**.
-4. 14 days before it expires, it shows as expiring, and the top bar shows "N exceptions expiring
-   soon". Re-assess: record a new one, or let it expire.
+4. 14 days before it expires, it shows as expiring, an "Exception expires on …" event is recorded, and the
+   top bar shows "N exceptions expiring soon". With the [alerting rules](#prometheus-metrics),
+   `PaindashExceptionExpiring` fires 7 days before. Re-assess: record a new one, or let it expire.
 5. When it expires, an "Exception expired … is back in the lists" event is recorded and the finding
    returns. **Revoke** ends it earlier.
 6. For audits, **Download OpenVEX** on the Exceptions tab.
@@ -677,6 +689,7 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 | `paindash_scans_on_hold` | | 1 while the scans wait for the vulnerability database or for a scanner that is away: nothing fails, and nothing is scanned |
 | `paindash_metrics_computed_timestamp_seconds` | | when the metrics above were computed |
 | `paindash_access_file_valid` | | 1 while the file of the [access policy](configuration.md#access-policy) is one; 0 when it is gone or invalid, and the previous policy stays in force. Absent without a policy file |
+| `paindash_exception_expiry_timestamp_seconds` | `vulnerability`, `package`, `namespace`, `workload`, `container` | when each active exception expires; the last three are empty where it covers all of them. Of two with the same labels, the one that lasts longer |
 | `paindash_stream_clients` | | browsers connected to the live stream |
 
 Plus the standard Go and process metrics.
@@ -701,6 +714,7 @@ Plus the standard Go and process metrics.
 | `PaindashVulnDBStale` | warning | no new vulnerability database for two days: new CVEs are not matched |
 | `PaindashInventoryStale` | warning | nothing read for 15 minutes: deployments and removals are not seen |
 | `PaindashAccessPolicyInvalid` | warning | the file of the [access policy](configuration.md#access-policy) could not be read for 10 minutes: the previous policy stays in force, a change of it does not |
+| `PaindashExceptionExpiring` | warning | an exception expires within 7 days. One alert per exception; it ends when another one with the same scope lasts longer, when it is revoked, or when it expires |
 | `PaindashAbsent` | warning | paindash is down, or not scraped: none of the others can fire |
 
 `prometheusRule.alertLabels` adds labels for your Alertmanager routes, `prometheusRule.disabled` leaves

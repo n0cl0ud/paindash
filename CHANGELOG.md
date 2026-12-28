@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Who runs a package?** The new tab Packages, and `GET /api/v1/packages`, find a library in everything that
+  runs, with a known vulnerability or without: its versions, the workloads that have it in every environment,
+  and where it is in their images. The images scanned before are listed from their stored SBOM, at the first
+  start: nothing is scanned again.
+- **An exception tells that it expires**, 14 days before: an event in the live feed. The metric
+  `paindash_exception_expiry_timestamp_seconds` has the date of each active one, and the alert
+  `PaindashExceptionExpiring` fires in its last 7 days.
+- `prometheusRule.disabled` takes `PaindashAccessPolicyInvalid` too, which the chart refused.
+
 ## 0.9.2
 
 A security release: where a scan may go, whose claim it is, and who answers for the database.

@@ -49,6 +49,18 @@ missing, infer the owner from the controller-made name.
 scraped yet): without the fallback, a pod briefly shows up as a new "ReplicaSet" workload, with
 spurious deploy and remove events.
 
+### 35. The packages of the images, in a table of their own
+**Decision.** List the packages of each SBOM in a table when it is saved, and search a name there, among the
+images that the caller reads. It is no part of the dataset that the views share.
+**Why.** "Who has this library?" is asked before a vulnerability has a number, so the findings do not answer
+it, and reading every SBOM at each question takes minutes. In memory, the packages would weigh far more than
+all the rest, for a question that is rare. A plain scan of the table answers in a tenth of a second for
+600,000 packages (1,000 images), so no extension of PostgreSQL is asked for.
+**Implies.** About 150 bytes of database per package. Listing something else from the SBOMs requires bumping
+`scan.PackagesVersion`, which reads the stored ones again. The answer tells how many images it could not
+search: a silence must not pass for a no. Versions are listed, not compared with a range: each ecosystem
+orders its own.
+
 ### 24. Go vulnerabilities by linked function
 **Decision.** Record the functions that Go binaries link in the SBOM, and let grype report a Go
 vulnerability only when one of its functions is there.
