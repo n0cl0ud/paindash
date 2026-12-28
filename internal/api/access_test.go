@@ -323,7 +323,7 @@ func TestAccessNonInterference(t *testing.T) {
 	revoked, err := x.st.AddException(ctx, model.Exception{VulnID: "CVE-2099-0001", Package: "openssl", Namespace: "shop-zzb", Workload: "web", Justification: "component_not_present",
 		Statement: "zzb does not ship it.", Author: "carol-zzb@example.com", ExpiresAt: time.Now().Add(30 * 24 * time.Hour)})
 	x.must(err)
-	_, _, err = x.st.RevokeException(ctx, revoked.ID, "dave-zzb@example.com")
+	_, _, err = x.st.RevokeException(ctx, revoked.ID, "dave-zzb@example.com", "s|dave-zzb")
 	x.must(err)
 	x.point("prod", 3, "Deployment shop-zzb/web deployed")
 	x.point("lab", 1, "Deployment lab-zzb/job deployed")
@@ -358,7 +358,7 @@ func TestAccessNonInterference(t *testing.T) {
 		} else {
 			_, err = x.st.ReleaseFix(ctx, c)
 			x.must(err)
-			c.By, c.PullRequest = "dave-zzb@example.com", "https://github.com/acme/gitops/pull/999?zzb"
+			c.By, c.Subject, c.PullRequest = "dave-zzb@example.com", "s|dave-zzb", "https://github.com/acme/gitops/pull/999?zzb"
 			_, _, err = x.st.ClaimFix(ctx, c)
 		}
 		x.must(err)

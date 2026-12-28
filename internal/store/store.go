@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"maps"
 	"math"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -102,21 +103,48 @@ func poolConfig(url string, o Options) (*pgxpool.Config, error) {
 	if o.MaxConns > 0 && o.MaxConns <= math.MaxInt32 {
 		cfg.MaxConns = int32(o.MaxConns)
 	}
-	if o.Token == nil {
-		return cfg, nil
+	if o.Warn == nil {
+		o.Warn = func(string, ...any) {}
 	}
-	return cfg, useTokens(cfg, o)
+	if o.Token != nil {
+		return cfg, useTokens(cfg, o)
+	}
+	if weak := weakTLS(cfg.ConnConfig); weak != "" {
+		o.Warn(weak + " reads what paindash stores, and can ask for its password. Use sslmode=verify-full, with sslrootcert for a private CA")
+	}
+	return cfg, nil
+}
+
+// weakTLS tells who could answer in the place of the database, over the network:
+// empty when its certificate says that it is the one of the URL.
+func weakTLS(c *pgx.ConnConfig) string {
+	hosts := []*pgconn.FallbackConfig{{Host: c.Host, TLSConfig: c.TLSConfig}}
+	for _, f := range append(hosts, c.Fallbacks...) {
+		if network, _ := pgconn.NetworkAddress(f.Host, f.Port); network == "unix" || local(f.Host) {
+			continue
+		}
+		switch t := f.TLSConfig; {
+		case t == nil:
+			return "the connection to the database can be in clear: whoever listens or answers in its place"
+		case t.InsecureSkipVerify && t.VerifyPeerCertificate == nil:
+			return "the certificate of the database is not verified: whoever answers in its place"
+		case t.InsecureSkipVerify: // verify-ca
+			return "the name of the database is not checked against its certificate: any server with a certificate of the same CA"
+		}
+	}
+	return ""
+}
+
+func local(host string) bool {
+	a, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && a.IsLoopback()
 }
 
 // useTokens makes each new connection ask for its password. A token opens the
 // database to whoever reads it, and is made for one host: it only goes to that
 // one, over TLS.
 func useTokens(cfg *pgxpool.Config, o Options) error {
-	c := cfg.ConnConfig
-	warn := o.Warn
-	if warn == nil {
-		warn = func(string, ...any) {}
-	}
+	c, warn := cfg.ConnConfig, o.Warn
 	if c.TLSConfig == nil {
 		return errors.New("a token is never sent in clear: add sslmode=verify-full to the URL of the database, with sslrootcert for a private CA")
 	}
@@ -1393,13 +1421,15 @@ var ErrTooManyClaims = fmt.Errorf("%d fix tasks claimed already: release some fi
 // A claim is its rows, one per place, written together: they have the same
 // times and the same pull request.
 const (
-	claimCols  = `env, kind, repo, image, array_agg(place ORDER BY place), claimed_by, via, pull_request, claimed_at, expires_at`
-	claimGroup = ` GROUP BY env, kind, repo, image, claimed_by, via, pull_request, claimed_at, expires_at`
+	claimCols  = `env, kind, repo, image, array_agg(place ORDER BY place), claimed_by, claimed_subject, via, pull_request, claimed_at, expires_at`
+	claimGroup = ` GROUP BY env, kind, repo, image, claimed_by, claimed_subject, via, pull_request, claimed_at, expires_at`
+	// claimMine tells the claims of an account ($1), by its name ($2) for the ones without an account.
+	claimMine = `CASE WHEN claimed_subject = '' THEN claimed_by = $2 ELSE claimed_subject = $1 END`
 )
 
 func scanClaim(row pgx.CollectableRow) (model.FixClaim, error) {
 	var c model.FixClaim
-	err := row.Scan(&c.Env, &c.Kind, &c.Repo, &c.Image, &c.Places, &c.By, &c.Via, &c.PullRequest, &c.At, &c.ExpiresAt)
+	err := row.Scan(&c.Env, &c.Kind, &c.Repo, &c.Image, &c.Places, &c.By, &c.Subject, &c.Via, &c.PullRequest, &c.At, &c.ExpiresAt)
 	return c, err
 }
 
@@ -1430,9 +1460,10 @@ func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixCl
 		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE env = $1 AND place = ANY($2) AND expires_at <= now()`, c.Env, c.Places); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE (env, kind, repo, image, claimed_by, via) IN (
-				SELECT env, kind, repo, image, claimed_by, via FROM fix_claims WHERE env = $1 AND place = ANY($2) AND NOT (claimed_by = $3 AND via = $4))`+
-			claimGroup+` ORDER BY claimed_at LIMIT 1`, c.Env, c.Places, c.By, c.Via)
+		rows, err := tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE (env, kind, repo, image, claimed_by, claimed_subject, via) IN (
+				SELECT env, kind, repo, image, claimed_by, claimed_subject, via FROM fix_claims
+				WHERE env = $3 AND place = ANY($4) AND NOT (`+claimMine+` AND via = $5))`+
+			claimGroup+` ORDER BY claimed_at LIMIT 1`, c.Subject, c.By, c.Env, c.Places, c.Via)
 		if err != nil {
 			return err
 		}
@@ -1441,8 +1472,8 @@ func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixCl
 		}
 		var others int
 		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT (env, kind, repo, image)) FROM fix_claims
-			WHERE claimed_by = $1 AND expires_at > now() AND (env, kind, repo, image) <> ($2, $3, $4, $5)`,
-			c.By, c.Env, c.Kind, c.Repo, c.Image).Scan(&others); err != nil {
+			WHERE `+claimMine+` AND expires_at > now() AND (env, kind, repo, image) <> ($3, $4, $5, $6)`,
+			c.Subject, c.By, c.Env, c.Kind, c.Repo, c.Image).Scan(&others); err != nil {
 			return err
 		}
 		if others >= MaxClaims {
@@ -1454,7 +1485,7 @@ func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixCl
 		var was string
 		var since time.Time
 		switch err := tx.QueryRow(ctx, `SELECT pull_request, claimed_at FROM fix_claims
-			WHERE env = $1 AND place = ANY($2) AND claimed_by = $3 AND via = $4 ORDER BY claimed_at LIMIT 1`, c.Env, c.Places, c.By, c.Via).Scan(&was, &since); {
+			WHERE `+claimMine+` AND env = $3 AND place = ANY($4) AND via = $5 ORDER BY claimed_at LIMIT 1`, c.Subject, c.By, c.Env, c.Places, c.Via).Scan(&was, &since); {
 		case err == nil:
 			if at = &since; pr == "" {
 				pr = was
@@ -1463,13 +1494,13 @@ func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixCl
 			return err
 		}
 		// Its former places are not its places anymore: the images changed.
-		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE claimed_by = $1 AND via = $2 AND (env, kind, repo, image) = ($3, $4, $5, $6)
-			OR env = $3 AND place = ANY($7)`, c.By, c.Via, c.Env, c.Kind, c.Repo, c.Image, c.Places); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM fix_claims WHERE `+claimMine+` AND via = $3 AND (env, kind, repo, image) = ($4, $5, $6, $7)
+			OR env = $4 AND place = ANY($8)`, c.Subject, c.By, c.Via, c.Env, c.Kind, c.Repo, c.Image, c.Places); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO fix_claims (env, place, kind, repo, image, claimed_by, via, pull_request, claimed_at, expires_at)
-			SELECT $1, p, $3, $4, $5, $6, $7, $8, COALESCE($9, now()), now() + CASE WHEN $8 = '' THEN interval '1 day' ELSE interval '14 days' END
-			FROM unnest($2::text[]) AS p`, c.Env, c.Places, c.Kind, c.Repo, c.Image, c.By, c.Via, pr, at); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO fix_claims (env, place, kind, repo, image, claimed_by, claimed_subject, via, pull_request, claimed_at, expires_at)
+			SELECT $1, p, $3, $4, $5, $6, $10, $7, $8, COALESCE($9, now()), now() + CASE WHEN $8 = '' THEN interval '1 day' ELSE interval '14 days' END
+			FROM unnest($2::text[]) AS p`, c.Env, c.Places, c.Kind, c.Repo, c.Image, c.By, c.Via, pr, at, c.Subject); err != nil {
 			return err
 		}
 		if rows, err = tx.Query(ctx, `SELECT `+claimCols+` FROM fix_claims WHERE env = $1 AND place = ANY($2)`+claimGroup, c.Env, c.Places); err != nil {
@@ -1485,7 +1516,8 @@ func (s *Store) ClaimFix(ctx context.Context, c model.FixClaim) (got model.FixCl
 // ReleaseFix ends the claims on the places of a fix task, only the ones of c.By
 // when it is set.
 func (s *Store) ReleaseFix(ctx context.Context, c model.FixClaim) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM fix_claims WHERE env = $1 AND place = ANY($2) AND $3 IN ('', claimed_by)`, c.Env, c.Places, c.By)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM fix_claims WHERE env = $3 AND place = ANY($4) AND ($1 = '' AND $2 = '' OR `+claimMine+`)`,
+		c.Subject, c.By, c.Env, c.Places)
 	return tag.RowsAffected() > 0, err
 }
 
@@ -1681,15 +1713,15 @@ func nullTime(t time.Time) *time.Time {
 
 // ---- exceptions -------------------------------------------------------------
 
-const exceptionCols = `id, vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author,
-	created_at, expires_at, revoked_at, revoked_by`
+const exceptionCols = `id, vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author, author_subject,
+	created_at, expires_at, revoked_at, revoked_by, revoked_by_subject`
 
 func scanExceptions(rows pgx.Rows) ([]model.Exception, error) {
 	now := time.Now()
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Exception, error) {
 		var e model.Exception
 		err := row.Scan(&e.ID, &e.VulnID, &e.Package, &e.Namespace, &e.Workload, &e.Container, &e.MaxVersion, &e.Justification, &e.Statement,
-			&e.Author, &e.CreatedAt, &e.ExpiresAt, &e.RevokedAt, &e.RevokedBy)
+			&e.Author, &e.AuthorSubject, &e.CreatedAt, &e.ExpiresAt, &e.RevokedAt, &e.RevokedBy, &e.RevokedBySubject)
 		e.State = e.StateAt(now)
 		return e, err
 	})
@@ -1709,9 +1741,9 @@ func (s *Store) Exceptions(ctx context.Context) ([]model.Exception, error) {
 }
 
 func (s *Store) AddException(ctx context.Context, e model.Exception) (model.Exception, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO exceptions (vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+exceptionCols,
-		e.VulnID, e.Package, e.Namespace, e.Workload, e.Container, e.MaxVersion, e.Justification, e.Statement, e.Author, e.ExpiresAt)
+	rows, err := s.pool.Query(ctx, `INSERT INTO exceptions (vuln_id, pkg_name, namespace, workload, container, max_version, justification, statement, author, expires_at, author_subject)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+exceptionCols,
+		e.VulnID, e.Package, e.Namespace, e.Workload, e.Container, e.MaxVersion, e.Justification, e.Statement, e.Author, e.ExpiresAt, e.AuthorSubject)
 	if err != nil {
 		return e, err
 	}
@@ -1724,10 +1756,10 @@ func (s *Store) AddException(ctx context.Context, e model.Exception) (model.Exce
 }
 
 // RevokeException ends an exception now. ok is false if it does not exist or
-// was already revoked.
-func (s *Store) RevokeException(ctx context.Context, id int64, by string) (model.Exception, bool, error) {
-	rows, err := s.pool.Query(ctx, `UPDATE exceptions SET revoked_at = now(), revoked_by = $2
-		WHERE id = $1 AND revoked_at IS NULL RETURNING `+exceptionCols, id, by)
+// was already revoked. by is the name of who does it, and subject their account.
+func (s *Store) RevokeException(ctx context.Context, id int64, by, subject string) (model.Exception, bool, error) {
+	rows, err := s.pool.Query(ctx, `UPDATE exceptions SET revoked_at = now(), revoked_by = $2, revoked_by_subject = $3
+		WHERE id = $1 AND revoked_at IS NULL RETURNING `+exceptionCols, id, by, subject)
 	if err != nil {
 		return model.Exception{}, false, err
 	}

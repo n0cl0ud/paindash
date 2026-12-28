@@ -105,6 +105,10 @@ func TestClaims(t *testing.T) {
 	if code, _ := post(bob, task.ID+"/release", "{}"); code != http.StatusNotFound {
 		t.Errorf("bob releases the claim of alice: %d", code)
 	}
+	// Nor by somebody else that the provider gives the same name to.
+	if code, _ := post(model.User{Email: "alice", Subject: "s|other"}, task.ID+"/release", "{}"); code != http.StatusNotFound {
+		t.Errorf("another alice releases the claim: %d", code)
+	}
 	if code, _ := post(carol, task.ID+"/release", "{}"); code != http.StatusOK {
 		t.Errorf("an editor: %d", code)
 	}

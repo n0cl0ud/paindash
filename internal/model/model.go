@@ -308,6 +308,7 @@ type FixClaim struct {
 	Env, Kind, Repo, Image string
 	Places                 []string // cluster/namespace/kind/name/container@digest
 	By, Via                string   // the user, and the name of their API token
+	Subject                string   // User.Subject: whose claim it is, whatever the name. Empty in the ones of before 0.9.2
 	PullRequest            string
 	At, ExpiresAt          time.Time
 }
@@ -482,21 +483,23 @@ var VexJustifications = []string{
 // optionally limited to a namespace, a workload or one of its containers, and to
 // the versions known when it was made, that always expires.
 type Exception struct {
-	ID            int64      `json:"id"`
-	VulnID        string     `json:"vulnId"`
-	Package       string     `json:"package"`
-	Namespace     string     `json:"namespace"`
-	Workload      string     `json:"workload"`
-	Container     string     `json:"container"`
-	MaxVersion    string     `json:"maxVersion"` // up to this one, included
-	Justification string     `json:"justification"`
-	Statement     string     `json:"statement"`
-	Author        string     `json:"author"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	ExpiresAt     time.Time  `json:"expiresAt"`
-	RevokedAt     *time.Time `json:"revokedAt"`
-	RevokedBy     *string    `json:"revokedBy"`
-	State         string     `json:"state"`
+	ID               int64      `json:"id"`
+	VulnID           string     `json:"vulnId"`
+	Package          string     `json:"package"`
+	Namespace        string     `json:"namespace"`
+	Workload         string     `json:"workload"`
+	Container        string     `json:"container"`
+	MaxVersion       string     `json:"maxVersion"` // up to this one, included
+	Justification    string     `json:"justification"`
+	Statement        string     `json:"statement"`
+	Author           string     `json:"author"`
+	AuthorSubject    string     `json:"-"` // User.Subject, for the audit: a name can change hands
+	CreatedAt        time.Time  `json:"createdAt"`
+	ExpiresAt        time.Time  `json:"expiresAt"`
+	RevokedAt        *time.Time `json:"revokedAt"`
+	RevokedBy        *string    `json:"revokedBy"`
+	RevokedBySubject string     `json:"-"`
+	State            string     `json:"state"`
 }
 
 // ExpiringWithin is how early an active exception is flagged as expiring.

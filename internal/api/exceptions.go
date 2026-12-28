@@ -118,15 +118,16 @@ func (s *Server) addException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed: " + exceptionReach(in.Namespace, in.Workload)})
 		return
 	}
+	author, subject := s.author(r)
 	e, err := s.Store.AddException(r.Context(), model.Exception{
 		VulnID: in.VulnID, Package: in.Package, Namespace: in.Namespace, Workload: in.Workload, Container: in.Container, MaxVersion: in.MaxVersion,
-		Justification: in.Justification, Statement: in.Statement, Author: s.author(r), ExpiresAt: in.ExpiresAt,
+		Justification: in.Justification, Statement: in.Statement, Author: author, AuthorSubject: subject, ExpiresAt: in.ExpiresAt,
 	})
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.Log.Info("exception recorded", "user", e.Author, "allowed_by", by, "id", e.ID, "vuln", e.VulnID, "package", e.Package, "namespace", e.Namespace, "workload", e.Workload)
+	s.Log.Info("exception recorded", "user", e.Author, "subject", subject, "allowed_by", by, "id", e.ID, "vuln", e.VulnID, "package", e.Package, "namespace", e.Namespace, "workload", e.Workload)
 	s.announce(r, e, model.EventExceptionAdd, fmt.Sprintf("Exception added: %s in %s%s, until %s (%s)",
 		e.VulnID, e.Package, e.Scope(), e.ExpiresAt.UTC().Format("Jan 2, 2006"), e.Author))
 	writeJSON(w, http.StatusCreated, e)
@@ -159,7 +160,8 @@ func (s *Server) revokeException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not allowed: " + exceptionReach(all[at].Namespace, all[at].Workload)})
 		return
 	}
-	e, ok, err := s.Store.RevokeException(r.Context(), id, s.author(r))
+	author, subject := s.author(r)
+	e, ok, err := s.Store.RevokeException(r.Context(), id, author, subject)
 	switch {
 	case err != nil:
 		s.fail(w, err)
@@ -168,8 +170,8 @@ func (s *Server) revokeException(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active exception with this id"})
 		return
 	}
-	s.Log.Info("exception revoked", "user", s.author(r), "allowed_by", by, "id", e.ID, "vuln", e.VulnID, "package", e.Package)
-	s.announce(r, e, model.EventExceptionRev, fmt.Sprintf("Exception revoked: %s in %s%s (%s)", e.VulnID, e.Package, e.Scope(), s.author(r)))
+	s.Log.Info("exception revoked", "user", author, "subject", subject, "allowed_by", by, "id", e.ID, "vuln", e.VulnID, "package", e.Package)
+	s.announce(r, e, model.EventExceptionRev, fmt.Sprintf("Exception revoked: %s in %s%s (%s)", e.VulnID, e.Package, e.Scope(), author))
 	writeJSON(w, http.StatusOK, e)
 }
 
@@ -319,12 +321,13 @@ func (s *Server) writeAllowed(w http.ResponseWriter, r *http.Request) bool {
 	return ok
 }
 
-// author is who did it, from the authenticated identity.
-func (s *Server) author(r *http.Request) string {
+// author is who did it, from the authenticated identity: the name to show, and
+// the account.
+func (s *Server) author(r *http.Request) (name, subject string) {
 	if u := auth.UserFrom(r.Context()); u != nil && u.Email != "" {
-		return u.Email
+		return u.Email, u.Subject
 	}
-	return "anonymous" // authentication disabled
+	return "anonymous", "" // authentication disabled
 }
 
 // announce records an exception change in the feed of each env where it

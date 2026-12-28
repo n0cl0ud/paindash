@@ -946,3 +946,64 @@ func TestScanThatKillsThePod(t *testing.T) {
 		t.Errorf("scanned %d times, want 3", claims)
 	}
 }
+
+// A claim belongs to an account: neither to its name of the day, nor to
+// somebody else who has the same one. Before 0.9.2, only the name was kept.
+func TestFixClaimsByAccount(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	as := func(subject, name string, places ...string) model.FixClaim {
+		return model.FixClaim{Env: "prod", Kind: "bump", Repo: "acme/gitops", Image: places[0], Places: places, By: name, Subject: subject}
+	}
+	claim := func(c model.FixClaim, want bool) model.FixClaim {
+		t.Helper()
+		got, mine, err := st.ClaimFix(ctx, c)
+		if err != nil || mine != want {
+			t.Errorf("%s (%s): %+v %v %v", c.By, c.Subject, got, mine, err)
+		}
+		return got
+	}
+	release := func(c model.FixClaim, want bool) {
+		t.Helper()
+		if ok, err := st.ReleaseFix(ctx, c); ok != want || err != nil {
+			t.Errorf("%s (%s) releases: %v %v", c.By, c.Subject, ok, err)
+		}
+	}
+	first := claim(as("s|1", "alice", "a"), true)
+	if got := claim(as("s|2", "alice", "a"), false); got.Subject != "s|1" {
+		t.Errorf("%+v", got)
+	}
+	release(as("s|2", "alice", "a"), false)
+	if got := claim(as("s|1", "alice.martin", "a"), true); got.By != "alice.martin" || !got.At.Equal(first.At) {
+		t.Errorf("renewed under another name: %+v", got)
+	}
+	release(as("s|1", "alice", "a"), true)
+
+	// The limit is the one of the account, whatever its names.
+	for i := range store.MaxClaims {
+		claim(as("s|3", fmt.Sprint("name ", i), fmt.Sprint("p", i)), true)
+	}
+	if _, _, err := st.ClaimFix(ctx, as("s|3", "another", "q")); !errors.Is(err, store.ErrTooManyClaims) {
+		t.Errorf("one more under another name: %v", err)
+	}
+	claim(as("s|4", "name 0", "q"), true)
+
+	// One of before: its name tells whose it is, until it is renewed.
+	claim(as("", "bob", "b"), true)
+	claim(as("s|6", "carol", "b"), false)
+	claim(as("s|5", "bob", "b"), true)
+	claim(as("s|7", "bob", "b"), false)
+	release(as("s|7", "bob", "b"), false)
+	release(as("", "", "b"), true)
+}
+
+func TestExceptionAccounts(t *testing.T) {
+	ctx, st := context.Background(), storetest.Open(t)
+	e, err := st.AddException(ctx, model.Exception{VulnID: "CVE-1", Package: "zlib", Justification: "component_not_present", Statement: "Not shipped.",
+		Author: "alice", AuthorSubject: "s|1", ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil || e.AuthorSubject != "s|1" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if e, ok, err := st.RevokeException(ctx, e.ID, "bob", "s|2"); !ok || err != nil || *e.RevokedBy != "bob" || e.RevokedBySubject != "s|2" {
+		t.Errorf("%+v %v %v", e, ok, err)
+	}
+}

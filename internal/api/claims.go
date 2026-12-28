@@ -101,7 +101,7 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c := claimKey(t)
-	c.By, c.Via, c.PullRequest = u.Email, u.TokenName, in.PullRequest
+	c.By, c.Subject, c.Via, c.PullRequest = u.Email, u.Subject, u.TokenName, in.PullRequest
 	got, mine, err := s.Store.ClaimFix(r.Context(), c)
 	switch {
 	case errors.Is(err, store.ErrTooManyClaims):
@@ -129,7 +129,7 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 	}
 	c := claimKey(t)
 	if !mayOn(callerOf(r).access, t, access.Editor) {
-		c.By = u.Email
+		c.By, c.Subject = u.Email, u.Subject
 	}
 	released, err := s.Store.ReleaseFix(r.Context(), c)
 	switch {
