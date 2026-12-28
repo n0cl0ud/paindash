@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // egress is the way out of syft while it pulls one image: an HTTP proxy on the
@@ -115,7 +116,7 @@ func (e *egress) explain(err error) error {
 	case e.refused != nil:
 		return fmt.Errorf("syft was led to %w", e.refused)
 	case e.failed != nil:
-		return fmt.Errorf("%w: %w", err, e.failed)
+		return fmt.Errorf("%w: %s", err, truncate(Redact(withoutAnswers(e.failed.Error())), 300))
 	}
 	return err
 }
@@ -311,15 +312,19 @@ func (e *egress) mayBePrivate(host, port string) bool {
 		return true
 	}
 	if port == "443" {
-		if m := ecrHost.FindStringSubmatch(e.host); m != nil && host == "prod-"+m[1]+"-starport-layer-bucket.s3."+m[1]+".amazonaws.com"+m[2] {
+		if m := ecrHost.FindStringSubmatch(e.host); m != nil && strings.Replace(host, ".s3.dualstack.", ".s3.", 1) == "prod-"+m[1]+"-starport-layer-bucket.s3."+m[1]+".amazonaws.com"+m[2] {
 			return true
 		}
 		if m, d := acrHost.FindStringSubmatch(e.host), acrData.FindStringSubmatch(host); m != nil && slices.Equal(m[1:], d[min(1, len(d)):]) {
 			return true
 		}
 	}
+	_, err := netip.ParseAddr(host)
 	return slices.ContainsFunc(e.private, func(p string) bool {
 		h, wanted := splitPattern(p)
+		if err != nil && !strings.ContainsFunc(h, unicode.IsLetter) {
+			return false // 10.0.* is about addresses, not about 10.0.example.com
+		}
 		ok, _ := path.Match(canonical(h), host)
 		return ok && (wanted == "" || wanted == port)
 	})
@@ -342,7 +347,7 @@ func ValidatePrivateHosts(hosts []string) error {
 		if n, bad := strconv.ParseUint(port, 10, 16); port != "" && (bad != nil || n == 0) || strings.HasSuffix(p, ":") {
 			err = errors.New("port")
 		}
-		if err != nil || h == "" || strings.ContainsAny(h, "/@ ") {
+		if err != nil || h == "" || strings.ContainsAny(h, "/@ ") || strings.Trim(h, "*?.") == "" {
 			return fmt.Errorf("%q: want a host, such as auth.example.com, *.example.com or gitlab.example.com:8443", p)
 		}
 	}

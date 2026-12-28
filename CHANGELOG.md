@@ -8,12 +8,12 @@ When upgrading from 0.9.1: back up the database first. It is migrated at startup
 Three things to check.
 
 - **PostgreSQL 15 or later.** PostgreSQL 14 reached its end of life in November 2026, and the driver no
-  longer supports it.
+  longer supports it: paindash says so in its log, and starts.
 - **A registry on a private address** that gets its tokens or keeps its layers on another private host, such as
   GitLab or a Harbor with an S3 store: name that host in `registry.privateHosts`
   (`PAINDASH_REGISTRY_PRIVATE_HOSTS`), or its images fail to scan. The error says which host. Nothing to do for
   public registries, for a registry that does it all on one host and port, nor for the private endpoints of
-  Amazon ECR and Azure Container Registry. [Registries on a private
+  Amazon ECR and Azure Container Registry; those of another cloud may need the host of their storage. [Registries on a private
   network](deploy/README.md#registries-on-a-private-network).
 - **A SOCKS proxy** for the registries is no longer supported: `http://` or `https://`.
 
@@ -21,7 +21,8 @@ What is new:
 
 - **syft stays where the registries are.** A registry tells syft where to go for tokens and layers: it now
   connects to public addresses, to the registry of the image and to the private hosts that you name, and never to
-  its own pod or to the instance metadata. The error of a scan no longer has what syft was answered.
+  the instance metadata. The error of a scan no longer has the pages that it was answered. What is left is in
+  [SECURITY.md](SECURITY.md#threats).
 - **syft no longer gets the AWS credentials** of its pod: the ECR credential helper runs beside it.
 - **Claims and exceptions belong to an account**, not to the name that it shows: two people with the same name
   no longer release the claims of each other, and an exception keeps the account of who recorded and revoked

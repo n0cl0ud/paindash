@@ -73,6 +73,9 @@ type Options struct {
 	Warn func(msg string, args ...any)
 }
 
+// minVersion is the oldest PostgreSQL that paindash is tested with.
+const minVersion = 15
+
 // OpenWith is Open with a password that comes from somewhere else than the URL.
 func OpenWith(ctx context.Context, url string, o Options) (*Store, error) {
 	cfg, err := poolConfig(url, o)
@@ -86,6 +89,14 @@ func OpenWith(ctx context.Context, url string, o Options) (*Store, error) {
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, err
+	}
+	var version int
+	if err := pool.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&version); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if version < minVersion*10000 && o.Warn != nil {
+		o.Warn("this version of PostgreSQL is not supported anymore: upgrade it", "version", version/10000, "oldest_supported", minVersion)
 	}
 	s := &Store{pool: pool}
 	if err := s.migrate(ctx); err != nil {

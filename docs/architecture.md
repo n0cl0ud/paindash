@@ -346,8 +346,8 @@ tokens, values named as secrets.
   own](#scanners-in-a-pod-of-their-own).
 - syft reaches the registries through **a proxy of its own** (`scan/egress.go`), on the loopback, made for
   one pull and closed with it. It checks each address when it connects, after the DNS: public, or
-  private and expected ([the rules](../deploy/README.md#registries-on-a-private-network)), never the pod, its
-  link or the instance metadata. The name of the registry keeps its first addresses during the pull. TLS is
+  private and expected ([the rules](../deploy/README.md#registries-on-a-private-network)), never the
+  loopback, the link or the instance metadata. The name of the registry keeps its first addresses during the pull. TLS is
   between syft and the registry, and a proxy of the settings comes after this one. The body of an HTTP
   error is left out of the error of a scan ([why](decisions.md#34-syft-goes-out-through-a-proxy-of-paindash)).
 - syft and grype are **built from source** in the Dockerfile, pinned to releases at least two weeks
@@ -828,8 +828,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 - **Database credentials.** A password in the URL, or with `aws-iam` a token per connection
   (`internal/dbauth`): signed locally with the credentials of the pod, for one endpoint, one user and 15
   minutes. The store refuses to send it without TLS, drops the fallback in clear of `sslmode=prefer`, takes
-  one host only, and warns when the certificate or its name is not verified, as with a password. syft and
-  grype are given no AWS variable. In a pod of their own, they have another ServiceAccount: the
+  one host only, and warns when the certificate or its name is not verified, as with a password. syft is
+  given no AWS variable, and grype only to read a mirror of its database in a bucket. In a pod of their own, they have another ServiceAccount: the
   role of the database is not theirs, with IRSA or EKS Pod Identity.
 - **Writes** go to its own database only. Fix prompts are text; paindash runs nothing.
 - **Sensitive data.** The database and the UI list everything you run and its vulnerabilities:

@@ -92,6 +92,7 @@ func TestRoute(t *testing.T) {
 		"123456789012.dkr.ecr.eu-west-3.amazonaws.com":                    "10.0.0.8",
 		"prod-eu-west-3-starport-layer-bucket.s3.eu-west-3.amazonaws.com": "10.0.0.9",
 		"acme.azurecr.io": "10.0.0.10", "acme.westeurope.data.azurecr.io": "10.0.0.11", "evil.westeurope.data.azurecr.io": "10.0.0.12",
+		"prod-eu-west-3-starport-layer-bucket.s3.dualstack.eu-west-3.amazonaws.com": "10.0.0.13", "10.evil.example": "10.0.0.14",
 	}
 	const ecr = "123456789012.dkr.ecr.eu-west-3.amazonaws.com"
 	const bucket = "prod-eu-west-3-starport-layer-bucket.s3.eu-west-3.amazonaws.com"
@@ -107,7 +108,7 @@ func TestRoute(t *testing.T) {
 		{"evil.example:5000", "", "10.0.0.7:8200", "private address"},
 		{"evil.example:5000", "", "mixed.example:443", "1.1.1.1"},
 		{"evil.example:5000", "", "metadata.example:80", "never reached"},
-		{"evil.example:5000", "*", "metadata.example:80", "never reached"},
+		{"evil.example:5000", "*.example", "metadata.example:80", "never reached"},
 		{"metadata.example", "", "metadata.example:80", "never reached"},
 		{"localtest.example", "localtest.example", "localtest.example:443", "never reached"},
 		{"half.example", "", "half.example:443", "10.0.0.7"},
@@ -128,10 +129,14 @@ func TestRoute(t *testing.T) {
 		{"reg.corp.example", "auth.corp.example:443", "auth.corp.example:8443", "private address"},
 		{"reg.corp.example", "*.Corp.example", "auth.corp.example:443", "10.0.0.6"},
 		{"reg.corp.example", "*.corp.example", "vault.svc:443", "private address"},
+		{"reg.corp.example", "10.0.*", "10.0.0.7:443", "10.0.0.7"},
+		{"reg.corp.example", "10.*", "10.evil.example:443", "private address"},
+		{"reg.corp.example", "fd12::*", "[fd12::1]:443", "fd12::1"},
 		// The clouds, with private endpoints.
 		{ecr, "", ecr + ":443", "10.0.0.8"},
 		{ecr, "", bucket + ":443", "10.0.0.9"},
 		{ecr, "", bucket + ":80", "private address"},
+		{"123456789012.dkr-ecr.eu-west-3.on.aws", "", "prod-eu-west-3-starport-layer-bucket.s3.dualstack.eu-west-3.amazonaws.com:443", "10.0.0.13"},
 		{"evil.example", "", bucket + ":443", "private address"},
 		{"123456789012.dkr.ecr.us-east-1.amazonaws.com", "", bucket + ":443", "private address"},
 		{"acme.azurecr.io", "", "acme.westeurope.data.azurecr.io:443", "10.0.0.11"},
@@ -205,9 +210,23 @@ func TestValidatePrivateHosts(t *testing.T) {
 	if err := ValidatePrivateHosts([]string{"auth.example.com", "*.example.com", "gitlab.example.com:8443", "10.0.0.5", "[fd12::1]:443", "fd12::1"}); err != nil {
 		t.Error(err)
 	}
-	for _, bad := range []string{"https://auth.example.com", "auth.example.com/token", "auth.example.com:", "auth.example.com:http", "auth.example.com:0", "a[b", "", ":443", "a b"} {
+	for _, bad := range []string{"https://auth.example.com", "auth.example.com/token", "auth.example.com:", "auth.example.com:http", "auth.example.com:0", "a[b", "", ":443", "a b", "*", "*.*", "*:443"} {
 		if ValidatePrivateHosts([]string{bad}) == nil {
 			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+// Why a connection failed is bounded, and quotes nothing of the other end.
+func TestExplain(t *testing.T) {
+	for failed, want := range map[string]string{
+		`net/http: HTTP/1.x transport connection broken: malformed HTTP response "SSH-2.0-INSIDE"`: "syft: net/http: HTTP/1.x transport connection broken: malformed HTTP response",
+		"lookup " + strings.Repeat("a", 5000) + ": no such host":                                   "syft: lookup " + strings.Repeat("a", 293) + "…",
+		"dial tcp 10.0.0.5:443: connect: connection refused":                                       "syft: dial tcp 10.0.0.5:443: connect: connection refused",
+	} {
+		e := &egress{failed: errors.New(failed)}
+		if got := e.explain(errors.New("syft")).Error(); got != want {
+			t.Errorf("%q", got)
 		}
 	}
 }

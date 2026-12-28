@@ -259,12 +259,16 @@ type cmdError struct {
 // syft was answered: every reader sees that error, and whoever names an image
 // has a say in who answers.
 func (e *cmdError) Error() string {
-	return fmt.Sprintf("%s %s: %v: %s", e.name, e.arg, e.err, tail(answered.ReplaceAllString(e.stderr, "$1"), 600))
+	return fmt.Sprintf("%s %s: %v: %s", e.name, e.arg, e.err, tail(withoutAnswers(e.stderr), 600))
 }
 
-// answered is the body of an HTTP answer that is not an error of a registry, up
-// to the end: it has the lines it wants (go-containerregistry, transport.Error).
-var answered = regexp.MustCompile(`(?s)(unexpected status code \d{3}[^:\n]{0,40}): .*`)
+// answered is what quotes an answer that is not one of a registry, up to the
+// end, as it has the lines it wants: go-containerregistry (transport.Error, and
+// a token without one), and net/http for what does not speak HTTP. The errors
+// that a registry words itself (code, message) stay: they tell what to do.
+var answered = regexp.MustCompile(`(?s)(unexpected status code \d{3}[^:\n]{0,40}): .*|(no token in bearer response|malformed (?:HTTP|MIME)[^":\n]{0,40})[: ].*`)
+
+func withoutAnswers(s string) string { return answered.ReplaceAllString(s, "$1$2") }
 
 func (e *cmdError) Unwrap() error { return e.err }
 

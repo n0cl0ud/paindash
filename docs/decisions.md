@@ -347,7 +347,8 @@ which a DNS that changes its answer defeats.
 credentials leave the environment of syft: the ECR helper talks to AWS outside of that proxy. A syft that an
 image took over does not have to use the proxy: that is for the network to hold. Go never uses a
 proxy for `localhost` and the loopback addresses: a registry can still make syft send a GET to a port of its
-own pod, whose answer is not shown beyond its status.
+own pod: what it learns is in [SECURITY.md](../SECURITY.md#threats). And a proxy of the settings resolves
+the names again: past it, its own rules decide.
 
 ## Fix prompts
 

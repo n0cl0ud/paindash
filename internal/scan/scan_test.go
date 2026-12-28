@@ -63,6 +63,8 @@ func TestErrorWithoutAnswers(t *testing.T) {
 	for said, want := range map[string]string{
 		"GET http://in.example/admin: unexpected status code 403 Forbidden: {\"key\":\n\"INSIDE\"}\nmore INSIDE": "syft scan: exit 1: GET http://in.example/admin: unexpected status code 403 Forbidden",
 		"a\nGET https://r.example/v2/: UNAUTHORIZED: authentication required; [map[Action:pull]]":                "syft scan: exit 1: a\nGET https://r.example/v2/: UNAUTHORIZED: authentication required; [map[Action:pull]]",
+		"a: GET https://r.example/v2/: no token in bearer response:\n{\"db\": \"INSIDE\"}":                       "syft scan: exit 1: a: GET https://r.example/v2/: no token in bearer response",
+		`Get "http://localhost:22/": malformed HTTP response "INSIDE"`:                                           `syft scan: exit 1: Get "http://localhost:22/": malformed HTTP response`,
 		"unexpected status code 401 Unauthorized":                                                                "syft scan: exit 1: unexpected status code 401 Unauthorized",
 		"unexpected status code 599 : INSIDE":                                                                    "syft scan: exit 1: unexpected status code 599 ",
 	} {
