@@ -148,7 +148,7 @@ The details, from data model to security model: [How paindash works](docs/archit
 > [!IMPORTANT]
 > **Prerequisites:** kube-state-metrics 2.6.0 or later, scraped with `honor_labels: true`
 > (kube-prometheus-stack does both); a Prometheus-compatible API holding its series (Prometheus,
-> Thanos, Mimir, VictoriaMetrics...); PostgreSQL 14 or later. paindash needs no access to the
+> Thanos, Mimir, VictoriaMetrics...); PostgreSQL 15 or later. paindash needs no access to the
 > Kubernetes API. Details: [Prerequisites](deploy/README.md#prerequisites).
 
 > [!TIP]
@@ -165,7 +165,7 @@ The details, from data model to security model: [How paindash works](docs/archit
 Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.1@sha256:82928871070df530f4f319f88c691fb55d6213749d8f5e8040f1875f1592195b \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.2 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -202,7 +202,7 @@ kubectl -n paindash create secret generic paindash-db \
   --from-literal=url="$DATABASE_URL"
 kubectl -n paindash create secret generic paindash-oidc \
   --from-literal=client-secret="$CLIENT_SECRET"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.1 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.2 \
   -n paindash -f values.yaml
 ```
 

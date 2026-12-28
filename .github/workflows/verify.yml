@@ -32,7 +32,7 @@ jobs:
     # pipeline (internal/store/storetest). The demo runs on the latest.
     services:
       postgres:
-        image: postgres:14-alpine@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20
+        image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
         env:
           POSTGRES_USER: paindash
           POSTGRES_PASSWORD: paindash
