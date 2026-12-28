@@ -66,16 +66,16 @@ groups:
     annotations:
       summary: "The access policy of paindash cannot be read: the previous one stays in force"
       runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-access-policy-is-not-read
-  # What it hides comes back: renew it, or fix. Another one with the same scope,
-  # that lasts longer, ends the alert.
+  # What it hides comes back: renew it, or fix. Another one that covers
+  # as much, and lasts longer, ends the alert.
   - alert: PaindashExceptionExpiring
-    expr: max by (vulnerability, package, namespace, workload, container) (paindash_exception_expiry_timestamp_seconds) - time() < 7 * 86400
+    expr: max by (vulnerability, package, namespace, workload, container, max_version) (paindash_exception_expiry_timestamp_seconds) - time() < 7 * 86400
     for: 15m
     labels:
       severity: warning
     annotations:
       summary: "The exception for {{ $labels.vulnerability }} in {{ $labels.package }} expires in {{ $value | humanizeDuration }}"
-      description: "It covers {{ with $labels.workload }}{{ $labels.namespace }}/{{ . }}{{ else }}{{ with $labels.namespace }}the namespace {{ . }}{{ else }}all workloads{{ end }}{{ end }}. Its findings are then back in the lists."
+      description: "It covers {{ with $labels.workload }}{{ $labels.namespace }}/{{ . }}{{ else }}{{ with $labels.namespace }}the namespace {{ . }}{{ else }}all workloads{{ end }}{{ end }}{{ with $labels.max_version }}, up to version {{ . }}{{ end }}. Its findings are then back in the lists."
       runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/guide.md#recording-an-exception-and-its-expiry
   # None of the rules above can fire without its metrics.
   - alert: PaindashAbsent

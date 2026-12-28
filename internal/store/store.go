@@ -943,6 +943,12 @@ func (s *Store) MarkKEV(ctx context.Context, catalog map[string]time.Time) ([]st
 // ---- events & state ---------------------------------------------------------
 
 func (s *Store) AddEvent(ctx context.Context, ev *model.LiveEvent) error {
+	return addEvent(ctx, s.pool, ev)
+}
+
+func addEvent(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, ev *model.LiveEvent) error {
 	var workload, delta, scope []byte
 	var sev *string
 	var err error
@@ -965,7 +971,7 @@ func (s *Store) AddEvent(ctx context.Context, ev *model.LiveEvent) error {
 			return err
 		}
 	}
-	return s.pool.QueryRow(ctx, `INSERT INTO events (env, cluster, type, title, severity, workload, image, delta, scope)
+	return db.QueryRow(ctx, `INSERT INTO events (env, cluster, type, title, severity, workload, image, delta, scope)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, ts`,
 		ev.Env, ev.Cluster, string(ev.Type), ev.Title, sev, workload, ev.Image, delta, scope).Scan(&ev.ID, &ev.TS)
 }
@@ -1784,28 +1790,44 @@ func (s *Store) RevokeException(ctx context.Context, id int64, by, subject strin
 	return out[0], true, nil
 }
 
-// ExpiringUnnotified returns the exceptions that started to expire
-// (model.ExpiringWithin) since the last call, and marks them as notified.
+// ExpiringUnnotified returns the exceptions that expire soon
+// (model.ExpiringWithin) and that AnnounceException did not tell about.
 func (s *Store) ExpiringUnnotified(ctx context.Context) ([]model.Exception, error) {
-	rows, err := s.pool.Query(ctx, `UPDATE exceptions SET expiring_notified = true
-		WHERE NOT expiring_notified AND revoked_at IS NULL AND expires_at > now() AND expires_at <= now() + $1 RETURNING `+exceptionCols, model.ExpiringWithin)
+	rows, err := s.pool.Query(ctx, `SELECT `+exceptionCols+` FROM exceptions
+		WHERE NOT expiring_notified AND revoked_at IS NULL AND expires_at > now() AND expires_at <= now() + $1 ORDER BY expires_at, id`, model.ExpiringWithin)
 	if err != nil {
 		return nil, err
 	}
 	return scanExceptions(rows)
 }
 
-// ExpiredUnnotified returns the exceptions that expired since the last call,
-// and marks them as notified.
+// ExpiredUnnotified returns the ones that expired, and that it did not tell
+// about either.
 func (s *Store) ExpiredUnnotified(ctx context.Context) ([]model.Exception, error) {
-	rows, err := s.pool.Query(ctx, `UPDATE exceptions SET expiry_notified = true
-		WHERE NOT expiry_notified AND revoked_at IS NULL AND expires_at <= now() RETURNING `+exceptionCols)
+	rows, err := s.pool.Query(ctx, `SELECT `+exceptionCols+` FROM exceptions
+		WHERE NOT expiry_notified AND revoked_at IS NULL AND expires_at <= now() ORDER BY expires_at, id`)
 	if err != nil {
 		return nil, err
 	}
-	out, err := scanExceptions(rows)
-	if err == nil && len(out) > 0 {
+	return scanExceptions(rows)
+}
+
+// AnnounceException records the events that tell that an exception expires soon,
+// or that it did, once: with the mark that they were told, or not at all.
+func (s *Store) AnnounceException(ctx context.Context, id int64, expired bool, events []model.LiveEvent) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE exceptions SET expiring_notified = expiring_notified OR NOT $2, expiry_notified = expiry_notified OR $2 WHERE id = $1`, id, expired); err != nil {
+			return err
+		}
+		for i := range events {
+			if err := addEvent(ctx, tx, &events[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && expired {
 		s.changed()
 	}
-	return out, err
+	return err
 }

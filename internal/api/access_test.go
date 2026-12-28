@@ -325,6 +325,7 @@ func TestAccessNonInterference(t *testing.T) {
 		Statement: "Behind the zzb firewall.", Author: "carol-zzb@example.com", ExpiresAt: time.Now().Add(30 * 24 * time.Hour)})
 	x.must(err)
 	x.event(model.LiveEvent{Env: "prod", Type: model.EventExceptionAdd, Title: "Exception added: CVE-ZZB-0001 in shop-zzb-lib (namespace shop-zzb)", Scope: &model.EventScope{Namespace: "shop-zzb"}})
+	x.event(model.LiveEvent{Env: "prod", Type: model.EventExceptionSoon, Title: "Exception expires on Jan 2, 2099: CVE-ZZB-0001 in shop-zzb-lib (namespace shop-zzb)", Scope: &model.EventScope{Namespace: "shop-zzb"}})
 	revoked, err := x.st.AddException(ctx, model.Exception{VulnID: "CVE-2099-0001", Package: "openssl", Namespace: "shop-zzb", Workload: "web", Justification: "component_not_present",
 		Statement: "zzb does not ship it.", Author: "carol-zzb@example.com", ExpiresAt: time.Now().Add(30 * 24 * time.Hour)})
 	x.must(err)

@@ -20,9 +20,9 @@ func TestPackages(t *testing.T) {
 		{"id": "5", "name": "github.com/traefik/traefik/v3", "version": "v3.1.0", "type": "go-module", "foundBy": "go-module-binary-cataloger", "locations": [{"path": "/traefik"}]},
 		{"id": "6", "name": "traefik", "version": "1.24.4", "type": "binary", "foundBy": "binary-classifier-cataloger", "locations": [{"path": "/traefik"}]},
 		{"id": "7", "name": "nul\u0000l", "version": "` + long + `", "type": "npm", "locations": [{"path": "/1"}, {"path": "/2"}, {"path": "/3"}, {"path": "/4"}, {"path": "/5"}, {"path": "/6"}]}]}`
-	got, more, err := Packages([]byte(sbom))
-	if err != nil || more {
-		t.Fatal(err, more)
+	got, partial, err := Packages([]byte(sbom))
+	if err != nil || partial {
+		t.Fatal(err, partial)
 	}
 	want := []model.InstalledPackage{
 		{Name: "log4j-core", Version: "2.14.1", Type: "java-archive", Locations: []string{"/app/a.jar", "/app/b.jar"}},
@@ -36,20 +36,46 @@ func TestPackages(t *testing.T) {
 	if cut := text("a" + long); len(cut) > maxText || !utf8.ValidString(cut) {
 		t.Errorf("cut in the middle of a character: %d bytes", len(cut))
 	}
-	if _, _, err := Packages([]byte("not json")); err == nil {
-		t.Error("no error for what is no SBOM")
+	for _, bad := range []string{"not json", "{}", `{"artifacts": null}`, `{"artifacts": {}}`} {
+		if _, _, err := Packages([]byte(bad)); err == nil {
+			t.Errorf("no error for what is no SBOM: %s", bad)
+		}
+	}
+	if got, partial, err := Packages([]byte(`{"artifacts": []}`)); err != nil || partial || len(got) != 0 {
+		t.Errorf("an image without packages: %v, %t, %v", got, partial, err)
 	}
 }
 
 func TestPackagesBounded(t *testing.T) {
-	var b strings.Builder
-	b.WriteString(`{"artifacts": [`)
-	for i := range maxPackages + 1 {
-		fmt.Fprintf(&b, `{"name": "p%d", "version": "1", "type": "npm"},`, i)
+	long := strings.Repeat("x", maxText)
+	for name, c := range map[string]struct {
+		declared int
+		format   string // of the package of a number
+		want     int
+	}{
+		"packages":           {maxPackages + 1, `{"name": "p%d", "version": "1", "type": "npm"}`, maxPackages},
+		"versions of a name": {maxVersions + 1, `{"name": "openssl", "version": "%d", "type": "npm"}`, maxVersions},
+		"bytes":              {40_000, `{"name": "p%d", "version": "` + long + `", "type": "npm"}`, 32_000},
+		"bytes of the paths": {40_000, `{"name": "p%d", "version": "1", "type": "npm", "locations": [{"path": "/` + long + `"}]}`, 32_000},
+	} {
+		var b strings.Builder
+		b.WriteString(`{"artifacts": [`)
+		for i := range c.declared {
+			fmt.Fprintf(&b, c.format+",", i)
+		}
+		b.WriteString(`{"name": "last", "version": "1", "type": "npm"}]}`)
+		got, partial, err := Packages([]byte(b.String()))
+		size := 0
+		for _, p := range got {
+			size += len(p.Name) + len(p.Version) + len(p.Type) + len(strings.Join(p.Locations, ""))
+		}
+		if err != nil || !partial || len(got) > c.want+600 || len(got) < c.want || size > maxTexts {
+			t.Errorf("too many %s: %d packages, %d bytes, partial: %t, %v", name, len(got), size, partial, err)
+		}
 	}
-	b.WriteString(`{"name": "p0", "version": "1", "type": "npm", "locations": [{"path": "/again"}]}]}`)
-	got, more, err := Packages([]byte(b.String()))
-	if err != nil || !more || len(got) != maxPackages || len(got[0].Locations) != 1 {
-		t.Errorf("%d packages, more: %t, %v", len(got), more, err)
+	// The names are answered whatever their case and type: bounded so too.
+	got, partial, err := Packages([]byte(`{"artifacts": [` + strings.Repeat(`{"name": "a", "version": "1", "type": "npm"},`, 2*maxVersions) + `{"name": "A", "version": "2", "type": "deb"}]}`))
+	if err != nil || partial || len(got) != 2 {
+		t.Errorf("the same one many times: %d packages, partial: %t, %v", len(got), partial, err)
 	}
 }

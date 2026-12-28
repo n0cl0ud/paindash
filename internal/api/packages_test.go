@@ -7,14 +7,20 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/scan"
+	"github.com/n0cl0ud/paindash/internal/store"
+	"github.com/n0cl0ud/paindash/internal/store/storetest"
 )
 
 type packagesAnswer struct {
 	Items             []v1Package
 	Total             int
+	Truncated         bool
 	ImagesNotSearched int
 }
 
@@ -36,7 +42,7 @@ func (a packagesAnswer) say() string {
 
 func (x *site) contains(digest string, pkgs ...model.InstalledPackage) {
 	x.Helper()
-	x.must(x.st.SetPackages(context.Background(), digest, scan.PackagesVersion, pkgs))
+	x.must(x.st.SetPackages(context.Background(), digest, scan.PackagesVersion, pkgs, false))
 }
 
 func pkg(name, version, typ string, locations ...string) model.InstalledPackage {
@@ -132,6 +138,90 @@ func TestPackageSearch(t *testing.T) {
 	if err != nil || len(missing) != 1 || missing[0] != "sha256:api1" {
 		t.Errorf("to list: %v, %v", missing, err)
 	}
+	// A part of what it declares: what is not found may be in the rest.
+	x.must(x.st.SetPackages(ctx, "sha256:api1", scan.PackagesVersion, []model.InstalledPackage{pkg("log4j-core", "2.17.1", "java-archive")}, true))
+	if a, _, _ := search("q=log4j-core&env=prod"); a.ImagesNotSearched != 2 || len(a.Items) != 1 {
+		t.Errorf("listed in part: %d images not searched, %s", a.ImagesNotSearched, a.say())
+	}
+	// By rules older than the ones of a later release.
+	x.must(x.st.SetPackages(ctx, "sha256:api1", scan.PackagesVersion, nil, false))
+	for version, want := range map[int]int{scan.PackagesVersion: 0, scan.PackagesVersion + 1: 1} {
+		if got, err := x.st.SearchPackages(ctx, []string{"sha256:api1"}, store.PackageSearch{Text: "log4j", Packages: 1, Rows: 1, Version: version, Timeout: time.Minute}); err != nil || got.NotSearched != want {
+			t.Errorf("rules %d: %d images not searched, want %d, %v", version, got.NotSearched, want, err)
+		}
+	}
 	// An image that was pruned meanwhile.
-	x.must(x.st.SetPackages(ctx, "sha256:gone", 1, []model.InstalledPackage{pkg("a", "1", "npm")}))
+	x.must(x.st.SetPackages(ctx, "sha256:gone", 1, []model.InstalledPackage{pkg("a", "1", "npm")}, false))
+}
+
+// An answer is bounded, whatever the images declare and however many run them,
+// and tells that it is cut.
+func TestPackageSearchBounded(t *testing.T) {
+	x := newSite(t)
+	for _, name := range []string{"a", "b", "c"} {
+		x.runs("prod", "prod-1", "shop", name, "acme/web:1", "sha256:web1", model.ExposureNone)
+	}
+	x.contains("sha256:web1", pkg("lib", "1", "npm", "/x"), pkg("lib", "2", "npm", "/y"), pkg(" lib ", "3", "npm", "/z"))
+	x.as("audit")
+	versions, places, queue, limit := maxPackageVersions, maxPackagePlaces, packageSearchQueue, packageSearchTime
+	t.Cleanup(func() {
+		maxPackageVersions, maxPackagePlaces, packageSearchQueue, packageSearchTime = versions, places, queue, limit
+	})
+	for _, c := range []struct {
+		query            string
+		versions, places int
+		want             string
+		cut              bool
+	}{
+		{"q=lib", 3, 1, " lib /npm 3@prod 1/3; lib/npm 1@prod 1/3 2@prod 1/3", false},
+		{"name=lib", 1, 6, "lib/npm 1@prod 1/3 [prod:shop/a /x] [prod:shop/b /x] [prod:shop/c /x] 2@prod 1/3 [prod:shop/a /y] [prod:shop/b /y] [prod:shop/c /y]", false},
+		{"name=lib", 1, 5, "lib/npm 1@prod 1/3 [prod:shop/a /x] [prod:shop/b /x] [prod:shop/c /x] 2@prod 1/3 [prod:shop/a /y] [prod:shop/b /y]", true},
+		{"name=lib", 1, 1, "lib/npm 1@prod 1/3 [prod:shop/a /x]", true},
+		{"name=%20lib%20", 1, 3, " lib /npm 3@prod 1/3 [prod:shop/a /z] [prod:shop/b /z] [prod:shop/c /z]", false},
+	} {
+		maxPackageVersions, maxPackagePlaces = c.versions, c.places
+		code, body := x.call(http.MethodGet, "/api/v1/packages?"+c.query, "")
+		var a packagesAnswer
+		x.must(json.Unmarshal([]byte(body), &a))
+		if got := a.say(); code != http.StatusOK || a.Truncated != c.cut || len(got) != len(c.want) || c.query != "q=lib" && !c.cut && got != c.want {
+			t.Errorf("%s, %d versions, %d places: %d, cut: %t\n got  %s\n want %s", c.query, c.versions, c.places, code, a.Truncated, got, c.want)
+		}
+	}
+	maxPackageVersions = 2
+	if _, body := x.call(http.MethodGet, "/api/v1/packages?q=lib", ""); !strings.Contains(body, `"truncated":true`) {
+		t.Errorf("3 versions of 2: %s", body)
+	}
+
+	// Two searches run: the next one waits, then is told to come back.
+	packageSearches <- struct{}{}
+	packageSearches <- struct{}{}
+	packageSearchQueue = 20 * time.Millisecond
+	code, body := x.call(http.MethodGet, "/api/v1/packages?q=lib", "")
+	<-packageSearches
+	if code != http.StatusTooManyRequests || !strings.Contains(body, `"error":`) {
+		t.Errorf("a third search: %d %s", code, body)
+	}
+	for range 3 { // each one gives its place back
+		if code, body := x.call(http.MethodGet, "/api/v1/packages?q=lib", ""); code != http.StatusOK {
+			t.Errorf("with a free place: %d %s", code, body)
+		}
+	}
+	<-packageSearches
+
+	// One that the database does not end in time.
+	packageSearchTime = 50 * time.Millisecond
+	url := storetest.URL(t)
+	st, err := store.Open(t.Context(), url, 2)
+	x.must(err)
+	defer st.Close()
+	db, err := pgx.Connect(t.Context(), url)
+	x.must(err)
+	defer func() { _ = db.Close(context.Background()) }()
+	_, err = db.Exec(t.Context(), `BEGIN; LOCK TABLE packages`)
+	x.must(err)
+	x.s.Store = st
+	code, body = x.call(http.MethodGet, "/api/v1/packages?q=lib", "")
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "takes too long") {
+		t.Errorf("a search that takes too long: %d %s", code, body)
+	}
 }

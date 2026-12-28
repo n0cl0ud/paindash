@@ -12,6 +12,8 @@ CREATE INDEX packages_name ON packages (lower(name));
 
 -- The rules that listed them (scan.PackagesVersion). 0: not listed yet.
 ALTER TABLE images ADD COLUMN packages_version int NOT NULL DEFAULT 0;
+-- It declares more than what is listed.
+ALTER TABLE images ADD COLUMN packages_partial boolean NOT NULL DEFAULT false;
 
 -- Announced once, some time before it expires.
 ALTER TABLE exceptions ADD COLUMN expiring_notified boolean NOT NULL DEFAULT false;

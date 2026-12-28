@@ -442,7 +442,8 @@ export interface InvalidateMessage {
 export interface PackagesResponse {
   items: InstalledPackage[];
   total: number;
-  imagesNotSearched: number; // not scanned yet, or that could not be
+  truncated: boolean; // versions or containers are missing, there are too many
+  imagesNotSearched: number; // their content is not known, or not all of it
 }
 
 export interface InstalledPackage {

@@ -54,9 +54,11 @@ spurious deploy and remove events.
 images that the caller reads. It is no part of the dataset that the views share.
 **Why.** "Who has this library?" is asked before a vulnerability has a number, so the findings do not answer
 it, and reading every SBOM at each question takes minutes. In memory, the packages would weigh far more than
-all the rest, for a question that is rare. A plain scan of the table answers in a tenth of a second for
-600,000 packages (1,000 images), so no extension of PostgreSQL is asked for.
-**Implies.** About 150 bytes of database per package. Listing something else from the SBOMs requires bumping
+all the rest, for a question that is rare. A plain scan of the table answers in 0.1 to 0.8 second for
+600,000 packages (1,000 images, made up for the measure), so no extension of PostgreSQL is asked for.
+**Implies.** About 150 bytes of database per package. It is the one read that costs a query of that size: two
+at a time, with a time limit, so that the scans keep their connections; and what an image declares is
+bounded, in the table and in the answer. Listing something else from the SBOMs requires bumping
 `scan.PackagesVersion`, which reads the stored ones again. The answer tells how many images it could not
 search: a silence must not pass for a no. Versions are listed, not compared with a range: each ecosystem
 orders its own.

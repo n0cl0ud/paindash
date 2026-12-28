@@ -141,6 +141,17 @@ func TestExceptionExpiryAnnounced(t *testing.T) {
 	if _, _, err := b.Store.RevokeException(b.ctx, ids["revoked"], "alice", ""); err != nil {
 		t.Fatal(err)
 	}
+	// Not told while the event cannot be recorded, and told once it can.
+	if _, err := b.db.Exec(b.ctx, `ALTER TABLE events RENAME TO events_away`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.db.Exec(b.ctx, `UPDATE exceptions SET expires_at = $2 WHERE id = $1`, ids["long"], time.Now().Add(13*day)); err != nil {
+		t.Fatal(err)
+	}
+	s.expireExceptions(b.ctx)
+	if _, err := b.db.Exec(b.ctx, `ALTER TABLE events_away RENAME TO events`); err != nil {
+		t.Fatal(err)
+	}
 	want := "exception_expiring: Exception expires on " + time.Now().Add(13*day).UTC().Format("Jan 2, 2006") + ": CVE-2099-0001 in long"
 	if got := announced(13*day, "long", "revoked"); !slices.Equal(got, []string{want}) {
 		t.Errorf("got %v, want %s", got, want)

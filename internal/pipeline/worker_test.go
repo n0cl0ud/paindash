@@ -687,11 +687,11 @@ func TestPackagesListed(t *testing.T) {
 	}
 	found := func() (names []string) {
 		t.Helper()
-		hits, _, err := b.Store.SearchPackages(b.ctx, []string{"sha256:api", "sha256:web"}, "lib-", 10)
+		found, err := b.Store.SearchPackages(b.ctx, []string{"sha256:api", "sha256:web"}, store.PackageSearch{Text: "lib-", Packages: 10, Rows: 10, Timeout: time.Minute})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, h := range hits {
+		for _, h := range found.Hits {
 			names = append(names, h.Name)
 		}
 		return names

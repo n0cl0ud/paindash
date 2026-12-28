@@ -442,7 +442,8 @@ with its versions, how many workloads run each of them (`×3`), and their enviro
 workloads, their images, and where the package is in them.
 
 It searches **every environment** at once, whatever the scope filters, in what you can read. "N images not
-searched" are those whose scan is waiting or failed: what they contain is not known. Packages go by the name
+searched" are those whose scan is waiting or failed, or that declare too many packages: what they contain is
+not known, or not all of it. Packages go by the name
 that their ecosystem gives them: see [the API](api.md#packages), which answers the same to scripts.
 
 ### Finding drawer
@@ -689,7 +690,7 @@ computed every 30 seconds in the background; a scrape reads the last snapshot.
 | `paindash_scans_on_hold` | | 1 while the scans wait for the vulnerability database or for a scanner that is away: nothing fails, and nothing is scanned |
 | `paindash_metrics_computed_timestamp_seconds` | | when the metrics above were computed |
 | `paindash_access_file_valid` | | 1 while the file of the [access policy](configuration.md#access-policy) is one; 0 when it is gone or invalid, and the previous policy stays in force. Absent without a policy file |
-| `paindash_exception_expiry_timestamp_seconds` | `vulnerability`, `package`, `namespace`, `workload`, `container` | when each active exception expires; the last three are empty where it covers all of them. Of two with the same labels, the one that lasts longer |
+| `paindash_exception_expiry_timestamp_seconds` | `vulnerability`, `package`, `namespace`, `workload`, `container`, `max_version` | when each active exception expires; the last four are empty where it covers all of them. Those that another one outlasts are left out: it covers as much, or more, for longer |
 | `paindash_stream_clients` | | browsers connected to the live stream |
 
 Plus the standard Go and process metrics.
@@ -714,7 +715,7 @@ Plus the standard Go and process metrics.
 | `PaindashVulnDBStale` | warning | no new vulnerability database for two days: new CVEs are not matched |
 | `PaindashInventoryStale` | warning | nothing read for 15 minutes: deployments and removals are not seen |
 | `PaindashAccessPolicyInvalid` | warning | the file of the [access policy](configuration.md#access-policy) could not be read for 10 minutes: the previous policy stays in force, a change of it does not |
-| `PaindashExceptionExpiring` | warning | an exception expires within 7 days. One alert per exception; it ends when another one with the same scope lasts longer, when it is revoked, or when it expires |
+| `PaindashExceptionExpiring` | warning | an exception expires within 7 days. One alert per exception; it ends when another one covers as much for longer, when it is revoked, or when it expires. It does not tell whether the vulnerability is still there: revoke the exceptions that you no longer need |
 | `PaindashAbsent` | warning | paindash is down, or not scraped: none of the others can fire |
 
 `prometheusRule.alertLabels` adds labels for your Alertmanager routes, `prometheusRule.disabled` leaves

@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/n0cl0ud/paindash/internal/model"
+	"github.com/n0cl0ud/paindash/internal/scan"
 	"github.com/n0cl0ud/paindash/internal/store"
 	"github.com/n0cl0ud/paindash/internal/versions"
 )
@@ -40,6 +42,21 @@ type v1PackageContainer struct {
 	Locations []string `json:"locations"` // in the image, the first ones
 }
 
+// What an image declares is made by anybody, and one that everybody runs is told
+// once per container: an answer has so many versions or places, not more.
+var (
+	maxPackageVersions = 20_000 // for a part of a name
+	maxPackagePlaces   = 5_000  // for a name: images, then containers
+)
+
+// The searches are the only reads that the database works for at each request:
+// two at a time leave connections to the scans.
+var (
+	packageSearches    = make(chan struct{}, 2)
+	packageSearchQueue = 10 * time.Second
+	packageSearchTime  = 5 * time.Second // of each query
+)
+
 // v1Packages looks a package up in what runs, in every env or in ?env=, under
 // a scope: ?q= for the names that contain a text, ?name= for that very one and
 // the containers that have it.
@@ -49,7 +66,7 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Query()
-	q, name, env := strings.TrimSpace(p.Get("q")), strings.TrimSpace(p.Get("name")), p.Get("env")
+	q, name, env := strings.TrimSpace(p.Get("q")), p.Get("name"), p.Get("env") // a name is what the image says, spaces included
 	sc, err := parseScope(p)
 	switch text := q + name; {
 	case err != nil:
@@ -60,7 +77,7 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 	case utf8.RuneCountInString(q) == 1:
 		err = errors.New("q takes 2 characters at least")
 	case len(text) > 512:
-		err = errors.New("q and name take 512 characters at most")
+		err = errors.New("q and name take 512 bytes at most")
 	case env != "":
 		if _, known := s.env(r, ds); !known {
 			err = fmt.Errorf("unknown env %q", env)
@@ -83,41 +100,51 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 		}
 		running[c.Digest] = append(running[c.Digest], c)
 	}
-	var hits []store.PackageHit
-	var total int
-	if name != "" {
-		hits, err = s.Store.PackagesNamed(r.Context(), digests, name)
-	} else {
-		hits, total, err = s.Store.SearchPackages(r.Context(), digests, q, intParam(p.Get("limit"), 100, 1000))
-	}
-	if err != nil {
-		s.fail(w, err)
+	select {
+	case packageSearches <- struct{}{}:
+	case <-r.Context().Done():
+		return
+	case <-time.After(packageSearchQueue):
+		w.Header().Set("Retry-After", "10")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many searches at once: try again in a moment"})
 		return
 	}
-	unknown, err := s.Store.WithoutPackages(r.Context(), digests)
+	search := store.PackageSearch{Text: q, Name: name, Packages: intParam(p.Get("limit"), 100, 1000), Rows: maxPackageVersions, Version: scan.PackagesVersion, Timeout: packageSearchTime}
+	if name != "" {
+		search.Rows = maxPackagePlaces
+	}
+	found, err := s.Store.SearchPackages(r.Context(), digests, search)
+	<-packageSearches
+	if errors.Is(err, store.ErrSearchTooLong) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error() + ": give more of the name, or an env"})
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 
 	items := []v1Package{}
-	for _, h := range hits {
+	places := maxPackagePlaces
+	for _, h := range found.Hits {
 		if n := len(items); n == 0 || items[n-1].Name != h.Name || items[n-1].Type != h.Type {
 			items = append(items, v1Package{Name: h.Name, Type: h.Type})
 		}
 		last := &items[len(items)-1]
-		last.Versions = append(last.Versions, s.packageVersion(h, running))
+		last.Versions = append(last.Versions, s.packageVersion(h, running, &places))
 	}
 	for _, x := range items {
 		slices.SortStableFunc(x.Versions, func(a, b v1PackageVersion) int { return versions.Compare(a.Version, b.Version) })
 	}
 	if name != "" {
-		total = len(items)
+		found.Total = len(items)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "imagesNotSearched": unknown})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": found.Total, "truncated": found.Truncated || places < 0, "imagesNotSearched": found.NotSearched})
 }
 
-func (s *Server) packageVersion(h store.PackageHit, running map[string][]model.Container) v1PackageVersion {
+// packageVersion counts what runs a version, and lists it while there are places
+// left: below 0, some are missing.
+func (s *Server) packageVersion(h store.PackageHit, running map[string][]model.Container, places *int) v1PackageVersion {
 	v := v1PackageVersion{Version: h.Version, Images: len(h.Digests)}
 	type place struct {
 		env string
@@ -127,7 +154,10 @@ func (s *Server) packageVersion(h store.PackageHit, running map[string][]model.C
 	for i, d := range h.Digests {
 		for _, c := range running[d] {
 			workloads[place{c.Env, c.WorkloadRef}], envs[c.Env] = true, true
-			if h.Locations != nil {
+			if h.Locations == nil {
+				continue
+			}
+			if *places--; *places >= 0 {
 				v.Containers = append(v.Containers, v1PackageContainer{c.Env, c.WorkloadRef, c.Container, c.Image, d, model.WiderExposure(model.ExposureNone, c.Exposure), nonNilStrings(h.Locations[i])})
 			}
 		}

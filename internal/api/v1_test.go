@@ -84,7 +84,7 @@ func contains(t *testing.T, s *Server, workload string, pkgs ...model.InstalledP
 		if err := s.Store.ApplyInventory(t.Context(), store.InventoryChange{Added: []model.Container{c}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Store.SetPackages(t.Context(), c.Digest, scan.PackagesVersion, pkgs); err != nil {
+		if err := s.Store.SetPackages(t.Context(), c.Digest, scan.PackagesVersion, pkgs, false); err != nil {
 			t.Fatal(err)
 		}
 	}

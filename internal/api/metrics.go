@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -51,8 +52,8 @@ var (
 	descAccessValid = prometheus.NewDesc("paindash_access_file_valid",
 		"1 while the file of the access policy is one. 0: it is gone or invalid, and the previous policy stays in force.", nil, nil)
 	descException = prometheus.NewDesc("paindash_exception_expiry_timestamp_seconds",
-		"When each active exception expires, the last one of those with the same labels. namespace, workload and container are empty where it covers all of them.",
-		[]string{"vulnerability", "package", "namespace", "workload", "container"}, nil)
+		"When each active exception expires, less the ones that another one outlasts. namespace, workload, container and max_version are empty where it covers all of them.",
+		[]string{"vulnerability", "package", "namespace", "workload", "container", "max_version"}, nil)
 	descClients = prometheus.NewDesc("paindash_stream_clients",
 		"Browsers connected to the live stream.", nil, nil)
 	descComputed = prometheus.NewDesc("paindash_metrics_computed_timestamp_seconds",
@@ -134,15 +135,8 @@ func (c *collector) refresh(ctx context.Context) error {
 		add(descAccessValid, valid)
 	}
 	now := time.Now()
-	expiry := map[[5]string]time.Time{}
-	for _, e := range ds.Exceptions { // the active ones, as of when it was loaded
-		k := [5]string{e.VulnID, e.Package, e.Namespace, e.Workload, e.Container}
-		if e.ExpiresAt.After(now) && e.ExpiresAt.After(expiry[k]) {
-			expiry[k] = e.ExpiresAt
-		}
-	}
-	for k, t := range expiry {
-		add(descException, float64(t.Unix()), k[:]...)
+	for _, e := range lastExceptions(ds.Exceptions, now) {
+		add(descException, float64(e.ExpiresAt.Unix()), e.VulnID, e.Package, e.Namespace, e.Workload, e.Container, e.MaxVersion)
 	}
 	pending := map[string]bool{}
 	for _, e := range c.s.envInfos(ds, access.Open()) {
@@ -212,4 +206,27 @@ func (s *Server) MetricsHandler(ctx context.Context) http.Handler {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(c, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+}
+
+// lastExceptions leaves out the exceptions that expired and those that another
+// one outlasts: nothing comes back when they expire. No two of the others have
+// the same scope.
+func lastExceptions(all []model.Exception, now time.Time) []model.Exception {
+	type about struct{ vuln, pkg string }
+	by := map[about][]model.Exception{}
+	for _, e := range all {
+		if e.ExpiresAt.After(now) {
+			k := about{e.VulnID, e.Package}
+			by[k] = append(by[k], e)
+		}
+	}
+	var out []model.Exception
+	for _, es := range by {
+		for _, e := range es {
+			if !slices.ContainsFunc(es, func(o model.Exception) bool { return o.Outlasts(e) }) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
 }

@@ -1,6 +1,9 @@
 package model
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestCovers(t *testing.T) {
 	c := AffectedContainer{WorkloadRef: WorkloadRef{Cluster: "prod-1", Namespace: "shop", Kind: "Deployment", Name: "api"}, Container: "app", Versions: []string{"1.9.0", "1.10.0"}}
@@ -32,5 +35,39 @@ func TestCovers(t *testing.T) {
 	// A version that is not known could be any.
 	if (Exception{VulnID: "CVE-1", Package: "openssl", MaxVersion: "1.0"}).Covers("CVE-1", "openssl", AffectedContainer{}) {
 		t.Error("covers an unknown version")
+	}
+}
+
+func TestExceptionOutlasts(t *testing.T) {
+	now := time.Now()
+	of := func(id int64, days int, ns, wl, container, upTo string) Exception {
+		return Exception{ID: id, VulnID: "CVE-2099-0001", Package: "zlib", Namespace: ns, Workload: wl, Container: container, MaxVersion: upTo, ExpiresAt: now.AddDate(0, 0, days)}
+	}
+	old := of(1, 3, "shop", "web", "app", "1.9")
+	other := of(2, 90, "shop", "web", "app", "1.9")
+	other.Package = "zlib-ng"
+	for name, c := range map[string]struct {
+		e    Exception
+		want bool
+	}{
+		"itself":               {old, false},
+		"renewed":              {of(2, 90, "shop", "web", "app", "1.9"), true},
+		"everywhere":           {of(2, 90, "", "", "", ""), true},
+		"up to a later one":    {of(2, 90, "shop", "web", "app", "1.10"), true},
+		"up to an older one":   {of(2, 90, "shop", "web", "app", "1.8"), false},
+		"another namespace":    {of(2, 90, "pay", "web", "app", ""), false},
+		"another workload":     {of(2, 90, "shop", "api", "app", ""), false},
+		"another container":    {of(2, 90, "shop", "web", "proxy", ""), false},
+		"another package":      {other, false},
+		"shorter":              {of(2, 1, "", "", "", ""), false},
+		"as long, made after":  {of(2, 3, "", "", "", ""), true},
+		"as long, made before": {of(0, 3, "", "", "", ""), false},
+	} {
+		if got := c.e.Outlasts(old); got != c.want {
+			t.Errorf("%s: %t, want %t", name, got, c.want)
+		}
+	}
+	if of(2, 90, "shop", "web", "app", "1.9").Outlasts(of(1, 3, "shop", "web", "app", "")) {
+		t.Error("up to a version outlasts any version")
 	}
 }

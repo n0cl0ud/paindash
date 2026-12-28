@@ -251,8 +251,9 @@ container daemon involved.
   before this existed are backfilled from their stored SBOM at startup.
 - **Packages.** What the SBOM lists goes to the `packages` table, for the search of a package, less the
   misidentified binaries that the matching leaves out too. An image declares what it wants: 50,000
-  packages at most, 5 paths for each, 512 bytes for each text. `images.packages_version` tells the images
-  that are listed; at startup, then every hour, the others are, from their stored SBOM.
+  packages at most, 100 versions of a name, 5 paths for each, 512 bytes for each text, 16 MB in all; past
+  that, `images.packages_partial`. `images.packages_version` tells the images that are listed; at startup,
+  then every hour, the others are, from their stored SBOM.
 
 ### Matching
 
@@ -558,6 +559,7 @@ erDiagram
         text distro "debian 11.7"
         boolean distro_eol "past its end of life at the last match"
         integer packages_version "scan.PackagesVersion that listed its packages, 0: none"
+        boolean packages_partial "it declares more than what is listed"
     }
     containers {
         text cluster PK

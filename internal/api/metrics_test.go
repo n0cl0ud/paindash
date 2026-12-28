@@ -41,8 +41,9 @@ func TestMetrics(t *testing.T) {
 		}
 	}
 	soon := time.Now().Add(48 * time.Hour).Truncate(time.Second)
-	for _, e := range []model.Exception{{Package: "zlib", ExpiresAt: soon}, {Package: "zlib", ExpiresAt: soon.Add(-time.Hour)}, // the same labels: one series
-		{Package: "zlib", Namespace: "shop", Workload: "api", ExpiresAt: soon}, {Package: "curl", ExpiresAt: soon}, {Package: "bash", ExpiresAt: soon.Add(-72 * time.Hour)}} {
+	for _, e := range []model.Exception{{Package: "zlib", ExpiresAt: soon}, {Package: "zlib", ExpiresAt: soon.Add(-time.Hour)}, {Package: "zlib", ExpiresAt: soon}, // the same scope: one series
+		{Package: "zlib", MaxVersion: "1.2", ExpiresAt: soon.Add(time.Hour)}, {Package: "zlib", Namespace: "shop", MaxVersion: "1.1", ExpiresAt: soon.Add(time.Minute)}, // the first one outlasts the other
+		{Package: "zlib", Namespace: "shop", Workload: "api", ExpiresAt: soon.Add(2 * time.Hour)}, {Package: "curl", ExpiresAt: soon}, {Package: "bash", ExpiresAt: soon.Add(-72 * time.Hour)}} {
 		e.VulnID, e.Justification = "CVE-2099-0002", "component_not_present"
 		got, err := st.AddException(ctx, e)
 		if err == nil && e.Package == "curl" {
@@ -79,13 +80,17 @@ func TestMetrics(t *testing.T) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	for _, scope := range []string{`namespace="",package="zlib",vulnerability="CVE-2099-0002",workload=""`, `namespace="shop",package="zlib",vulnerability="CVE-2099-0002",workload="api"`} {
-		if want := `paindash_exception_expiry_timestamp_seconds{container="",` + scope + "} " + strconv.FormatFloat(float64(soon.Unix()), 'g', -1, 64) + "\n"; !strings.Contains(body, want) {
+	for scope, at := range map[string]time.Time{
+		`max_version="",namespace="",package="zlib",vulnerability="CVE-2099-0002",workload=""`:        soon,
+		`max_version="1.2",namespace="",package="zlib",vulnerability="CVE-2099-0002",workload=""`:     soon.Add(time.Hour),
+		`max_version="",namespace="shop",package="zlib",vulnerability="CVE-2099-0002",workload="api"`: soon.Add(2 * time.Hour),
+	} {
+		if want := `paindash_exception_expiry_timestamp_seconds{container="",` + scope + "} " + strconv.FormatFloat(float64(at.Unix()), 'g', -1, 64) + "\n"; !strings.Contains(body, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	if n := strings.Count(body, "\npaindash_exception_expiry_timestamp_seconds{"); n != 2 {
-		t.Errorf("%d exceptions, want the 2 in force", n)
+	if n := strings.Count(body, "\npaindash_exception_expiry_timestamp_seconds{"); n != 3 {
+		t.Errorf("%d exceptions, want the 3 that end something", n)
 	}
 	if n := strings.Count(body, "\npaindash_workload_eol{"); n != 1 {
 		t.Errorf("%d end-of-life series, want 1", n)

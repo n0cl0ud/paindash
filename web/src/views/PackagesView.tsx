@@ -13,7 +13,7 @@ import { int, plural } from "../lib/format";
 
 const SHOWN_VERSIONS = 8;
 const enc = encodeURIComponent;
-const keyOf = (p: InstalledPackage) => `${p.type}:${p.name}`;
+const keyOf = (p: InstalledPackage) => JSON.stringify([p.type, p.name]);
 
 function VersionChip({ v }: { v: PackageVersion }) {
   return (
@@ -88,6 +88,7 @@ function Containers({ p }: { p: InstalledPackage }) {
           )}
         </tbody>
       </table>
+      {data.truncated && <p className="border-t border-line px-10 py-2 text-xs text-muted">Too many to list: some are missing.</p>}
     </div>
   );
 }
@@ -174,10 +175,11 @@ export function PackagesView() {
           <p className="text-sm text-muted">
             {plural(data.total, "package")}
             {data.total > data.items.length && ` · ${int(data.items.length)} shown, refine the search`}
+            {data.truncated && " · some versions are missing, refine the search"}
             {data.imagesNotSearched > 0 && (
               <span
                 className="font-medium text-warn-text"
-                title="Images that wait for their scan, or whose scan failed: what they contain is not known"
+                title="Images that wait for their scan, whose scan failed, or that declare too many packages: what they contain is not known, or not all of it"
               >
                 {" "}
                 · {plural(data.imagesNotSearched, "image")} not searched
@@ -215,7 +217,7 @@ export function PackagesView() {
         ) : data.items.length === 0 ? (
           <EmptyState icon="box" title="No running image has it">
             {data.imagesNotSearched > 0
-              ? `Except maybe the ${plural(data.imagesNotSearched, "image")} whose content is not known.`
+              ? `Except maybe the ${plural(data.imagesNotSearched, "image")} whose content is not known, or not all of it.`
               : "Packages go by the name that their ecosystem gives them, such as log4j-core or libssl3."}
           </EmptyState>
         ) : (

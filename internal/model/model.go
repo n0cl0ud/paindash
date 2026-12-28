@@ -547,6 +547,17 @@ func (e Exception) Scope() string {
 	return " (" + strings.Join(parts, ", ") + ")"
 }
 
+// Outlasts reports whether the exception still covers all that another one does
+// when that one expires.
+func (e Exception) Outlasts(o Exception) bool {
+	return e.ID != o.ID && e.VulnID == o.VulnID && e.Package == o.Package &&
+		(e.Namespace == "" || e.Namespace == o.Namespace) &&
+		(e.Workload == "" || e.Workload == o.Workload) &&
+		(e.Container == "" || e.Container == o.Container) &&
+		(e.MaxVersion == "" || o.MaxVersion != "" && versions.Compare(o.MaxVersion, e.MaxVersion) <= 0) &&
+		(e.ExpiresAt.After(o.ExpiresAt) || e.ExpiresAt.Equal(o.ExpiresAt) && e.ID > o.ID)
+}
+
 // Covers reports whether the exception applies to a vuln in a package of a
 // running container: to every version that it has.
 func (e Exception) Covers(vulnID, pkg string, c AffectedContainer) bool {

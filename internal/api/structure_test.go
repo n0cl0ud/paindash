@@ -102,7 +102,7 @@ func TestReadsBesideLoadAreListed(t *testing.T) {
 		"(*Server).history":         "Store.History Store.HistoryFactsSince Store.HistoryStart",                                                    // whole envs for who counts them, else recounted
 		"(*Server).claimTask":       "Store.ClaimFix",                                                                                              // on a task of the caller, after mayOn
 		"(*Server).releaseTask":     "Store.ReleaseFix",                                                                                            // on the places of a task of the caller
-		"(*Server).v1Packages":      "Store.PackagesNamed Store.SearchPackages Store.WithoutPackages",                                              // among the images of the caller only
+		"(*Server).v1Packages":      "Store.SearchPackages",                                                                                        // among the images of the caller only
 		"(*Server).listTokens":      "Store.Tokens",                                                                                                // of the caller, or of everybody with the grant tokens:admin
 		"(*Server).revokeToken":     "Store.RevokeToken",                                                                                           // of the caller, or of anybody with the grant tokens:admin
 		"(*historian).observe":      "Store.AddHistory Store.EventsSince Store.LastHistory Store.PruneExceptionMarkers Store.SetState Store.State", // records, for all

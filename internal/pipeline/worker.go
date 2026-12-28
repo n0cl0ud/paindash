@@ -194,14 +194,14 @@ func (w *Worker) backfillPackages(ctx context.Context) {
 }
 
 func (w *Worker) savePackages(ctx context.Context, digest string, sbom []byte) error {
-	pkgs, more, err := scan.Packages(sbom)
+	pkgs, partial, err := scan.Packages(sbom)
 	if err != nil {
 		return err
 	}
-	if more {
+	if partial {
 		w.Log.Warn("more packages than paindash lists: the search does not have them all", "digest", digest, "listed", len(pkgs))
 	}
-	return w.Store.SetPackages(ctx, digest, scan.PackagesVersion, pkgs)
+	return w.Store.SetPackages(ctx, digest, scan.PackagesVersion, pkgs, partial)
 }
 
 // claim takes the next image of the queue, if any.
