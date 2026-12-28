@@ -210,7 +210,7 @@ func TestValidatePrivateHosts(t *testing.T) {
 	if err := ValidatePrivateHosts([]string{"auth.example.com", "*.example.com", "gitlab.example.com:8443", "10.0.0.5", "[fd12::1]:443", "fd12::1"}); err != nil {
 		t.Error(err)
 	}
-	for _, bad := range []string{"https://auth.example.com", "auth.example.com/token", "auth.example.com:", "auth.example.com:http", "auth.example.com:0", "a[b", "", ":443", "a b", "*", "*.*", "*:443"} {
+	for _, bad := range []string{"https://auth.example.com", "auth.example.com/token", "auth.example.com:", "auth.example.com:http", "auth.example.com:0", "a[b", "", ":443", "a b", "*", "*.*", "*:443", "*[a-z]*"} {
 		if ValidatePrivateHosts([]string{bad}) == nil {
 			t.Errorf("%q was accepted", bad)
 		}

@@ -36,7 +36,7 @@ import (
 // layers. The pod, its link and the metadata of the clouds always are.
 //
 // Go sends nothing for a literal loopback address through a proxy: these
-// requests do not come here. What they are answered is not shown (cmdError).
+// requests do not come here (SECURITY.md, Threats).
 type egress struct {
 	host    string   // the registry of the image, without its port
 	ports   []string // where it answers
@@ -347,7 +347,7 @@ func ValidatePrivateHosts(hosts []string) error {
 		if n, bad := strconv.ParseUint(port, 10, 16); port != "" && (bad != nil || n == 0) || strings.HasSuffix(p, ":") {
 			err = errors.New("port")
 		}
-		if err != nil || h == "" || strings.ContainsAny(h, "/@ ") || strings.Trim(h, "*?.") == "" {
+		if err != nil || h == "" || strings.ContainsAny(h, "/@ []\\") || strings.Trim(h, "*?.") == "" {
 			return fmt.Errorf("%q: want a host, such as auth.example.com, *.example.com or gitlab.example.com:8443", p)
 		}
 	}

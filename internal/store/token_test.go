@@ -272,26 +272,28 @@ func TestTokenPerConnection(t *testing.T) {
 
 // With a password too, a connection that somebody else could answer is told.
 func TestPasswordWarnings(t *testing.T) {
-	for url, want := range map[string]string{
-		"postgres://u:p@db.example/x?sslmode=verify-full":                      "",
-		"postgres://u:p@db.example/x?sslmode=verify-ca":                        nameUnchecked,
-		"postgres://u:p@db.example/x?sslmode=require":                          unverified,
-		"postgres://u:p@db.example/x":                                          unverified, // prefer: TLS first
-		"postgres://u:p@db.example/x?sslmode=disable":                          "in clear",
-		"postgres://u:p@db.example/x?sslmode=allow":                            "in clear",
-		"postgres://u:p@localhost/x?sslmode=disable":                           "",
-		"postgres://u:p@127.0.0.1/x":                                           "",
-		"postgres://u:p@/x?host=/var/run/postgresql":                           "",
-		"postgres://u:p@localhost,db.example/x?sslmode=disable":                "in clear",
-		"postgres://u:p@a.example,b.example/x?sslmode=verify-full":             "",
-		"host=db.example user=u password=p dbname=x sslmode=require port=5432": unverified,
+	ca := newFakeRDS(t, true).ca
+	for dsn, want := range map[string]string{
+		"postgres://u:p@db.example/x?sslmode=verify-full":                                  "",
+		"postgres://u:p@db.example/x?sslmode=verify-ca":                                    "", // with the CAs of the system, pgx checks the name too
+		"postgres://u:p@db.example/x?sslmode=verify-ca&sslrootcert=" + url.QueryEscape(ca): nameUnchecked,
+		"postgres://u:p@db.example/x?sslmode=require":                                      unverified,
+		"postgres://u:p@db.example/x":                                                      unverified, // prefer: TLS first
+		"postgres://u:p@db.example/x?sslmode=disable":                                      "in clear",
+		"postgres://u:p@db.example/x?sslmode=allow":                                        "in clear",
+		"postgres://u:p@localhost/x?sslmode=disable":                                       "",
+		"postgres://u:p@127.0.0.1/x":                                                       "",
+		"postgres://u:p@/x?host=/var/run/postgresql":                                       "",
+		"postgres://u:p@localhost,db.example/x?sslmode=disable":                            "in clear",
+		"postgres://u:p@a.example,b.example/x?sslmode=verify-full":                         "",
+		"host=db.example user=u password=p dbname=x sslmode=require port=5432":             unverified,
 	} {
 		var w warnings
-		if _, err := poolConfig(url, Options{Warn: w.warn}); err != nil {
-			t.Errorf("%s: %v", url, err)
+		if _, err := poolConfig(dsn, Options{Warn: w.warn}); err != nil {
+			t.Errorf("%s: %v", dsn, err)
 		}
 		if want == "" && len(w.msgs) != 0 || want != "" && (len(w.msgs) != 1 || !w.has(want) || !w.has("verify-full")) {
-			t.Errorf("%s: %q", url, w.msgs)
+			t.Errorf("%s: %q", dsn, w.msgs)
 		}
 	}
 	if _, err := poolConfig("postgres://u:p@db.example/x", Options{}); err != nil {

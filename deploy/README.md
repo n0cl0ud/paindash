@@ -239,9 +239,11 @@ registry:
   - "s3.example.com:9000"              # the layers, in an S3 store of yours
 ```
 
-Its link (`169.254.0.0/16`) and the instance metadata are never reached. With `HTTPS_PROXY`, syft goes through
-your proxy (`http://` or `https://`, not SOCKS), after the same checks on the names that the pod can resolve.
-The proxy resolves them again: have it refuse your private ranges too.
+Name few hosts there: any registry can then send syft to them, with a GET.
+
+The link of the pod (`169.254.0.0/16`) and the instance metadata are never reached. With `HTTPS_PROXY`, syft
+goes through your proxy (`http://` or `https://`, not SOCKS), after the same checks on the names that the pod
+can resolve. The proxy resolves them again: have it refuse your private and link-local ranges too.
 
 ### Scanners in a pod of their own
 

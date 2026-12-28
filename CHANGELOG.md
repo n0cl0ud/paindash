@@ -5,16 +5,18 @@
 A security release: where a scan may go, whose claim it is, and who answers for the database.
 
 When upgrading from 0.9.1: back up the database first. It is migrated at startup, by adding three columns.
-Three things to check.
+Four things to check.
 
 - **PostgreSQL 15 or later.** PostgreSQL 14 reached its end of life in November 2026, and the driver no
   longer supports it: paindash says so in its log, and starts.
+- **`sslmode=verify-ca` without `sslrootcert`** now checks the name of the database too, as `verify-full` does:
+  give the CA of the database in `sslrootcert`, or its real name in the URL.
 - **A registry on a private address** that gets its tokens or keeps its layers on another private host, such as
   GitLab or a Harbor with an S3 store: name that host in `registry.privateHosts`
   (`PAINDASH_REGISTRY_PRIVATE_HOSTS`), or its images fail to scan. The error says which host. Nothing to do for
   public registries, for a registry that does it all on one host and port, nor for the private endpoints of
-  Amazon ECR and Azure Container Registry; those of another cloud may need the host of their storage. [Registries on a private
-  network](deploy/README.md#registries-on-a-private-network).
+  Amazon ECR and Azure Container Registry; those of another cloud may need the host of their
+  storage. [Registries on a private network](deploy/README.md#registries-on-a-private-network).
 - **A SOCKS proxy** for the registries is no longer supported: `http://` or `https://`.
 
 What is new:

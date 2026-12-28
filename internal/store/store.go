@@ -139,7 +139,7 @@ func weakTLS(c *pgx.ConnConfig) string {
 			return "the connection to the database can be in clear: whoever listens or answers in its place"
 		case t.InsecureSkipVerify && t.VerifyPeerCertificate == nil:
 			return "the certificate of the database is not verified: whoever answers in its place"
-		case t.InsecureSkipVerify: // verify-ca
+		case t.InsecureSkipVerify && t.RootCAs != nil: // verify-ca: without a CA of its own, pgx checks the name too
 			return "the name of the database is not checked against its certificate: any server with a certificate of the same CA"
 		}
 	}
@@ -172,7 +172,7 @@ func useTokens(cfg *pgxpool.Config, o Options) error {
 	switch t := c.TLSConfig; {
 	case t.InsecureSkipVerify && t.VerifyPeerCertificate == nil:
 		warn("the certificate of the database is not verified: whoever answers in its place gets a token. Use sslmode=verify-full, with sslrootcert for a private CA")
-	case t.InsecureSkipVerify: // verify-ca
+	case t.InsecureSkipVerify && t.RootCAs != nil: // verify-ca: without a CA of its own, pgx checks the name too
 		warn("the name of the database is not checked against its certificate: any server with a certificate of the same CA gets a token. Use sslmode=verify-full")
 	}
 	if c.Password != "" {
