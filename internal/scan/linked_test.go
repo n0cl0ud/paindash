@@ -351,7 +351,7 @@ func fakeMatch(sbom []byte) any {
 				related = append(related, map[string]any{"id": a.CVE})
 			}
 			matches = append(matches, map[string]any{
-				"vulnerability":          map[string]any{"id": a.ID, "severity": "High", "dataSource": "https://advisories.example/" + a.ID, "fix": map[string]any{"versions": []string{"9.9.9"}, "state": "fixed"}},
+				"vulnerability":          map[string]any{"id": a.ID, "severity": "High", "dataSource": cmp.Or(os.Getenv("GRYPE_TEST_SOURCE"), "https://advisories.example/"+a.ID), "fix": map[string]any{"versions": []string{"9.9.9"}, "state": "fixed"}},
 				"relatedVulnerabilities": related,
 				"matchDetails": []any{map[string]any{"type": "exact-direct-match",
 					"found": map[string]any{"vulnerabilityID": a.ID, "versionConstraint": strings.Join(a.Ranges, "||") + " (go)", "matchedSymbols": matched}}},
@@ -415,6 +415,25 @@ func asGrype(t *testing.T) (c *CLI, calls func() []string) {
 			t.Fatal(err)
 		}
 		return strings.Split(strings.TrimSpace(strings.ReplaceAll(string(b), "\r", "")), "\n")
+	}
+}
+
+// What grype says is checked here as when a scanner of its own says it.
+func TestMatchChecked(t *testing.T) {
+	sbom, err := os.ReadFile("testdata/go-symbols.sbom.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := asGrype(t)
+	t.Setenv("GRYPE_TEST_SOURCE", "javascript:alert(1)")
+	res, err := c.Match(t.Context(), sbom)
+	if err != nil || len(res.Matches) == 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, m := range res.Matches {
+		if m.Vuln.URL != "" {
+			t.Errorf("%s: %q", m.Vuln.ID, m.Vuln.URL)
+		}
 	}
 }
 

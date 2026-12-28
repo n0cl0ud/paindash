@@ -308,8 +308,8 @@ func TestEgressServes(t *testing.T) {
 
 	// Whoever else reaches the port gets nothing.
 	other := &egress{addr: strings.Replace(e.addr, "syft:", "syft:x", 1)}
-	if code, _, _ := through(t, other, nil, "http://registry.example/v2/"); code != http.StatusProxyAuthRequired {
-		t.Errorf("another password: %d", code)
+	if code, body, _ := through(t, other, nil, "http://registry.example/v2/"); code != http.StatusProxyAuthRequired || !strings.Contains(body, "not yours") {
+		t.Errorf("another password: %d %q", code, body) // the upstream proxy says 407 too
 	}
 	e.close()
 	if _, _, err := through(t, e, nil, "http://registry.example/v2/"); err == nil {
