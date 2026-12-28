@@ -1,13 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
+
+Who runs a library, before a vulnerability in it has a number; and exceptions that no longer end by surprise.
+
+When upgrading from 0.9.2: back up the database first. It is migrated at startup, by adding a table and three
+columns. Nothing has to change in the settings. The packages of the images already scanned are listed in the
+background after the start: until then, the search tells how many images it could not search.
+
+What is new:
 
 - **Who runs a package?** The new tab Packages, and `GET /api/v1/packages`, find a library in everything that
   runs, with a known vulnerability or without: its versions, the workloads that have it in every environment,
   and where it is in their images. The images scanned before are listed from their stored SBOM, at the first
   start: nothing is scanned again. The answer is bounded, and tells how many images it could not search. Two
-  searches run at a time: a script can be told to come back later (429), or to give more of the
-  name (503).
+  searches run at a time: a script can be told to come back later (429), or to give
+  more of the name (503).
 - **An exception tells that it expires**, 14 days before: an event in the live feed, once (at the first start,
   for the ones that are already there). The metric `paindash_exception_expiry_timestamp_seconds` has the date
   of each active one, but for those that another one outlasts, and the alert `PaindashExceptionExpiring`
