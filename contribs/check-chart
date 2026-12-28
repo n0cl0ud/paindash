@@ -23,13 +23,37 @@ HELM=helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b
 KUBECONFORM=ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
 PROMETHEUS=prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
 KUBERNETES_VERSION=1.36.0
-# Schemas of the ServiceMonitor and the PrometheusRule, pinned by commit.
+# Schemas of that version, then of the ServiceMonitor and the PrometheusRule,
+# pinned by commit: a newer version of Kubernetes needs a newer commit.
+SCHEMAS=https://raw.githubusercontent.com/yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936
 CRDS=https://raw.githubusercontent.com/datreeio/CRDs-catalog/c8d113b36f975e6aa942b34a80a2074d242dea08
 
 cd "$(dirname "$0")/.."
 manifests=$(mktemp)
 release=$(mktemp -d)
-trap 'rm -rf "${manifests}" "${release}"' EXIT
+schemas=$(docker volume create)
+trap 'rm -rf "${manifests}" "${release}"; docker volume rm "${schemas}" >/dev/null' EXIT
+
+# validate <file>: kubeconform, again when a schema could not be downloaded (it
+# gives up within a second). The ones that it has are kept from a try to the next.
+validate() {
+  local wait out
+  for wait in 5 15 30 60 0; do
+    if out=$(docker run --rm -i --user 0 -v "${schemas}:/schemas" "${KUBECONFORM}" \
+      -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" -cache /schemas \
+      -schema-location "${SCHEMAS}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
+      -schema-location "${CRDS}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" < "$1" 2>&1); then
+      echo "${out}"
+      return
+    fi
+    echo "${out}" >&2
+    if [[ ${wait} -eq 0 || ${out} != *"failed downloading schema"* ]]; then
+      return 1
+    fi
+    echo "schemas could not be downloaded: again in ${wait} s" >&2
+    sleep "${wait}"
+  done
+}
 
 # shellcheck disable=SC2016 # expanded in the container
 tar -C deploy/helm -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -euc '
@@ -47,14 +71,12 @@ tar -C deploy/helm/paindash -cf - files/alerts.yaml tests/alerts_promtool.yaml |
   promtool check rules --lint=all --lint-fatal alerts.yaml
   promtool test rules alerts_promtool.yaml' >&2
 
-{ cat "${manifests}"; echo "---"; cat deploy/kubernetes/*.yaml; } | docker run --rm -i "${KUBECONFORM}" \
-  -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
-  -schema-location default -schema-location "${CRDS}/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+{ echo "---"; cat deploy/kubernetes/*.yaml; } >> "${manifests}"
+validate "${manifests}"
 # A digest that is none: the image of a release is only known once built.
 version=$(sed -n 's/^version: //p' deploy/helm/paindash/Chart.yaml)
 contribs/package-release "${version}" "ghcr.io/n0cl0ud/paindash@sha256:$(printf '0%.0s' {1..64})" "${release}"
-docker run --rm -i "${KUBECONFORM}" -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
-  < "${release}/paindash-${version}.yaml"
+validate "${release}/paindash-${version}.yaml"
 # The packaged chart pulls its image by digest, unless told another tag or digest,
 # in its three containers: the check of the access policy, paindash, the scanner.
 image() {
