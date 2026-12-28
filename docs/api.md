@@ -124,8 +124,8 @@ failed, or not all of it, because they declare more than paindash lists (50,000 
 name, 16 MB of names and paths): an empty answer is a no only when it is 0. `truncated` tells that the answer
 itself is cut: 20,000 versions for `q`, 5,000 images or containers for `name`.
 
-Two searches run at a time, 5 seconds at most for each query. Past that, a 429 (come back in 10 seconds) or
-a 503 (give more of the name, or an environment).
+Two searches run at a time, 5 seconds at most for each query. The next ones wait 10 seconds, then get a 429
+(come back later); one that takes too long gets a 503 (give more of the name, or an environment).
 
 A package goes by the name that its ecosystem gives it: `log4j-core` without its Maven group,
 `golang.org/x/net`, `@babel/core`, `libssl3` for the OpenSSL of Debian. A library compiled into a binary

@@ -156,6 +156,12 @@ func TestExceptionExpiryAnnounced(t *testing.T) {
 	if got := announced(13*day, "long", "revoked"); !slices.Equal(got, []string{want}) {
 		t.Errorf("got %v, want %s", got, want)
 	}
+	// Revoked after it was read, told already, or gone: nothing to tell.
+	for _, id := range []int64{ids["revoked"], ids["long"], 0} {
+		if told, err := b.Store.AnnounceException(b.ctx, id, false, []model.LiveEvent{{Env: "prod", Type: model.EventExceptionSoon, Title: "again"}}); told || err != nil {
+			t.Errorf("exception %d: told %t, %v", id, told, err)
+		}
+	}
 	if got := announced(-time.Minute, "long", "revoked"); !slices.Equal(got, []string{"exception_expired: Exception expired: CVE-2099-0001 in long is back in the lists"}) {
 		t.Errorf("expired: %v", got)
 	}

@@ -73,24 +73,21 @@ func (s *Syncer) expireExceptions(ctx context.Context) {
 		s.Log.Warn("expired exceptions", "err", err)
 		return
 	}
-	told := false
 	for _, e := range expired {
-		if s.announceException(ctx, e, model.EventExceptionExp, fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, e.Scope())) {
-			told = true
-		}
+		s.announceException(ctx, e, model.EventExceptionExp, fmt.Sprintf("Exception expired: %s in %s%s is back in the lists", e.VulnID, e.Package, e.Scope()))
 	}
-	if told {
+	if len(expired) > 0 {
 		s.Hub.Invalidate(model.AllEnvs)
 	}
 }
 
 // announceException tells about an exception in the feed of the envs it covers,
 // or of every env if none. What fails is told at the next sync.
-func (s *Syncer) announceException(ctx context.Context, e model.Exception, typ model.EventType, title string) bool {
+func (s *Syncer) announceException(ctx context.Context, e model.Exception, typ model.EventType, title string) {
 	envs, err := s.Store.ExceptionEnvs(ctx, e)
 	if err != nil {
 		s.Log.Warn("exception envs", "err", err)
-		return false
+		return
 	}
 	if len(envs) == 0 {
 		envs = []string{model.AllEnvs}
@@ -99,14 +96,16 @@ func (s *Syncer) announceException(ctx context.Context, e model.Exception, typ m
 	for _, env := range envs {
 		events = append(events, model.LiveEvent{Env: env, Type: typ, Scope: &model.EventScope{Namespace: e.Namespace, Workload: e.Workload}, Title: title})
 	}
-	if err := s.Store.AnnounceException(ctx, e.ID, typ == model.EventExceptionExp, events); err != nil {
+	told, err := s.Store.AnnounceException(ctx, e.ID, typ == model.EventExceptionExp, events)
+	if err != nil {
 		s.Log.Warn("announce exception", "err", err)
-		return false
+	}
+	if !told {
+		return
 	}
 	for i := range events {
 		s.Hub.Publish(&events[i])
 	}
-	return true
 }
 
 func (s *Syncer) Sync(ctx context.Context) error {

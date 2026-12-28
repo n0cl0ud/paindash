@@ -385,6 +385,7 @@ export const queries = {
     queryOptions({
       queryKey: ["packages", by],
       queryFn: ({ signal }) => api.packages(by, signal),
+      retry: false, // one that took too long would again
     }),
   /** Not env-scoped: exceptions apply to every env. */
   exceptions: () =>

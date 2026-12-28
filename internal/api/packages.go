@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -88,6 +89,17 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	select {
+	case packageSearches <- struct{}{}:
+	case <-r.Context().Done():
+		return
+	case <-time.After(packageSearchQueue):
+		w.Header().Set("Retry-After", "10")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many searches at once: try again in a moment"})
+		return
+	}
+	done := sync.OnceFunc(func() { <-packageSearches })
+	defer done()
 	// The images of the caller: nothing is searched in the others.
 	running := map[string][]model.Container{}
 	var digests []string
@@ -100,21 +112,12 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 		}
 		running[c.Digest] = append(running[c.Digest], c)
 	}
-	select {
-	case packageSearches <- struct{}{}:
-	case <-r.Context().Done():
-		return
-	case <-time.After(packageSearchQueue):
-		w.Header().Set("Retry-After", "10")
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many searches at once: try again in a moment"})
-		return
-	}
 	search := store.PackageSearch{Text: q, Name: name, Packages: intParam(p.Get("limit"), 100, 1000), Rows: maxPackageVersions, Version: scan.PackagesVersion, Timeout: packageSearchTime}
 	if name != "" {
 		search.Rows = maxPackagePlaces
 	}
 	found, err := s.Store.SearchPackages(r.Context(), digests, search)
-	<-packageSearches
+	done()
 	if errors.Is(err, store.ErrSearchTooLong) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error() + ": give more of the name, or an env"})
 		return

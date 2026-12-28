@@ -71,10 +71,12 @@ type PackageHits struct {
 var ErrSearchTooLong = errors.New("the search takes too long")
 
 // SearchPackages looks a package up among these images and no other. It holds
-// one connection, and no longer than its timeout: the pool is small, and the scans
+// one connection, for three times its timeout at most: the pool is small, and the scans
 // need it too.
 func (s *Store) SearchPackages(ctx context.Context, digests []string, q PackageSearch) (out PackageHits, err error) {
 	digests = nonNil(digests)
+	ctx, cancel := context.WithTimeout(ctx, 3*q.Timeout) // the wait for a connection included
+	defer cancel()
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(q.Timeout.Milliseconds(), 10)); err != nil {
 			return err
@@ -88,7 +90,7 @@ func (s *Store) SearchPackages(ctx context.Context, digests []string, q PackageS
 		}
 		return out.containing(ctx, tx, digests, q)
 	})
-	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "57014" { // query_canceled
+	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "57014" || errors.Is(err, context.DeadlineExceeded) { // query_canceled
 		err = ErrSearchTooLong
 	}
 	return out, err

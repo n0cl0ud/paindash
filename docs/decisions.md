@@ -57,11 +57,11 @@ it, and reading every SBOM at each question takes minutes. In memory, the packag
 all the rest, for a question that is rare. A plain scan of the table answers in 0.1 to 0.8 second for
 600,000 packages (1,000 images, made up for the measure), so no extension of PostgreSQL is asked for.
 **Implies.** About 150 bytes of database per package. It is the one read that costs a query of that size: two
-at a time, with a time limit, so that the scans keep their connections; and what an image declares is
-bounded, in the table and in the answer. Listing something else from the SBOMs requires bumping
-`scan.PackagesVersion`, which reads the stored ones again. The answer tells how many images it could not
-search: a silence must not pass for a no. Versions are listed, not compared with a range: each ecosystem
-orders its own.
+at a time, with a time limit, which leaves the scans the other connections of the pool
+(`PAINDASH_DB_MAX_CONNS`, 4); and what an image declares is bounded, in the table and in the answer. Listing
+something else from the SBOMs requires bumping `scan.PackagesVersion`, which reads the stored ones again. The
+answer tells how many images it could not search: a silence must not pass for a no. Versions are listed, not
+compared with a range: each ecosystem orders its own.
 
 ### 24. Go vulnerabilities by linked function
 **Decision.** Record the functions that Go binaries link in the SBOM, and let grype report a Go

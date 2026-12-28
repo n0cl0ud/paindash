@@ -1809,16 +1809,24 @@ func (s *Store) ExpiredUnnotified(ctx context.Context) ([]model.Exception, error
 	if err != nil {
 		return nil, err
 	}
-	return scanExceptions(rows)
+	out, err := scanExceptions(rows)
+	if err == nil && len(out) > 0 {
+		s.changed() // their findings are back, whether it is told or not
+	}
+	return out, err
 }
 
 // AnnounceException records the events that tell that an exception expires soon,
-// or that it did, once: with the mark that they were told, or not at all.
-func (s *Store) AnnounceException(ctx context.Context, id int64, expired bool, events []model.LiveEvent) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE exceptions SET expiring_notified = expiring_notified OR NOT $2, expiry_notified = expiry_notified OR $2 WHERE id = $1`, id, expired); err != nil {
+// or that it did, once: with the mark that they were told, or not at all. told is false when they
+// were already, or when it was revoked meanwhile.
+func (s *Store) AnnounceException(ctx context.Context, id int64, expired bool, events []model.LiveEvent) (told bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE exceptions SET expiring_notified = expiring_notified OR NOT $2, expiry_notified = expiry_notified OR $2
+			WHERE id = $1 AND revoked_at IS NULL AND NOT CASE WHEN $2 THEN expiry_notified ELSE expiring_notified END`, id, expired)
+		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
+		told = true
 		for i := range events {
 			if err := addEvent(ctx, tx, &events[i]); err != nil {
 				return err
@@ -1826,8 +1834,5 @@ func (s *Store) AnnounceException(ctx context.Context, id int64, expired bool, e
 		}
 		return nil
 	})
-	if err == nil && expired {
-		s.changed()
-	}
-	return err
+	return told && err == nil, err
 }

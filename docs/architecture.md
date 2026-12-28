@@ -253,7 +253,8 @@ container daemon involved.
   misidentified binaries that the matching leaves out too. An image declares what it wants: 50,000
   packages at most, 100 versions of a name, 5 paths for each, 512 bytes for each text, 16 MB in all; past
   that, `images.packages_partial`. `images.packages_version` tells the images that are listed; at startup,
-  then every hour, the others are, from their stored SBOM.
+  then every hour, the others are, from their stored SBOM. One that is being rematched waits for the next
+  hour.
 
 ### Matching
 
