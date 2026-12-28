@@ -533,7 +533,7 @@ func scannerFor(log *slog.Logger) (scan.Scanner, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("PAINDASH_UPSTREAM_PACKAGES: %w", err)
 	}
-	for _, name := range []string{"PAINDASH_PULL_SECRET", "PAINDASH_ECR_REGISTRIES", "PAINDASH_GRYPE_DB_URL"} {
+	for _, name := range []string{"PAINDASH_PULL_SECRET", "PAINDASH_ECR_REGISTRIES", "PAINDASH_REGISTRY_PRIVATE_HOSTS", "PAINDASH_GRYPE_DB_URL"} {
 		if os.Getenv(name) != "" {
 			log.Warn(name + " is not used here: it is a setting of the scanner")
 		}
@@ -644,10 +644,11 @@ func scannerCLI() (*scan.CLI, error) {
 	if err != nil {
 		return nil, fmt.Errorf("PAINDASH_UPSTREAM_PACKAGES: %w", err)
 	}
-	// With IAM authentication, the AWS credentials of the pod open the database:
-	// the scanners only get them to pull from ECR.
-	noAWS := os.Getenv("PAINDASH_DATABASE_AUTH") == databaseAWSIAM && len(list(os.Getenv("PAINDASH_ECR_REGISTRIES"))) == 0
-	return &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE"), Upstream: extra, NoAWS: noAWS}, nil
+	private := list(os.Getenv("PAINDASH_REGISTRY_PRIVATE_HOSTS"))
+	if err := scan.ValidatePrivateHosts(private); err != nil {
+		return nil, fmt.Errorf("PAINDASH_REGISTRY_PRIVATE_HOSTS: %w", err)
+	}
+	return &scan.CLI{Syft: os.Getenv("PAINDASH_SYFT"), Grype: os.Getenv("PAINDASH_GRYPE"), Upstream: extra, PrivateHosts: private}, nil
 }
 
 // scanOne runs the real scanner pipeline (syft, grype, parsing) on one image

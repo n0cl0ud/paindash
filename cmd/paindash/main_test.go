@@ -273,20 +273,16 @@ func TestDatabaseAuth(t *testing.T) {
 			t.Errorf("%s: %v", mode, err)
 		}
 	}
-	for auth, tc := range map[string]struct {
-		ecr  string
-		want bool
-	}{"aws-iam": {"", true}, "password": {"", false}, "": {"", false}} {
-		t.Setenv("PAINDASH_DATABASE_AUTH", auth)
-		t.Setenv("PAINDASH_ECR_REGISTRIES", tc.ecr)
-		if cli, err := scannerCLI(); err != nil || cli.NoAWS != tc.want {
-			t.Errorf("%q: the scanners without AWS credentials: %v, %v", auth, cli.NoAWS, err)
-		}
+}
+
+func TestPrivateHosts(t *testing.T) {
+	t.Setenv("PAINDASH_REGISTRY_PRIVATE_HOSTS", "auth.example.com, *.example.org:8443")
+	if cli, err := scannerCLI(); err != nil || !slices.Equal(cli.PrivateHosts, []string{"auth.example.com", "*.example.org:8443"}) {
+		t.Errorf("%v %v", cli, err)
 	}
-	t.Setenv("PAINDASH_DATABASE_AUTH", "aws-iam")
-	t.Setenv("PAINDASH_ECR_REGISTRIES", "123456789012.dkr.ecr.eu-west-3.amazonaws.com")
-	if cli, err := scannerCLI(); err != nil || cli.NoAWS {
-		t.Errorf("with ECR: %v %v", cli.NoAWS, err)
+	t.Setenv("PAINDASH_REGISTRY_PRIVATE_HOSTS", "https://auth.example.com")
+	if _, err := scannerCLI(); err == nil || !strings.Contains(err.Error(), "PAINDASH_REGISTRY_PRIVATE_HOSTS") {
+		t.Errorf("a URL: %v", err)
 	}
 }
 

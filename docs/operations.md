@@ -154,6 +154,9 @@ The first line that matches, from the top:
 | `not a registry that the scanner pulls from` | the [scanner in a pod of its own](../deploy/README.md#scanners-in-a-pod-of-their-own) has another `PAINDASH_REGISTRY_ALLOW` than paindash (set through `extraEnv` instead of `registry.allow`) |
 | `scanner: Post "https://…:8443/…": EOF`, `connection reset` | that scanner went away during the scan: restarted, or out of memory (`scanner.pod.resources`) |
 | `scanner: Post … context deadline exceeded` | that scanner did not answer in 20 minutes |
+| `syft was led to …, which has a private address` | the registry gets its tokens or keeps its layers on that host: add it to [`registry.privateHosts`](../deploy/README.md#registries-on-a-private-network) if it is one of yours |
+| `syft was led to …: never reached` | an address of the pod, of its link or of the instance metadata: look at where that image comes from |
+| `docker-credential-ecr-login get` | the role of the pod that pulls, or its egress to STS and ECR: [registry credentials](../deploy/README.md#registry-credentials) |
 | `401`, `403`, `unauthorized`, `denied` | [registry credentials](../deploy/README.md#registry-credentials) |
 | `timeout`, `no such host`, `connection refused` | [egress](../deploy/README.md#network-egress), or a registry that is down |
 | `manifest unknown`, `404` | the image was deleted from the registry while it still runs: redeploy one that exists |

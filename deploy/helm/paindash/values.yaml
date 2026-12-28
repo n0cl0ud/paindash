@@ -28,7 +28,7 @@ serviceAccount:
   annotations: {}
 
 database:
-  # PostgreSQL 14+ URL (postgres://user:password@host:5432/paindash?sslmode=require), stored in a Secret.
+  # PostgreSQL 15+ URL (postgres://user:password@host:5432/paindash?sslmode=verify-full), stored in a Secret.
   url: ""
   # How paindash signs in: "password" (binary default), the one of the URL, or "aws-iam", a token made from the IAM role of
   # the pod, for Amazon RDS and Aurora. The URL then has no password, and must use TLS (sslmode=verify-full).
@@ -160,6 +160,9 @@ registry:
   # [ghcr.io/acme, docker.io/library, "*.dkr.ecr.us-east-1.amazonaws.com"]. Containers of the others
   # are left out of the inventory, and counted in paindash_inventory_skipped_containers. Empty: all.
   allow: []
+  # The hosts with a private address, besides the registry of an image, that a pull may reach: where a registry of
+  # yours gets its tokens or keeps its layers, e.g. [gitlab.example.com, "*.storage.example.com", "s3.example.com:9000"].
+  privateHosts: []
 
 scanner:
   # Images scanned in parallel (binary default 2).

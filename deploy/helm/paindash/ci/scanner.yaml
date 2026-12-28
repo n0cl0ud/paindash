@@ -10,6 +10,7 @@ registry:
   pullSecret: regcred
   ecrRegistries: [123456789012.dkr.ecr.us-east-1.amazonaws.com]
   allow: [ghcr.io/acme, "*.dkr.ecr.us-east-1.amazonaws.com"]
+  privateHosts: [gitlab.example.com, "s3.example.com:9000"]
 scanner:
   grypeDbUrl: "https://mirror.example.com/listing.json"
   upstreamPackages: [{name: grafana, marker: grafana.com, cpes: ["grafana:grafana"]}]

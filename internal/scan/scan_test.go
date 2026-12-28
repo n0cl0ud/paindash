@@ -16,6 +16,8 @@ import (
 // environment, and for grype (fakeGrype).
 func TestMain(m *testing.M) {
 	switch {
+	case os.Getenv("SYFT_TEST_GET") != "":
+		os.Exit(fakePull(os.Getenv("SYFT_TEST_GET")))
 	case os.Getenv("SYFT_TEST_PRINT_ENV") != "":
 		fmt.Println(strings.Join(os.Environ(), "\n"))
 		return
@@ -26,26 +28,21 @@ func TestMain(m *testing.M) {
 }
 
 func TestScannerEnv(t *testing.T) {
-	kept := []string{"DOCKER_CONFIG", "GRYPE_DB_CACHE_DIR", "SYFT_CHECK_FOR_APP_UPDATE", "AWS_ROLE_ARN", "SSL_CERT_FILE", "https_proxy", "NO_PROXY", "PATH"}
+	kept := []string{"DOCKER_CONFIG", "GRYPE_DB_CACHE_DIR", "SYFT_CHECK_FOR_APP_UPDATE", "SSL_CERT_FILE", "https_proxy", "NO_PROXY", "PATH"}
 	dropped := []string{"PAINDASH_DATABASE_URL", "PAINDASH_OIDC_CLIENT_SECRET", "PAINDASH_PROMETHEUS_URL", "PAINDASH_PROMETHEUS_HEADERS",
-		"PGPASSWORD", "PGHOST", "DATABASE_URL", "KUBERNETES_SERVICE_HOST", "AWSOME_SECRET"}
+		"PGPASSWORD", "PGHOST", "DATABASE_URL", "KUBERNETES_SERVICE_HOST", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"}
 	for _, name := range append(kept, dropped...) {
 		t.Setenv(name, "value-of-"+name)
 	}
-	seenBy := func(c *CLI) map[string]string {
-		t.Helper()
-		out, err := c.run(context.Background(), []string{"SYFT_TEST_PRINT_ENV=1", "GRYPE_DB_AUTO_UPDATE=false"}, os.Args[0], "scan")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := map[string]string{}
-		for _, kv := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
-			name, value, _ := strings.Cut(kv, "=")
-			got[strings.ToUpper(name)] = value
-		}
-		return got
+	out, err := new(CLI).run(t.Context(), []string{"SYFT_TEST_PRINT_ENV=1", "GRYPE_DB_AUTO_UPDATE=false"}, os.Args[0], "scan")
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := seenBy(&CLI{})
+	got := map[string]string{}
+	for _, kv := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
+		name, value, _ := strings.Cut(kv, "=")
+		got[strings.ToUpper(name)] = value
+	}
 	for _, name := range kept {
 		if got[strings.ToUpper(name)] != "value-of-"+name {
 			t.Errorf("%s is missing", name)
@@ -59,16 +56,19 @@ func TestScannerEnv(t *testing.T) {
 	if got["GRYPE_DB_AUTO_UPDATE"] != "false" {
 		t.Error("the variables of the call are missing")
 	}
-	// When the AWS credentials open the database, and pull nothing.
-	t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/secrets/token")
-	got = seenBy(&CLI{NoAWS: true})
-	for name := range got {
-		if strings.HasPrefix(name, "AWS_") {
-			t.Errorf("%s reached the scanner", name)
+}
+
+// The pages that syft was answered are not in its error, which every reader sees.
+func TestErrorWithoutAnswers(t *testing.T) {
+	for said, want := range map[string]string{
+		"GET http://in.example/admin: unexpected status code 403 Forbidden: {\"key\":\n\"INSIDE\"}\nmore INSIDE": "syft scan: exit 1: GET http://in.example/admin: unexpected status code 403 Forbidden",
+		"a\nGET https://r.example/v2/: UNAUTHORIZED: authentication required; [map[Action:pull]]":                "syft scan: exit 1: a\nGET https://r.example/v2/: UNAUTHORIZED: authentication required; [map[Action:pull]]",
+		"unexpected status code 401 Unauthorized":                                                                "syft scan: exit 1: unexpected status code 401 Unauthorized",
+		"unexpected status code 599 : INSIDE":                                                                    "syft scan: exit 1: unexpected status code 599 ",
+	} {
+		if got := (&cmdError{"syft", "scan", errors.New("exit 1"), said}).Error(); got != want {
+			t.Errorf("%q", got)
 		}
-	}
-	if got["DOCKER_CONFIG"] == "" || got["GRYPE_DB_CACHE_DIR"] == "" {
-		t.Errorf("the rest is missing: %v", got)
 	}
 }
 

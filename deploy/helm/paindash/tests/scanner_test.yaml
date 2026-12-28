@@ -306,6 +306,24 @@ tests:
   template: deployment.yaml
   asserts:
   - failedTemplate: {errorPattern: "extraEnv sets PAINDASH_GRYPE_DB_URL"}
+- it: gives the private hosts of the registries to what pulls
+  set: {registry.privateHosts: [gitlab.example.com, "s3.example.com:9000"]}
+  templates: [scanner-deployment.yaml, deployment.yaml]
+  asserts:
+  - template: scanner-deployment.yaml
+    contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_REGISTRY_PRIVATE_HOSTS, value: "gitlab.example.com,s3.example.com:9000"}}
+  - template: deployment.yaml
+    notContains: {path: "spec.template.spec.containers[0].env", any: true, content: {name: PAINDASH_REGISTRY_PRIVATE_HOSTS}}
+- it: gives them to paindash when it runs syft
+  set: {registry.privateHosts: [gitlab.example.com], scanner.pod.enabled: false}
+  template: deployment.yaml
+  asserts:
+  - contains: {path: "spec.template.spec.containers[0].env", content: {name: PAINDASH_REGISTRY_PRIVATE_HOSTS, value: gitlab.example.com}}
+- it: refuses them in the environment of paindash
+  set: {extraEnv: [{name: PAINDASH_REGISTRY_PRIVATE_HOSTS, value: gitlab.example.com}]}
+  template: deployment.yaml
+  asserts:
+  - failedTemplate: {errorPattern: "extraEnv sets PAINDASH_REGISTRY_PRIVATE_HOSTS"}
 - it: refuses the ones that only syft reads
   set: {extraEnv: [{name: DOCKER_CONFIG, value: /etc/docker}]}
   template: deployment.yaml

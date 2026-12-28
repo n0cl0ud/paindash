@@ -17,7 +17,7 @@ defaults below.
 
 | Variable <sub>Helm value</sub> | Default | |
 |---|---|---|
-| `PAINDASH_DATABASE_URL`<br><sub>`database.url`, or `database.existingSecret`</sub> | | PostgreSQL 14+, e.g. `postgres://paindash:…@db:5432/paindash?sslmode=require` |
+| `PAINDASH_DATABASE_URL`<br><sub>`database.url`, or `database.existingSecret`</sub> | | PostgreSQL 15+, e.g. `postgres://paindash:…@db:5432/paindash?sslmode=verify-full` |
 | `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`<br><sub>`extraEnv` or `envFrom`</sub> | | instead of the URL, the standard libpq variables |
 | `PAINDASH_DATABASE_AUTH`<br><sub>`database.auth`</sub> | `password` | `aws-iam` signs in to Amazon RDS or Aurora with the IAM role of the pod: a token per connection instead of a password. The URL then has no password, and must use TLS ([how](../deploy/README.md#without-a-password-iam-authentication-on-aws)) |
 | `PAINDASH_DB_MAX_CONNS`<br><sub>`database.maxConns`</sub> | `4` | connection pool size |
@@ -63,6 +63,7 @@ How each workload gets its exposure:
 | `PAINDASH_PULL_SECRET`<br><sub>`registry.pullSecret`</sub> | | a `.dockerconfigjson` file with the registry credentials (the chart mounts the Secret) |
 | `PAINDASH_ECR_REGISTRIES`<br><sub>`registry.ecrRegistries`</sub> | | Amazon ECR registries pulled with the pod's IAM role, through the ECR credential helper |
 | `PAINDASH_REGISTRY_ALLOW`<br><sub>`registry.allow`</sub> | | the only registries to scan images from: hosts, with wildcards, and maybe the start of a path (`ghcr.io/acme,docker.io/library,*.dkr.ecr.us-east-1.amazonaws.com`). The containers of the others are left out of the inventory, logged once, and counted in `paindash_inventory_skipped_containers`. Empty: every registry but the ones local to the pod (`localhost`, loopback and link-local addresses). A [scanner in its own process](#a-scanner-in-its-own-process) is given the same list, and pulls from nowhere else |
+| `PAINDASH_REGISTRY_PRIVATE_HOSTS`<br><sub>`registry.privateHosts`</sub> | | the hosts with a private address that a pull may reach besides the registry of the image: hosts, with wildcards, and maybe a port (`gitlab.example.com,s3.example.com:9000`). See [Registries on a private network](../deploy/README.md#registries-on-a-private-network) |
 | `PAINDASH_GRYPE_DB_URL`<br><sub>`scanner.grypeDbUrl`</sub> | grype's | vulnerability database listing, e.g. a mirror for air-gapped clusters |
 | `PAINDASH_UPSTREAM_PACKAGES`<br><sub>`scanner.upstreamPackages`</sub> | | more [packages built by their project](guide.md#packages-built-by-their-project), as JSON: `[{"name": "grafana", "marker": "grafana.com", "cpes": ["grafana:grafana"]}]`. `name` is a regular expression; `marker`, a part of the maintainer, vendor or version of these builds, can be left out when the name is enough; `cpes` are `vendor:product` in the NVD |
 | `PAINDASH_REMATCH_INTERVAL`<br><sub>`extraEnv`</sub> | `1h` | vulnerability database check; a new database rematches every running image |
@@ -78,7 +79,7 @@ Failed scans are retried every 6 hours. An image published for a single platform
 that platform, so amd64 and arm64 nodes can be mixed.
 
 syft and grype do not get paindash's environment, which holds its secrets: only `PATH`, `HOME`,
-`TMPDIR`, `DOCKER_CONFIG`, the proxy variables, `SSL_CERT_*`, `AWS_*`, `XDG_*`, the Go runtime's
+`TMPDIR`, `DOCKER_CONFIG`, the proxy variables, `SSL_CERT_*`, `XDG_*`, the Go runtime's
 (`GOMEMLIMIT`...), and their own `SYFT_*` and `GRYPE_*` settings, which can be set through
 `scanner.pod.extraEnv` (`extraEnv` with `scanner.pod.enabled=false`). One of them has another default here: `SYFT_GOLANG_CAPTURE_SYMBOLS` is `all`, to report
 the vulnerabilities of Go binaries [by the functions they
@@ -86,6 +87,10 @@ link](guide.md#go-binaries-the-functions-they-link). `extended-stdlib` (the stan
 `golang.org/x`) makes the stored SBOMs of Go images 2 to 5 times smaller, and slightly less precise: the
 other modules are matched by their version, and never told [not linked](guide.md#not-linked). It
 applies to the next scans.
+
+The proxy that syft gets is one of paindash, on the loopback, which goes through yours: it keeps syft
+[where the registries are](../deploy/README.md#registries-on-a-private-network). The `AWS_*` variables are for
+the ECR credential helper, and for grype when its database is in a bucket (`s3::https://…`).
 
 ### A scanner in its own process
 
@@ -98,8 +103,8 @@ read, with its own memory: a scan that takes too much of it stops the scanner, n
 still holds each SBOM, 256 MB at most, while it stores it.
 
 - **The scanner** takes the settings of the scans: `PAINDASH_PULL_SECRET`, `PAINDASH_ECR_REGISTRIES`,
-  `PAINDASH_REGISTRY_ALLOW`, `PAINDASH_GRYPE_DB_URL`, `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`,
-  `PAINDASH_GRYPE`, `SYFT_*` and `GRYPE_*`, with the volume of the vulnerability database. It needs
+  `PAINDASH_REGISTRY_ALLOW`, `PAINDASH_REGISTRY_PRIVATE_HOSTS`, `PAINDASH_GRYPE_DB_URL`,
+  `PAINDASH_UPSTREAM_PACKAGES`, `PAINDASH_SYFT`, `PAINDASH_GRYPE`, `SYFT_*` and `GRYPE_*`, with the volume of the vulnerability database. It needs
   neither PostgreSQL nor Prometheus. It pulls an image by its digest only, from the registries of
   `PAINDASH_REGISTRY_ALLOW` when there are some, and never from an address local to its pod, whoever
   asks: its credentials go nowhere else.

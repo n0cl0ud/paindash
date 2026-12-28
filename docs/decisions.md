@@ -331,6 +331,24 @@ by the agent. A local one only needs the token of the user, and the API is there
 the exception form is open); otherwise show a banner.
 **Why.** The proxy's silent re-login makes a reload enough; a banner for that is friction.
 
+### 34. syft goes out through a proxy of paindash
+**Decision.** syft reaches the registries through an HTTP proxy that paindash opens on the loopback for one
+pull. It checks each address when it connects to it: public ones, the registry of the image, and the
+private hosts that the settings name. The errors of a scan leave out what syft was answered.
+**Why.** Who names an image chooses a registry, which chooses where syft goes next: its tokens, its
+layers, a redirection. The registry client refuses some private addresses written as such, and leaves
+the names to the network. A NetworkPolicy knows ports and ranges, not that a registry in the cluster is
+expected and the API next to it is not; and not everyone enforces one. A list of what is allowed only,
+`PAINDASH_REGISTRY_ALLOW`, says nothing of where an allowed registry leads. What else was weighed: pulling
+the images ourselves, a second client of the registries to keep; and a check of the names before the pull,
+which a DNS that changes its answer defeats.
+**Implies.** A registry of one's own whose tokens or layers are on another private host needs
+`PAINDASH_REGISTRY_PRIVATE_HOSTS`: the error says which one. The storage of ECR and ACR is known. The AWS
+credentials leave the environment of syft: the ECR helper talks to AWS outside of that proxy. A syft that an
+image took over does not have to use the proxy: that is for the network to hold. Go never uses a
+proxy for `localhost` and the loopback addresses: a registry can still make syft send a GET to a port of its
+own pod, whose answer is not shown beyond its status.
+
 ## Fix prompts
 
 ### 19. Prompts for coding agents, built by the server

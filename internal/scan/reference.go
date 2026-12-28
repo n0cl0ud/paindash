@@ -36,11 +36,7 @@ func Digest(ref string) (digest string, ok bool) {
 // metadata): no cluster pulls from there what paindash could read too, and
 // whoever can write metrics chooses where syft connects.
 func Allowed(registries []string, ref string) bool {
-	name, _, _ := strings.Cut(ref, "@")
-	h, p, ok := strings.Cut(name, "/")
-	if !ok || !strings.ContainsAny(h, ".:") && !strings.EqualFold(h, "localhost") {
-		h, p = "docker.io", name
-	}
+	h, p := registryOf(ref)
 	if len(registries) == 0 {
 		return !local(h)
 	}
@@ -53,16 +49,26 @@ func Allowed(registries []string, ref string) bool {
 	return false
 }
 
+// registryOf cuts a reference: its registry, host or host:port, and the path of
+// the image there.
+func registryOf(ref string) (registry, path string) {
+	name, _, _ := strings.Cut(ref, "@")
+	h, p, ok := strings.Cut(name, "/")
+	if !ok || !strings.ContainsAny(h, ".:") && !strings.EqualFold(h, "localhost") {
+		return "docker.io", name
+	}
+	return h, p
+}
+
 // local tells whether a registry, host or host:port, is the pod or its link.
 func local(registry string) bool {
 	host := registry
 	if h, _, err := net.SplitHostPort(registry); err == nil {
 		host = h
 	}
-	host = strings.ToLower(strings.Trim(host, "[]"))
+	host = canonical(strings.Trim(host, "[]"))
 	a, err := netip.ParseAddr(host)
-	a = a.Unmap()
-	return host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && (a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified())
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && reachOf(a) == never
 }
 
 // ValidateRegistries refuses entries that could never match, such as a URL.

@@ -141,7 +141,8 @@
       "properties": {
         "pullSecret": {"type": "string"},
         "ecrRegistries": {"type": "array", "items": {"type": "string"}},
-        "allow": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        "allow": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "privateHosts": {"type": "array", "items": {"type": "string", "minLength": 1}}
       }
     },
     "scanner": {

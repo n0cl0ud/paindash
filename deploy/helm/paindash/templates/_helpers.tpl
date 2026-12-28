@@ -162,7 +162,7 @@ or an existing one. Empty without a policy.
 {{- end }}
 {{- end }}
 {{- if not (or .Values.database.url .Values.database.existingSecret $pgEnv .Values.envFrom) }}
-{{- fail "paindash needs PostgreSQL 14+ (none is bundled, demo mode included): set database.url, database.existingSecret, or PG* variables through extraEnv or envFrom" }}
+{{- fail "paindash needs PostgreSQL 15+ (none is bundled, demo mode included): set database.url, database.existingSecret, or PG* variables through extraEnv or envFrom" }}
 {{- end }}
 {{- if not (or .Values.prometheus.url $promEnv .Values.envFrom .Values.demo.enabled) }}
 {{- fail "set prometheus.url, or PAINDASH_PROMETHEUS_URL through extraEnv or envFrom: a Prometheus-compatible API with the kube-state-metrics series (or demo.enabled=true)" }}
@@ -219,7 +219,7 @@ or an existing one. Empty without a policy.
 {{- end }}
 {{- /* What a mere upgrade would break without a word. */}}
 {{- range .Values.extraEnv }}
-{{- if or (has .name (list "PAINDASH_SYFT" "PAINDASH_GRYPE" "PAINDASH_PULL_SECRET" "PAINDASH_ECR_REGISTRIES" "PAINDASH_GRYPE_DB_URL" "DOCKER_CONFIG")) (hasPrefix "SYFT_" .name) (hasPrefix "GRYPE_" .name) (hasPrefix "XDG_" .name) }}
+{{- if or (has .name (list "PAINDASH_SYFT" "PAINDASH_GRYPE" "PAINDASH_PULL_SECRET" "PAINDASH_ECR_REGISTRIES" "PAINDASH_REGISTRY_PRIVATE_HOSTS" "PAINDASH_GRYPE_DB_URL" "DOCKER_CONFIG")) (hasPrefix "SYFT_" .name) (hasPrefix "GRYPE_" .name) (hasPrefix "XDG_" .name) }}
 {{- fail (printf "extraEnv sets %s, a setting of syft and grype, which run in a pod of their own: move it to scanner.pod.extraEnv, or set scanner.pod.enabled=false to keep them beside paindash" .name) }}
 {{- end }}
 {{- /* Both pods need the same: only the values give it to both. */}}

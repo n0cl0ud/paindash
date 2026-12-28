@@ -46,6 +46,7 @@
   "PAINDASH_TOKEN_GROUPS_MAX_AGE" .Values.auth.tokenGroupsMaxAge
   "PAINDASH_ECR_REGISTRIES" (ternary "" (join "," .Values.registry.ecrRegistries) $scannerPod)
   "PAINDASH_REGISTRY_ALLOW" (join "," .Values.registry.allow)
+  "PAINDASH_REGISTRY_PRIVATE_HOSTS" (ternary "" (join "," .Values.registry.privateHosts) $scannerPod)
   "PAINDASH_SCAN_CONCURRENCY" .Values.scanner.concurrency
   "PAINDASH_GRYPE_DB_URL" (ternary "" .Values.scanner.grypeDbUrl $scannerPod)
   "PAINDASH_SCANNER_URL" (ternary (printf "https://%s.%s.svc:8443" (include "paindash.scannerName" .) .Release.Namespace) "" $scannerPod)

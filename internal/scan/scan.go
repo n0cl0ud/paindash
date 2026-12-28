@@ -38,9 +38,10 @@ type CLI struct {
 	Grype       string        // path to grype, default "grype"
 	SBOMTimeout time.Duration // pulling large images can be slow
 	Upstream    []Upstream    // packages to add to the built-in ones
-	// NoAWS keeps the AWS credentials of paindash away from the scanners: for
-	// when they open its database, and no image is pulled from ECR with them.
-	NoAWS bool
+	// PrivateHosts are the hosts, with wildcards and maybe a port, that syft may
+	// reach on a private address, besides the registry of the image: where it gets
+	// its tokens, or its layers. See ValidatePrivateHosts.
+	PrivateHosts []string
 	// Warn tells what a match goes on without: nobody when nil.
 	Warn func(msg string, args ...any)
 
@@ -57,14 +58,25 @@ func (c *CLI) SBOM(ctx context.Context, ref string) ([]byte, error) {
 	// registry: pulls straight from the registry, no container daemon needed.
 	// No -q: it also hides the error explaining a failed pull.
 	syft := or(c.Syft, "syft")
-	out, err := c.run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "-o", "syft-json")
+	registry, _ := registryOf(ref)
+	login, err := ecrLogin(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+	out, err := newEgress(ctx, registry, c.PrivateHosts)
+	if err != nil {
+		return nil, err
+	}
+	defer out.close()
+	env := slices.Concat(syftEnv(), login, out.env())
+	sbom, err := c.run(ctx, env, syft, "scan", "registry:"+ref, "-o", "syft-json")
 	// syft picks the variant of its own platform, and a cluster can mix amd64
 	// and arm64 nodes: an image built for the other one only has a variant for it.
 	var ce *cmdError
 	if errors.As(err, &ce) && otherPlatform != "" && strings.Contains(ce.stderr, "no child with platform") {
-		return c.run(ctx, syftEnv(), syft, "scan", "registry:"+ref, "--platform", otherPlatform, "-o", "syft-json")
+		sbom, err = c.run(ctx, env, syft, "scan", "registry:"+ref, "--platform", otherPlatform, "-o", "syft-json")
 	}
-	return out, err
+	return sbom, out.explain(err)
 }
 
 // syftEnv asks for the functions that Go binaries link, as grype does when it
@@ -118,15 +130,22 @@ func (c *CLI) Match(ctx context.Context, sbom []byte) (Result, error) {
 	if err == nil && len(advisories) > 0 {
 		err = c.advisorySymbols(asked, &res, advisories) // on its own time: the match is made
 	}
+	if err != nil {
+		return Result{}, err
+	}
 	res.Distro = distro
-	return res, err
+	return fromScanner(res) // the same checks, wherever grype runs
 }
 
 func (c *CLI) UpdateDB(ctx context.Context) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	grype := or(c.Grype, "grype")
-	if _, err := c.run(ctx, nil, grype, "db", "update"); err != nil {
+	var env []string
+	if strings.HasPrefix(os.Getenv("GRYPE_DB_UPDATE_URL"), "s3::") {
+		env = awsVars(os.Environ()) // a mirror in a private bucket
+	}
+	if _, err := c.run(ctx, env, grype, "db", "update"); err != nil {
 		return time.Time{}, err
 	}
 	out, err := c.run(ctx, nil, grype, "db", "status", "-o", "json")
@@ -153,22 +172,29 @@ var (
 		"TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", // paindash scan on Windows
 	}
 	scannerPrefixes = []string{"SYFT_", "GRYPE_", "SSL_CERT_", "XDG_"}
-	awsPrefix       = "AWS_" // the ECR credential helper
 )
 
 // scannerEnv keeps the variables of environ meant for the scanners. They parse
 // whatever the images contain: the rest of the environment, with the database
-// URL and the identity provider's and Prometheus credentials, stays out.
-func scannerEnv(environ []string, aws bool) []string {
-	prefixes := scannerPrefixes
-	if aws {
-		prefixes = append(slices.Clone(prefixes), awsPrefix)
-	}
+// URL and the identity provider's and Prometheus credentials, stays out. The AWS
+// ones are for the ECR credential helper, which parses no image (ecrLogin).
+func scannerEnv(environ []string) []string {
 	var out []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
 		name = strings.ToUpper(name) // http_proxy, or Path on Windows
-		if slices.Contains(scannerVars, name) || slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+		if slices.Contains(scannerVars, name) || slices.ContainsFunc(scannerPrefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// awsVars are the variables of environ that lead to the AWS credentials.
+func awsVars(environ []string) []string {
+	var out []string
+	for _, kv := range environ {
+		if strings.HasPrefix(strings.ToUpper(kv), "AWS_") {
 			out = append(out, kv)
 		}
 	}
@@ -177,7 +203,7 @@ func scannerEnv(environ []string, aws bool) []string {
 
 func (c *CLI) run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(scannerEnv(os.Environ(), !c.NoAWS), env...)
+	cmd.Env = append(scannerEnv(os.Environ()), env...)
 	var stderr lastBytes
 	stdout := capped{max: maxOutput}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -229,10 +255,16 @@ type cmdError struct {
 	stderr    string // redacted
 }
 
-// Error keeps the end of the output, where the cause is.
+// Error keeps the end of the output, where the cause is, without the pages that
+// syft was answered: every reader sees that error, and whoever names an image
+// has a say in who answers.
 func (e *cmdError) Error() string {
-	return fmt.Sprintf("%s %s: %v: %s", e.name, e.arg, e.err, tail(e.stderr, 600))
+	return fmt.Sprintf("%s %s: %v: %s", e.name, e.arg, e.err, tail(answered.ReplaceAllString(e.stderr, "$1"), 600))
 }
+
+// answered is the body of an HTTP answer that is not an error of a registry, up
+// to the end: it has the lines it wants (go-containerregistry, transport.Error).
+var answered = regexp.MustCompile(`(?s)(unexpected status code \d{3}[^:\n]{0,40}): .*`)
 
 func (e *cmdError) Unwrap() error { return e.err }
 

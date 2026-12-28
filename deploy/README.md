@@ -10,7 +10,7 @@ ServiceAccount token. Nothing runs beside your workloads.
 
 > [!TIP]
 > **At a glance**, you need: kube-state-metrics 2.6.0 or later scraped with `honor_labels: true`,
-> a Prometheus-compatible API holding its series, PostgreSQL 14 or later, pull credentials for your
+> a Prometheus-compatible API holding its series, PostgreSQL 15 or later, pull credentials for your
 > private registries, and one [authentication](#authentication) mode.
 
 **Contents:** [Prerequisites](#prerequisites) · [Install with Helm](#install-with-helm) ·
@@ -113,7 +113,7 @@ paindash runs under any UID.
 
 ### PostgreSQL
 
-PostgreSQL 14 or later, not bundled. paindash creates and migrates its own schema in a database it
+PostgreSQL 15 or later, not bundled. paindash creates and migrates its own schema in a database it
 owns:
 
 ```sql
@@ -123,6 +123,10 @@ CREATE DATABASE paindash OWNER paindash;
 ```
 
 The pool holds up to `database.maxConns` connections (default 4).
+
+Give the URL `sslmode=verify-full`, and `sslrootcert` for a private CA (a file of `extraVolumes`). With
+less, `sslmode=require` included, whoever answers in the place of the database is taken for it:
+paindash says so in its log when it starts, and starts.
 
 #### Without a password: IAM authentication on AWS
 
@@ -213,7 +217,31 @@ For Amazon ECR, list the registries in `registry.ecrRegistries` and give the pod
 IAM role allowed to pull (`ecr:GetAuthorizationToken`, `ecr:BatchGetImage`,
 `ecr:GetDownloadUrlForLayer`), e.g. IRSA through
 `scanner.pod.serviceAccount.annotations.eks\.amazonaws\.com/role-arn`: a role of its own, not the
-one that opens the database.
+one that opens the database. That role is for the ECR credential helper: syft only gets the login that
+it makes.
+
+#### Registries on a private network
+
+A registry says where to get a token and the layers, and syft follows. So that an image cannot send it
+to what only your network reaches, it connects to public addresses and, of the private ones, to:
+
+- the registry of the image, on its port;
+- the storage of Amazon ECR and Azure Container Registry behind their private endpoints;
+- the hosts of `registry.privateHosts`.
+
+A registry of yours that gets its tokens or keeps its layers on another private host needs the last
+one, or the scan fails and names that host:
+
+```yaml
+registry:
+  privateHosts:
+  - gitlab.example.com                 # the tokens of a GitLab registry on another host or port
+  - "s3.example.com:9000"              # the layers, in an S3 store of yours
+```
+
+The pod, its link (`169.254.0.0/16`) and the instance metadata are never reached. With `HTTPS_PROXY`, syft
+goes through your proxy (`http://` or `https://`, not SOCKS), after the same checks on the names that the
+pod can resolve.
 
 ### Scanners in a pod of their own
 
@@ -426,7 +454,7 @@ With a coding agent, [this prompt](install-prompt.md) goes through the steps bel
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.1@sha256:82928871070df530f4f319f88c691fb55d6213749d8f5e8040f1875f1592195b \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.9.2 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -442,7 +470,7 @@ Then install the chart published with each release:
 ```sh
 kubectl create namespace paindash
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.1 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.2 \
   -n paindash -f values.yaml
 ```
 
@@ -461,7 +489,7 @@ prometheus:
 envs: [prod, staging, dev]           # switch order; the first is scanned first
 promotion: [dev, staging, prod]      # order fixes travel through the envs
 database:
-  existingSecret: paindash-db        # key "url": postgres://paindash:...@host:5432/paindash?sslmode=require
+  existingSecret: paindash-db        # key "url": postgres://paindash:...@host:5432/paindash?sslmode=verify-full
 auth:
   pomerium:
     jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json
@@ -669,7 +697,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.9.1@sha256:82928871070df530f4f319f88c691fb55d6213749d8f5e8040f1875f1592195b hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.9.2 hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...
@@ -846,7 +874,7 @@ Known limits:
 ## Upgrades
 
 ```sh
-helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.1 \
+helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.9.2 \
   -n paindash -f values.yaml
 ```
 

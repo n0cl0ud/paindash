@@ -340,11 +340,16 @@ tokens, values named as secrets.
   `GRYPE_DB_CACHE_DIR`, on a persistent volume in the provided manifests.
 - syft and grype run with a **reduced environment** (`scannerEnv`): what they need to run and to
   reach registries, never the database URL or the credentials of paindash. They parse whatever the
-  images contain. The AWS variables of the pod are for the ECR credential helper: with
-  `PAINDASH_DATABASE_AUTH=aws-iam` they open the database too, and are only passed when
-  `PAINDASH_ECR_REGISTRIES` is set. All of this is what a scanner inherits, not what it can reach: it
+  images contain. The AWS variables of the pod are for the ECR credential helper, which paindash runs
+  itself (`ecrLogin`): syft gets the login of one registry. All of this is what a scanner inherits, not what it can reach: it
   runs as the same user, in the same container, unless the scanners have [a pod of their
   own](#scanners-in-a-pod-of-their-own).
+- syft reaches the registries through **a proxy of its own** (`scan/egress.go`), on the loopback, made for
+  one pull and closed with it. It checks each address when it connects, after the DNS: public, or
+  private and expected ([the rules](../deploy/README.md#registries-on-a-private-network)), never the pod, its
+  link or the instance metadata. The name of the registry keeps its first addresses during the pull. TLS is
+  between syft and the registry, and a proxy of the settings comes after this one. The body of an HTTP
+  error is left out of the error of a scan ([why](decisions.md#34-syft-goes-out-through-a-proxy-of-paindash)).
 - syft and grype are **built from source** in the Dockerfile, pinned to releases at least two weeks
   old, compiled with the project's Go toolchain and with dependency overrides (see
   [tools/README.md](../tools/README.md)). They are run as CLIs rather than imported as libraries:
@@ -622,6 +627,8 @@ erDiagram
         timestamptz expires_at
         timestamptz revoked_at
         text revoked_by
+        text author_subject "account, empty before 0.9.2"
+        text revoked_by_subject
         boolean expiry_notified
     }
     events {
@@ -689,7 +696,7 @@ matched by value, without a foreign key. Deleting an image cascades to its findi
 | `history` | headline numbers per environment over time |
 | `history_facts` | what those numbers are made of, as validity intervals, to recount any scope |
 | `secrets`, `revoked_sessions` | the key of the session cookies, unless it comes from a file; the sessions signed out, until their expiry |
-| `fix_claims` | who works on which fix task, and its pull request, until it expires: one row per place (workload and image) that the task was claimed for |
+| `fix_claims` | who works on which fix task, and its pull request, until it expires: one row per place (workload and image) that the task was claimed for. It belongs to an account (`claimed_subject`), whatever the name it shows |
 | `api_tokens` | hash, owner, role, scope and expiry of the API tokens; deleted when revoked, or a week after their expiry |
 | `principals` | the groups of each user as they were last read from the identity provider, and when: what their API tokens have (`oidc`, `pomerium`) |
 | `state` | `inventory_last_sync`, `vulndb_built_at`, `vulndb_checked_at`, `kev_loaded`, `initial_scan_done`, `match_rules_version`, `exposure_available`, `history_exception_markers_pruned` |
@@ -809,7 +816,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
   Kubernetes API access; the provided manifests do not even mount a ServiceAccount token.
 - **Metrics are an input.** Whoever can write to the metrics backend can add containers to the
   inventory. Their image references must be well-formed, and `PAINDASH_REGISTRY_ALLOW` limits the
-  registries that syft connects to with your credentials.
+  registries that syft connects to with your credentials. Where a registry then sends syft is checked at
+  each connection.
 - **Prometheus API credentials** (in the URL or a token file) are never logged; HTTP client errors
   print the URL without its password.
 - **Registry credentials** are used by syft to pull the running images. They are never logged, and
@@ -820,8 +828,8 @@ From [SECURITY.md](../SECURITY.md), and how the code enforces it:
 - **Database credentials.** A password in the URL, or with `aws-iam` a token per connection
   (`internal/dbauth`): signed locally with the credentials of the pod, for one endpoint, one user and 15
   minutes. The store refuses to send it without TLS, drops the fallback in clear of `sslmode=prefer`, takes
-  one host only, and warns when the certificate or its name is not verified. The scanners are then given
-  no AWS variable, unless they pull from ECR. In a pod of their own, they have another ServiceAccount: the
+  one host only, and warns when the certificate or its name is not verified, as with a password. syft and
+  grype are given no AWS variable. In a pod of their own, they have another ServiceAccount: the
   role of the database is not theirs, with IRSA or EKS Pod Identity.
 - **Writes** go to its own database only. Fix prompts are text; paindash runs nothing.
 - **Sensitive data.** The database and the UI list everything you run and its vulnerabilities:
