@@ -135,9 +135,9 @@ func (c *collector) refresh(ctx context.Context) error {
 	}
 	now := time.Now()
 	expiry := map[[5]string]time.Time{}
-	for _, e := range ds.Exceptions {
+	for _, e := range ds.Exceptions { // the active ones, as of when it was loaded
 		k := [5]string{e.VulnID, e.Package, e.Namespace, e.Workload, e.Container}
-		if e.RevokedAt == nil && e.ExpiresAt.After(now) && e.ExpiresAt.After(expiry[k]) {
+		if e.ExpiresAt.After(now) && e.ExpiresAt.After(expiry[k]) {
 			expiry[k] = e.ExpiresAt
 		}
 	}
