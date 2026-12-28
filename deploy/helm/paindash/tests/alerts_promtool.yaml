@@ -90,14 +90,14 @@ tests:
         summary: "The access policy of paindash cannot be read: the previous one stays in force"
         runbook_url: https://github.com/n0cl0ud/paindash/blob/main/docs/operations.md#the-access-policy-is-not-read
 - name: exceptions that expire
-  interval: 1h
+  interval: 5m
   input_series:
   # Everywhere, in 10 days; for a workload, in 9 days, and renewed after 4 days (the longest one counts, whichever pod
   # tells it); for a namespace, in 9 days.
-  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0001",package="zlib",namespace="",workload="",container="",instance="a"}', values: '864000x240'}
-  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0002",package="curl",namespace="shop",workload="web",container="",instance="a"}', values: '777600x96 8640000x140'}
-  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0003",package="bash",namespace="shop",workload="",container="",instance="a"}', values: '777600x215'}
-  - {series: 'paindash_stream_clients', values: '1x240'}
+  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0001",package="zlib",namespace="",workload="",container="",instance="a"}', values: '864000x2880'}
+  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0002",package="curl",namespace="shop",workload="web",container="",instance="a"}', values: '777600x1152 8640000x1700'}
+  - {series: 'paindash_exception_expiry_timestamp_seconds{vulnerability="CVE-2099-0003",package="bash",namespace="shop",workload="",container="",instance="a"}', values: '777600x2580'}
+  - {series: 'paindash_stream_clients', values: '1x2880'}
   alert_rule_test:
   - {eval_time: 47h, alertname: PaindashExceptionExpiring}
   - eval_time: 72h
