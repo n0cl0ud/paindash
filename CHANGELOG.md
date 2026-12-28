@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.9.2
+
+A security release: where a scan may go, whose claim it is, and who answers for the database.
+
+When upgrading from 0.9.1: back up the database first. It is migrated at startup, by adding three columns.
+Three things to check.
+
+- **PostgreSQL 15 or later.** PostgreSQL 14 reached its end of life in November 2026, and the driver no
+  longer supports it.
+- **A registry on a private address** that gets its tokens or keeps its layers on another private host, such as
+  GitLab or a Harbor with an S3 store: name that host in `registry.privateHosts`
+  (`PAINDASH_REGISTRY_PRIVATE_HOSTS`), or its images fail to scan. The error says which host. Nothing to do for
+  public registries, for a registry that does it all on one host and port, nor for the private endpoints of
+  Amazon ECR and Azure Container Registry. [Registries on a private
+  network](deploy/README.md#registries-on-a-private-network).
+- **A SOCKS proxy** for the registries is no longer supported: `http://` or `https://`.
+
+What is new:
+
+- **syft stays where the registries are.** A registry tells syft where to go for tokens and layers: it now
+  connects to public addresses, to the registry of the image and to the private hosts that you name, and never to
+  its own pod or to the instance metadata. The error of a scan no longer has what syft was answered.
+- **syft no longer gets the AWS credentials** of its pod: the ECR credential helper runs beside it.
+- **Claims and exceptions belong to an account**, not to the name that it shows: two people with the same name
+  no longer release the claims of each other, and an exception keeps the account of who recorded and revoked
+  it, in the database and the log.
+- **A warning at startup when the database is not verified**, with a password too: `sslmode=verify-full`
+  is what the documentation now shows.
+- **pgx 5.14.0**, with the fixes of GHSA-w722-7wvf-5whx, GHSA-xj8m-whmx-jxhc and GHSA-6h54-xp68-7vc5.
+- The answers of grype are checked the same way whether it runs beside paindash or in its own pod.
+
 ## 0.9.1
 
 Sign-in with any OpenID Connect provider, wherever it puts the groups.
