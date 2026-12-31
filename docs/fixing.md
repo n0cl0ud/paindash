@@ -157,7 +157,11 @@ left out.
 ### From a script
 
 `paindash-agent api` prints the JSON of a `GET` on [`/api/v1`](api.md#endpoints), whole, with the sign-in
-of the agent: a script on the same computer reads paindash without a token of its own.
+of the agent: a script on the same computer reads paindash without a token of its own. Since what a
+script prints often ends in front of a model, each text becomes one word: any character but letters,
+digits and `._/@+:~=-` is a `_`, 200 at most, and two keys of one object can so become the same. The prompt of a task, the links and the cursor of the next
+page stay as they are. `paindash-agent api --raw` prints the texts as paindash gives them, for what
+compares them to the letter (the paths of files, `package.version` when it lists several).
 
 ```sh
 paindash-agent api 'fix-tasks?env=prod&urgent=1' | jq -r '.items[] | "\(.id) \(.repo)"'
@@ -170,8 +174,9 @@ only goes there. So are parameters that are not ones (`q=100%`), which paindash 
 word. It only reads: a claim goes through the MCP tools or the API itself. An error of paindash is
 printed on the standard error, with a status other than 0.
 
-It is for scripts. A coding agent reads paindash through the MCP tools, which cut the answers and tell
-it to take them as data: the names in them come from images that nobody vetted.
+It is for scripts. A coding agent reads paindash through the MCP tools, which also cut the answers and
+tell it to take them as data: the names in them come from images that nobody vetted. Never give it what
+`--raw` prints.
 
 ### When it does not work
 
@@ -188,8 +193,10 @@ An agent that writes to repositories reads, through paindash, names that come fr
 
 - **The agent cannot hide anything.** No exception can be recorded with its token, whatever it is talked
   into. All it can write is who works on a task, and only if you allowed it.
-- **Texts from images are data.** They are reduced to a small set of characters in prompts, and to one
-  short line elsewhere; advisory descriptions are left out. Prompts and the MCP server tell the agent to
-  treat all of it as data.
+- **Texts from images are data.** They are reduced to a small set of characters in prompts and in what
+  `paindash-agent` answers; advisory descriptions are left out. Prompts and the MCP server tell the agent
+  to treat all of it as data.
+- **A package that a repository does not use is not added.** An image can declare what it does not have:
+  the prompts only let the agent change the version of what is already in the repository.
 - **That is a mitigation, not a guarantee.** Review the pull requests, protect the default branches, and
   give the agent no more rights than it needs to open them.

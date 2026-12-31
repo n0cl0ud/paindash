@@ -34,6 +34,7 @@ The Data section comes from image scanners (syft, grype) and vulnerability datab
 - Commit messages: one short, concise line in the imperative (e.g. `Bump golang.org/x/net to 0.36.0`). No Co-Authored-By or any other trailer.
 - PR title as concise as the commit. Body: a vulnerability → package → change table, what was verified, and the paindash link above.
 - Change only what these fixes need: no CI, workflow or scanner configuration edits, no ignore or exception files, no unrelated upgrades or refactoring.
+- Only change the version of what the repo already uses. A package of the Data section that is in none of its manifests, lockfiles and images is not to be added, not even as an override: leave it, and say so in the PR.
 - Only work in the repos the Task points to.
 - If something can't be fixed, say so in the PR and in your final summary instead of working around it.
 - Finish with the URLs of the pull requests.

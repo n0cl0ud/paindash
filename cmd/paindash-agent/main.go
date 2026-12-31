@@ -2,7 +2,8 @@
 //
 //	paindash-agent login <url>   allow this computer to read paindash, in the browser
 //	paindash-agent mcp           serve the tasks over MCP, on stdin and stdout
-//	paindash-agent api <path>    print the JSON of a GET on /api/v1, for scripts
+//	paindash-agent api <path>    print the JSON of a GET on /api/v1, for scripts,
+//	                             its texts reduced to words unless --raw comes first
 //	paindash-agent version
 package main
 
@@ -43,8 +44,8 @@ func run(ctx context.Context, args []string) error {
 		return agent.Login(ctx, args[1], os.Stderr, agent.OpenBrowser)
 	case len(args) == 1 && args[0] == "mcp":
 		return agent.NewServer(version).Run(ctx, &mcp.StdioTransport{})
-	case len(args) == 2 && args[0] == "api":
-		err := agent.API(ctx, args[1], os.Stdout)
+	case len(args) == 2 && args[0] == "api", len(args) == 3 && args[0] == "api" && args[1] == "--raw":
+		err := agent.API(ctx, args[len(args)-1], len(args) == 3, os.Stdout)
 		if errors.Is(err, context.Canceled) {
 			return errors.New("interrupted") // not in silence: a script would take nothing for an answer
 		}
@@ -53,5 +54,5 @@ func run(ctx context.Context, args []string) error {
 		fmt.Println(version)
 		return nil
 	}
-	return errors.New("usage: paindash-agent login <url> | mcp | api <path> | version")
+	return errors.New("usage: paindash-agent login <url> | mcp | api [--raw] <path> | version")
 }

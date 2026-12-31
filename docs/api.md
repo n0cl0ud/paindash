@@ -30,8 +30,8 @@ curl -H "Authorization: Bearer $PAINDASH_TOKEN" https://paindash.example.com/api
 ```
 
 On a computer where [`paindash-agent`](fixing.md#paindash-agent) is signed in, a script needs no token
-of its own: `paindash-agent api 'summary?env=prod'` prints the same answer
-([from a script](fixing.md#from-a-script)).
+of its own: `paindash-agent api 'summary?env=prod'` prints the same answer, its texts
+made fit for a model unless `--raw` ([from a script](fixing.md#from-a-script)).
 
 Make one in the UI, under **API tokens**: a name, a lifetime of 90 days at most, what it does and, if
 you want, what it is limited to. It is shown once; paindash only keeps its SHA-256 hash. Each user has
