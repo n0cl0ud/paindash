@@ -2,37 +2,70 @@
 
 ## Unreleased
 
-- **The exposure comes from any router.** Without anything to configure: NodePort Services, external IPs and
-  the Routes of OpenShift, besides Ingresses and LoadBalancer Services. With one file given to
-  kube-state-metrics, [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data): the Gateway API
-  (tried with Envoy Gateway, HAProxy, Istio, NGINX Gateway Fabric and Traefik), Traefik, Istio, Contour,
-  NGINX, HAProxy, Kong, APISIX, Emissary, Skipper, AWS target groups and Knative.
-  [Any other](deploy/README.md#another-router) can be described in a few lines.
-- **More workloads can show as exposed after the upgrade**: those behind a NodePort Service are internal, or
-  internet-facing when a node has a public address. The new `exposure.nodePorts` (`PAINDASH_NODE_PORTS`) says
-  it otherwise, and `none` leaves them out, as before.
-- **`exposure.gatewayClasses`** (`PAINDASH_GATEWAY_CLASSES`) tells who reaches the Gateways that have no
-  address, and `exposure.ingressClasses` takes the gateways of Istio and the routers of OpenShift too.
-- **If you use Traefik IngressRoutes, take the new file in place of your configuration**, which still works:
-  it gives all the Services of a route, and two routes to the same Service no longer make Prometheus drop a
-  duplicate at each scrape, which could fire `PrometheusDuplicateTimestamps`.
-- **`/api/v1/findings` has pages**: `next` in the answer, `after=` in the request, and nothing skipped nor
-  told twice when the list changes between two of them ([pages](docs/api.md#pages)). Findings of the same
-  vulnerability and urgency now always come in the same order.
-- **`paindash-agent api` makes one word of each text** that it prints, as the MCP tools do: what an image
-  calls a file or a package no longer reads as a sentence to the model that a script feeds. **If a script
-  compares these texts to the letter, add `--raw`.** The prompt of a task, the links and the cursors stay as
-  they are.
-- **The prompts add no dependency**: an agent only changes the version of what the repository already uses,
-  and tells in the pull request what it did not find there.
-- **Nobody takes the place of the others**: a user has 50 live streams and one search of a package at once,
-  and the API tokens that are none wait for each other, so many for each address (429), never in front of the
-  others. `auth.trustedProxies` names their client in every mode.
-- The image is built, scanned and signed by three jobs, and the chart and the agent are signed by another than
-  the one that builds them: what builds or scans can no longer sign. A new version of a dependency waits a
-  week before its pull request, security fixes excepted.
-- syft 1.58.0 and grype 0.124.0: the `.deb` reader with a known vulnerability, which image scans never ran, is
-  gone.
+Exposure is now read from any ingress controller or gateway, the findings API is paginated, and release
+artifacts are signed separately from the jobs that build them.
+
+### Highlights
+
+- **Exposure from any router:** Gateway API, Traefik, Istio, Contour, NGINX, HAProxy, Kong, APISIX, Emissary,
+  Skipper, AWS target groups, Knative and OpenShift, plus NodePort Services and external IPs.
+- **Paginated findings API:** cursor-based pages on `/api/v1/findings`, stable while the data changes.
+- **Hardened release pipeline:** build, scan and signature run in separate jobs with separate permissions.
+
+### Before you upgrade
+
+- **Database:** no migration.
+- **NodePort Services now count in the exposure.** Their workloads show as internal, or as internet-facing when
+  a node has a public address. Set `exposure.nodePorts` to override it, or to `none` to keep the previous
+  behavior.
+- **Traefik IngressRoutes:** replace your kube-state-metrics configuration with
+  [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data). The previous one still works, but only
+  exports the first Service of each route.
+- **Scripts based on `paindash-agent api`:** add `--raw` if they compare package or file names literally.
+
+### Added
+
+- **Exposure:** NodePort Services, external IPs and OpenShift Routes are read without any configuration.
+- **Exposure:** a single kube-state-metrics configuration,
+  [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data), covers the routes of the Gateway API,
+  Traefik, Istio, Contour, NGINX, HAProxy, Kong, APISIX, Emissary, Skipper, the AWS Load Balancer Controller and
+  Knative. The Gateway API was tested with Envoy Gateway, HAProxy, Istio, NGINX Gateway Fabric and Traefik.
+- **Exposure:** a [documented format](deploy/README.md#another-router) to describe any other router, without a
+  change in paindash.
+- **Settings:** `exposure.gatewayClasses` (`PAINDASH_GATEWAY_CLASSES`) classifies the Gateways that have no
+  address, and `exposure.nodePorts` (`PAINDASH_NODE_PORTS`) the NodePort Services.
+- **API:** [pagination](docs/api.md#pages) of `/api/v1/findings`, with `next` in the response and `after=` in the
+  request.
+
+### Changed
+
+- **Settings:** `exposure.ingressClasses` also accepts Istio gateways and OpenShift routers.
+- **Settings:** `auth.trustedProxies` identifies clients in every authentication mode.
+- **API:** findings of the same vulnerability and urgency are always returned in the same order.
+- **Fix prompts:** coding agents only change the version of dependencies that the repository already uses, and
+  report in the pull request those that they did not find.
+
+### Fixed
+
+- **Exposure:** Services that receive mirrored requests, and every Service of a Traefik route beyond the first,
+  are no longer reported as not exposed.
+- **Monitoring:** two Traefik routes to the same Service no longer produce duplicate series, which could fire
+  `PrometheusDuplicateTimestamps`.
+
+### Security
+
+- **Resource limits per caller:** 50 live streams and one package search at a time for each user. Requests with
+  an invalid API token are limited by address (429) and no longer delay valid ones.
+- **Prompt injection:** `paindash-agent api` prints the text that comes from images (package and file names) as
+  single words, as the MCP tools do, so that it no longer reads as a sentence to a model. `--raw` restores the
+  original text.
+- **Supply chain:** the jobs that build and scan the image, the chart and the agent can no longer sign them. New
+  versions of dependencies wait a week before they are proposed, security fixes excepted.
+
+### Dependencies
+
+- syft 1.58.0 and grype 0.124.0. They no longer include a `.deb` reader with a known vulnerability, which image
+  scans never used.
 
 ## 0.10.0
 

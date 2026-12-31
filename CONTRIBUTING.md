@@ -51,10 +51,12 @@ release has a set of them that is worth an upgrade. Bumps of dependencies go out
 not wait is a fix of a vulnerability in paindash or in its image, and of something that broke.
 
 1. `contribs/set-version 1.2.3`, then in `CHANGELOG.md` rename "Unreleased" to the version and
-   introduce it in a sentence. Merge it as "Bump the version to 1.2.3".
+   check that it reads as the notes of a release: a summary of a sentence or two, "Highlights", "Before you
+   upgrade", then one category for each change (Added, Changed, Deprecated, Removed, Fixed, Security,
+   Dependencies). Merge it as "Bump the version to 1.2.3".
 2. `git tag -a v1.2.3 -m "paindash 1.2.3" && git push origin v1.2.3`.
 3. When the build is green, read the draft release (its notes come from `CHANGELOG.md`, see
-   `contribs/release-notes`), say what the upgrade changes, [verify](SECURITY.md#verifying-a-release)
+   `contribs/release-notes`), [verify](SECURITY.md#verifying-a-release)
    the signatures, and publish it.
 4. `contribs/set-version 1.2.3 sha256:...` with the digest of the notes, so that the manifests and
    the commands of the documentation name the image by digest. Merge it as "Pin the 1.2.3 image by

@@ -345,5 +345,5 @@ jobs:
       run: |
         contribs/release-notes "${VERSION}" "${IMAGE}@${DIGEST}" > notes.md
         gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
-          --title "paindash ${VERSION}" --notes-file notes.md dist/*
+          --title "paindash v${VERSION}" --notes-file notes.md dist/*
       timeout-minutes: 2

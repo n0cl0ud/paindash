@@ -5,9 +5,9 @@ set -euo pipefail
 # =============================================================================
 # contribs/release-notes <version> <image@sha256:digest>
 # =============================================================================
-# Prints the notes of a release, in Markdown: its section of CHANGELOG.md (the
-# first paragraph first, the rest last) and, in between, the image by digest
-# and how to verify it, install it and upgrade.
+# Prints the notes of a release, in Markdown, from its section of CHANGELOG.md:
+# what comes before "### Added" (the summary, the highlights, what to do before
+# the upgrade), how to install and verify it, then the changes by category.
 # =============================================================================
 
 if [[ $# -ne 2 || ! $2 =~ ^[^/@]+/[^/@]+/[^@]+@sha256:[0-9a-f]{64}$ ]]; then
@@ -26,6 +26,7 @@ section=$(awk -v version="${version}" '
   /^## / { if (on) exit; on = ($2 == version); next }
   !on { next }
   /^$/ { flush(); print ""; next }
+  /^#/ { flush(); print; next }
   /^- / { flush(); line = $0; next }
   { sub(/^ +/, ""); line = (line == "" ? $0 : line " " $0) }
   END { flush() }' CHANGELOG.md)
@@ -35,27 +36,18 @@ if [[ -z ${section//[[:space:]]/} ]]; then
 fi
 # Links to files of the repository only work from the repository.
 section=$(sed -E "s#\]\(([A-Za-z0-9_./-]+\.md)#](${repo}/blob/v${version}/\1#g" <<< "${section}" | sed '/./,$!d')
-intro=$(sed '/^$/,$d' <<< "${section}")
-changes=$(sed '1,/^$/d' <<< "${section}")
+# The categories are the ones of keepachangelog.com, and the dependencies.
+categories='^### (Added|Changed|Deprecated|Removed|Fixed|Security|Dependencies)$'
+if ! grep -qE "${categories}" <<< "${section}"; then
+  echo "✗ The section ${version} of CHANGELOG.md has no category (### Added, ### Fixed...)" >&2
+  exit 1
+fi
+summary=$(awk -v categories="${categories}" '$0 ~ categories { exit } { print }' <<< "${section}" | sed 's/^### /## /')
+changes=$(awk -v categories="${categories}" '$0 ~ categories { on = 1 } on' <<< "${section}")
+previous=$(awk -v version="${version}" 'on && /^## [0-9]/ { print $2; exit } /^## / { on = on || $2 == version }' CHANGELOG.md)
 
 cat << NOTES
-${intro}
-
-## Container image
-
-One multi-platform image for **linux/amd64** and **linux/arm64**, with build provenance and an SBOM attached. \`latest\` points to it too. By digest:
-
-\`\`\`
-${image}:${version}@${digest}
-\`\`\`
-
-Each platform was scanned before the image was tagged, and the workflow that built it signed it. To verify it with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
-
-\`\`\`sh
-cosign verify ${image}@${digest} \\
-  --certificate-identity=${repo}/.github/workflows/docker.yml@refs/tags/v${version} \\
-  --certificate-oidc-issuer=https://token.actions.githubusercontent.com
-\`\`\`
+${summary}
 
 ## Install or upgrade
 
@@ -63,15 +55,43 @@ cosign verify ${image}@${digest} \\
 helm upgrade --install paindash oci://ghcr.io/${owner}/charts/paindash --version ${version} -n paindash -f values.yaml
 \`\`\`
 
-This chart, and the chart and plain manifests attached below, pull the image by its digest. There are no down migrations: back up the database before upgrading.
+> [!IMPORTANT]
+> Back up the database before upgrading: there are no down migrations.
 
-## Agent
+[Quick start](${repo}#try-it-in-one-command) · [Install on Kubernetes](${repo}/blob/v${version}/deploy/README.md) · [Configuration reference](${repo}/blob/v${version}/docs/configuration.md)
 
-\`paindash-agent\`, attached below, gives the fix tasks to coding agents: [how to install and verify it](${repo}/blob/v${version}/docs/fixing.md#install).
+## Artifacts
 
-[Try it in one command](${repo}#try-it-in-one-command) · [Install on Kubernetes](${repo}/blob/v${version}/deploy/README.md) · [Configuration reference](${repo}/blob/v${version}/docs/configuration.md)
+| Artifact | Reference |
+|---|---|
+| Container image | \`${image}:${version}@${digest}\` |
+| Platforms | \`linux/amd64\`, \`linux/arm64\` |
+| Helm chart | \`oci://ghcr.io/${owner}/charts/paindash\`, version \`${version}\`, also attached as \`paindash-${version}.tgz\` |
+| Plain manifests | \`paindash-${version}.yaml\`, attached |
+| \`paindash-agent\` | binaries for Linux, macOS and Windows, attached: [installation](${repo}/blob/v${version}/docs/fixing.md#install) |
+
+The chart and the manifests pull the image by digest. The image carries its build provenance and an SBOM, and each platform is scanned before it is tagged.
+
+<details>
+<summary>Verify the signature</summary>
+
+With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+\`\`\`sh
+cosign verify ${image}@${digest} \\
+  --certificate-identity=${repo}/.github/workflows/docker.yml@refs/tags/v${version} \\
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+\`\`\`
+
+The chart and the agent are signed too: [verifying a release](${repo}/blob/v${version}/SECURITY.md#verifying-a-release).
+
+</details>
 
 ## Changes
 
 ${changes}
 NOTES
+if [[ -n ${previous} ]]; then
+  printf '\n**Full changelog:** [v%s...v%s](%s/compare/v%s...v%s)\n' \
+    "${previous}" "${version}" "${repo}" "${previous}" "${version}"
+fi
