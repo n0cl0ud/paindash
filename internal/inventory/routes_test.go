@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"regexp"
 	"slices"
@@ -170,6 +171,14 @@ func TestRouters(t *testing.T) {
 			t.Fatal(err)
 		}
 		object["metadata"].(map[string]any)["uid"] = "6f1c" // from the API server
+		if object["apiVersion"] == "networking.k8s.io/v1" { // from the default series
+			name := fmt.Sprint(at(object, []string{"metadata", "name"}))
+			g.add("kube_ingress_info", lbl("namespace", "app", "ingress", name, "ingressclass", fmt.Sprint(at(object, []string{"spec", "ingressClassName"}))))
+			for _, p := range at(object, []string{"spec", "rules", "0", "http", "paths"}).([]any) {
+				g.add("kube_ingress_path", lbl("namespace", "app", "ingress", name, "service_name", fmt.Sprint(at(p, []string{"backend", "service", "name"}))))
+			}
+			continue
+		}
 		count := map[string]int{}
 		if export(resources, object, func(metric string, labels map[string]string) {
 			key, _ := json.Marshal(labels)
@@ -186,12 +195,13 @@ func TestRouters(t *testing.T) {
 			t.Errorf("no %s in testdata/routers.yaml", k.Kind)
 		}
 	}
-	// From the default series: an Ingress, and the Services of the gateways of Knative.
-	g.add("kube_ingress_info", lbl("namespace", "app", "ingress", "hello", "ingressclass", "alb-internal"))
-	g.add("kube_ingress_path", lbl("namespace", "app", "ingress", "hello", "service_name", "aws-ingress-internal"))
+	// From the default series: the Services of the gateways of Knative, and those that have a known address.
 	g.add("kube_service_status_load_balancer_ingress", lbl("namespace", "far", "service", "edge", "ip", "203.0.113.9"))
 	g.add("kube_service_status_load_balancer_ingress", lbl("namespace", "far", "service", "edge-private", "ip", "10.20.0.9"))
 	g.add("kube_service_info", lbl("namespace", "app", "service", "any", "cluster_ip", "10.43.0.1"))
+	g.add("kube_service_info", lbl("namespace", "app", "service", "ip-backend-internal", "cluster_ip", "10.43.0.11"))
+	g.add("kube_service_info", lbl("namespace", "app", "service", "ip-mapping-internet", "cluster_ip", "10.43.0.12"))
+	g.add("kube_service_status_load_balancer_ingress", lbl("namespace", "app", "service", "aws-service-internal", "ip", "10.20.0.10"))
 
 	want := map[string]string{}
 	for _, m := range regexp.MustCompile(`[a-z0-9-]+-(internet|internal|none)\b`).FindAllStringSubmatch(string(b), -1) {
@@ -244,6 +254,7 @@ func TestExposureConfiguration(t *testing.T) {
 			allowed[g] = slices.Equal(r.Verbs, []string{"list", "watch"})
 		}
 	}
+	onePath := regexp.MustCompile(`^more_path_(\d+)_info$`)
 	numbered := regexp.MustCompile(`^(.+?)_(\d+)(_\d+)?_info$`)
 	for _, r := range resources {
 		k := r.GroupVersionKind
@@ -252,8 +263,8 @@ func TestExposureConfiguration(t *testing.T) {
 		}
 		last := map[string]int{}
 		for _, m := range r.Metrics { // else kube-state-metrics logs a line for each, but this one has its name since 0.1
-			if !strings.HasSuffix(m.Name, "_info") && m.Name != "entrypoint" {
-				t.Errorf("%s: %s does not end with _info", k.Kind, m.Name)
+			if name := r.MetricNamePrefix + "_" + m.Name; m.Name != "entrypoint" && (!strings.HasSuffix(name, "_info") || strings.HasSuffix(name, "_info_info")) {
+				t.Errorf("%s: %s does not end with _info, once", k.Kind, name)
 			}
 		}
 		for _, m := range r.Metrics {
@@ -271,6 +282,12 @@ func TestExposureConfiguration(t *testing.T) {
 			t.Errorf("%s: rules up to %d, want 15", k.Kind, last["rule"])
 		}
 		for _, m := range r.Metrics { // what tells of one too many is right after the last one
+			if p := onePath.FindStringSubmatch(m.Name); p != nil {
+				if path := m.Each.Info.Path; !slices.Equal(path, []string{"spec", "rules", p[1], "http", "paths", "2", "splits"}) {
+					t.Errorf("%s: %s has the path %v", k.Kind, m.Name, path)
+				}
+				continue
+			}
 			if what, ok := strings.CutPrefix(strings.TrimSuffix(m.Name, "_info"), "more_"); ok && !slices.Contains(m.Each.Info.Path, strconv.Itoa(last["to_"+what]+1)) {
 				t.Errorf("%s: %s has the path %v, after number %d", k.Kind, m.Name, m.Each.Info.Path, last["to_"+what])
 			}
@@ -319,31 +336,44 @@ func TestDefaultSeries(t *testing.T) {
 	g.add("kube_service_spec_external_ip", lbl("namespace", "app", "service", "external-ip-private", "external_ip", "10.20.0.4"))
 	g.app("node-port")
 	g.add("kube_service_spec_type", lbl("namespace", "app", "service", "node-port", "type", "NodePort"))
+	g.app("pending")
+	g.add("kube_service_spec_type", lbl("namespace", "app", "service", "pending", "type", "LoadBalancer"))
+	g.app("balanced")
+	g.add("kube_service_spec_type", lbl("namespace", "app", "service", "balanced", "type", "LoadBalancer"))
+	g.add("kube_service_status_load_balancer_ingress", lbl("namespace", "app", "service", "balanced", "ip", "10.20.0.5"))
+	g.app("alias")
+	g.app("aliased")
+	g.add("kube_service_info", lbl("namespace", "app", "service", "alias", "cluster_ip", "", "external_name", "aliased.app.svc.cluster.local"))
+	g.add("kube_ingress_info", lbl("namespace", "app", "ingress", "alias", "ingressclass", "internal"))
+	g.add("kube_ingress_path", lbl("namespace", "app", "ingress", "alias", "service_name", "alias"))
 	g.app("cluster-ip")
 	g.add("kube_service_spec_type", lbl("namespace", "app", "service", "cluster-ip", "type", "ClusterIP"))
 	private := []map[string]string{lbl("node", "a", "type", "InternalIP", "address", "10.0.0.1"), lbl("node", "a", "type", "Hostname", "address", "a")}
 	public := append(slices.Clone(private), lbl("node", "b", "type", "ExternalIP", "address", "203.0.113.5"))
 	for _, tc := range []struct {
 		name, setting string
-		nodes, pods   []map[string]string
+		nodes         []map[string]string
 		want          string
+		balanced      string // a load balancer with a private address
 	}{
-		{"private nodes", "", private, nil, model.ExposureInternal},
-		{"a public node", "", public, nil, model.ExposureInternet},
-		{"from the pods", "", nil, []map[string]string{lbl("namespace", "app", "pod", "x", "host_ip", "10.0.0.1")}, model.ExposureInternal},
-		{"nothing known", "", nil, nil, model.ExposureInternet},
-		{"behind a firewall", model.ExposureInternal, public, nil, model.ExposureInternal},
-		{"behind a load balancer", model.ExposureInternet, private, nil, model.ExposureInternet},
-		{"left out", model.ExposureNone, public, nil, model.ExposureNone},
+		{"private nodes", "", private, model.ExposureInternal, model.ExposureInternal},
+		{"a public node", "", public, model.ExposureInternet, model.ExposureInternal},
+		{"nothing known of the nodes", "", nil, model.ExposureInternet, model.ExposureInternal},
+		{"behind a firewall", model.ExposureInternal, public, model.ExposureInternal, model.ExposureInternal},
+		{"behind a load balancer", model.ExposureInternet, private, model.ExposureInternet, model.ExposureInternet},
+		{"left out", model.ExposureNone, public, model.ExposureNone, model.ExposureInternal},
 	} {
-		g["kube_node_status_addresses"], g["kube_pod_info"] = tc.nodes, tc.pods
+		g["kube_node_status_addresses"] = tc.nodes
+		// The address of a node in its cluster does not tell that it has no other.
+		g["kube_pod_info"] = []map[string]string{lbl("namespace", "app", "pod", "x", "host_ip", "10.0.0.1")}
 		srv := fakePrometheus(t, g)
 		got := exposures(t, &Prometheus{URL: srv.URL, NodePorts: tc.setting})
 		srv.Close()
 		for app, want := range map[string]string{
 			"route": model.ExposureInternet, "route-internal": model.ExposureInternal, "route-pending": model.ExposureInternet,
 			"external-ip": model.ExposureInternet, "external-ip-private": model.ExposureInternal,
-			"node-port": tc.want, "cluster-ip": model.ExposureNone,
+			"node-port": tc.want, "pending": tc.want, "balanced": tc.balanced, "cluster-ip": model.ExposureNone,
+			"aliased": model.ExposureInternal,
 		} {
 			if got["app/"+app+"-1"] != want {
 				t.Errorf("%s, %s: exposure %q, want %q", tc.name, app, got["app/"+app+"-1"], want)
@@ -352,18 +382,87 @@ func TestDefaultSeries(t *testing.T) {
 	}
 }
 
-// Without the ports of the nodes, a cluster where nothing else is reached from
-// outside does not tell who reaches its workloads.
+// NodePort Services alone do not tell that the routes of the cluster are read,
+// unless someone said what they are for.
 func TestNodePortsAlone(t *testing.T) {
 	g := gatewayCluster{}
 	g.app("node-port")
 	g.add("kube_service_spec_type", lbl("namespace", "app", "service", "node-port", "type", "NodePort"))
 	srv := fakePrometheus(t, g)
 	defer srv.Close()
-	for setting, want := range map[string]bool{"": true, model.ExposureInternal: true, model.ExposureNone: false} {
+	for setting, want := range map[string]bool{"": false, model.ExposureInternal: true, model.ExposureNone: false} {
 		p := &Prometheus{URL: srv.URL, NodePorts: setting}
 		if exposures(t, p); p.ExposureAvailable() != want {
 			t.Errorf("%q: exposure available %v, want %v", setting, p.ExposureAvailable(), want)
+		}
+	}
+}
+
+// What a route names outside of the format of its router: an IP, or a name that
+// only looks like the one of a Service.
+func TestAddresses(t *testing.T) {
+	for name, want := range map[string]string{
+		"10.43.0.1": "10.43.0.1", "10.43.0.1:80": "10.43.0.1", "http://10.43.0.1:80/x": "10.43.0.1", "http://[fd00::1]:80": "fd00::1",
+		"[fd00::1]": "fd00::1", "fd00::1": "fd00::1", "shop": "", "": "", "None": "", "shop:80": "",
+	} {
+		if got := hostIP(name); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]bool{
+		"edge.far.svc": true, "edge.far.svc.cluster.local": true, "Edge.far.svc.cluster.local.": true,
+		"edge.far.svc.example.com": false, "edge.far.svc.cluster.local.example.com": false, "edge.far": false, "x.edge.far.svc": false,
+	} {
+		if got := insideHostRe.MatchString(name); got != want {
+			t.Errorf("%q: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The last rule that the configuration exports for each router is read; one more
+// is read too, and tells that others can follow.
+func TestTooManyRules(t *testing.T) {
+	resources, _ := readConfiguration(t)
+	const istio, knative = "networking.istio.io/v1", "networking.internal.knative.dev/v1alpha1"
+	for name, tc := range map[string]struct {
+		version, kind, spec string // RULES in it
+		rule                string
+		most                int
+	}{
+		"IngressRoute":    {"traefik.io/v1alpha1", "IngressRoute", "{entryPoints: [web], routes: RULES}", "{services: [{name: shop}]}", 32},
+		"IngressRouteTCP": {"traefik.io/v1alpha1", "IngressRouteTCP", "{routes: RULES}", "{services: [{name: shop}]}", 8},
+		"IngressRouteUDP": {"traefik.io/v1alpha1", "IngressRouteUDP", "{routes: RULES}", "{services: [{name: shop}]}", 8},
+		"Istio, route":    {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{route: [{destination: {host: shop}}]}", 32},
+		"Istio, mirror":   {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{mirror: {host: shop}}", 16},
+		"Istio, mirrors":  {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{mirrors: [{destination: {host: shop}}]}", 16},
+		"Istio, TLS":      {istio, "VirtualService", "{gateways: [a/b], tls: RULES}", "{route: [{destination: {host: shop}}]}", 8},
+		"Istio, TCP":      {istio, "VirtualService", "{gateways: [a/b], tcp: RULES}", "{route: [{destination: {host: shop}}]}", 8},
+		"Contour":         {"projectcontour.io/v1", "HTTPProxy", "{virtualhost: {fqdn: a}, routes: RULES}", "{services: [{name: shop}]}", 32},
+		"HAProxy":         {"ingress.v3.haproxy.org/v3", "TCP", "RULES", "{services: [{name: shop}]}", 8},
+		"APISIX":          {"apisix.apache.org/v2", "ApisixRoute", "{http: RULES}", "{backends: [{serviceName: shop}]}", 32},
+		"Knative, rule":   {knative, "Ingress", "{rules: RULES}", "{visibility: ExternalIP, http: {paths: [{splits: [{serviceName: shop}]}]}}", 12},
+		"Knative, path":   {knative, "Ingress", "{rules: [{visibility: ExternalIP, http: {paths: RULES}}]}", "{splits: [{serviceName: shop}]}", 2},
+	} {
+		for n := tc.most; n <= tc.most+1; n++ {
+			rules := "[" + strings.Repeat("{}, ", n-1) + tc.rule + "]"
+			var object map[string]any
+			if err := yaml.Unmarshal([]byte("metadata: {name: many, namespace: app, uid: 6f1c}\nspec: "+strings.Replace(tc.spec, "RULES", rules, 1)), &object); err != nil {
+				t.Fatal(name, err)
+			}
+			object["apiVersion"], object["kind"] = tc.version, tc.kind
+			g := gatewayCluster{}
+			g.app("shop")
+			export(resources, object, func(metric string, labels map[string]string) { g.add(metric, lblOf(labels)) })
+			srv := fakePrometheus(t, g)
+			var log strings.Builder
+			got := exposures(t, &Prometheus{URL: srv.URL, Log: slog.New(slog.NewTextHandler(&log, nil))})["app/shop-1"]
+			srv.Close()
+			if got != model.ExposureInternet {
+				t.Errorf("%s: exposure %q behind rule %d", name, got, n)
+			}
+			if told := strings.Contains(log.String(), "a route has more rules"); told != (n > tc.most) {
+				t.Errorf("%s: told that there are more: %v, with %d rules", name, told, n)
+			}
 		}
 	}
 }

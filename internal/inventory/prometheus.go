@@ -181,16 +181,16 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 			return nil, fmt.Errorf("%s: %w", metric, err)
 		}
 	}
-	inside, err := t.insideAddresses(ctx, sel, pods)
+	r, made := newRoutes(), makers{}
+	inside, err := t.insideAddresses(ctx, sel, r, pods) // first: a route can have the IP of a Service
 	if err != nil {
 		return nil, err
 	}
-	r := newRoutes()
-	open, err := t.openServices(ctx, sel, r, pods) // first: a Gateway can have the name of one as address
+	open, err := t.openServices(ctx, sel, r, made) // then: a Gateway can have the name of one as address
 	if err != nil {
 		return nil, err
 	}
-	gateways, err := t.gatewayRoutes(ctx, sel, r, inside)
+	gateways, err := t.gatewayRoutes(ctx, sel, r, inside, made)
 	if err != nil {
 		return nil, err
 	}
@@ -199,10 +199,6 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 		return nil, err
 	}
 	openShift, err := t.openShiftRoutes(ctx, sel, r)
-	if err != nil {
-		return nil, err
-	}
-	custom, owned, err := t.customRoutes(ctx, sel, r, inside)
 	if err != nil {
 		return nil, err
 	}
@@ -215,20 +211,12 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 			r.enter(k, t.ingressClassExposure(""))
 		}
 		r.lead(k, "", "", p["service_name"])
+		made.add(k.name, r.leads[k]...)
+		made.add(anyIngress, r.leads[k]...)
 	}
-	r.spread()
-	// What something else made (a load balancer for an Ingress) is counted
-	// through that one, unless nothing tells: anybody can write that label.
-	made := map[objKey]string{}
-	for k, lvl := range owned {
-		for _, to := range r.leads[k] {
-			if model.ExposureRank(r.level[to]) == 0 {
-				made[to] = model.WiderExposure(made[to], lvl)
-			}
-		}
-	}
-	for k, lvl := range made {
-		r.enter(k, lvl)
+	custom, err := t.customRoutes(ctx, sel, r, inside, made) // last: one can be made for any of these
+	if err != nil {
+		return nil, err
 	}
 	r.spread()
 

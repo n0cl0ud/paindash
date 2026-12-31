@@ -18,7 +18,7 @@ const traefikMetrics = "kube_traefik_"
 
 // gatewayRoutes adds the routes of the Gateway API, with the exposure of their
 // Gateways. It returns what attaches them to these.
-func (t *Prometheus) gatewayRoutes(ctx context.Context, sel string, r *routes, inside insideAddresses) (routed []map[string]string, err error) {
+func (t *Prometheus) gatewayRoutes(ctx context.Context, sel string, r *routes, inside insideAddresses, made makers) (routed []map[string]string, err error) {
 	series, err := t.query(ctx, named(gatewayMetrics, sel))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", gatewayMetrics, err)
@@ -59,7 +59,9 @@ func (t *Prometheus) gatewayRoutes(ctx context.Context, sel string, r *routes, i
 		} else {
 			t.warnOnce("parent/"+kind, "routes whose Gateway is not known, treated as internet-facing", "parent", kind)
 		}
-		r.enter(objKey{p[cl], p["namespace"], p["route"]}, lvl)
+		route := objKey{p[cl], p["namespace"], p["route"]}
+		r.enter(route, lvl)
+		made.add("gateway/"+gw.name, r.leads[route]...)
 	}
 	return routed, nil
 }
@@ -72,15 +74,28 @@ func (t *Prometheus) traefikRoutes(ctx context.Context, sel string, r *routes) (
 		return nil, fmt.Errorf("%s: %w", traefikMetrics, err)
 	}
 	cl := t.clusterLabel()
+	var entries []objKey
 	for _, s := range series {
 		kind, metric, _ := strings.Cut(metricName(s, traefikMetrics), "_")
 		k := objKey{s[cl], s["namespace"], kind + "/" + s["ingressroute"]} // HTTP and TCP routes can share a name
 		switch {
+		case metric == "entry":
+			entries = append(entries, k)
+			routed = append(routed, s)
 		case metric == "entrypoint":
 			r.enter(k, t.entrypointExposure(s["entrypoint"]))
 			routed = append(routed, s)
 		case strings.HasPrefix(metric, "service"), strings.HasPrefix(metric, "route_"):
+			if metric == "route_more" {
+				t.warnMore(k)
+			}
 			r.lead(k, s["service_namespace"], s["service_kind"], s["service"])
+		}
+	}
+	for _, k := range entries {
+		if r.level[k] == "" { // on the default entrypoints, that only the settings of Traefik tell
+			t.warnOnce("entrypoints/"+k.namespace+"/"+k.name, "an IngressRoute without entryPoints is on the default ones of Traefik, treated as internet-facing", "namespace", k.namespace, "route", k.name)
+			r.enter(k, model.ExposureInternet)
 		}
 	}
 	return routed, nil

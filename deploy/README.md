@@ -342,8 +342,8 @@ helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
 - **Coming from paindash 0.10 or before, with Traefik:** the configuration that was here still works, but
   only gives the first Service of each route, and two routes to the same Service have the same series:
   Prometheus drops one at each scrape, which can fire `PrometheusDuplicateTimestamps`. Use this file instead.
-- **32 rules by route** are read (16 for the Gateway API, all that it takes, and 8 for TCP and TLS). A route
-  with more is told in the log.
+- **The first 32 rules of a route** are read: 16 for the Gateway API, which takes no more, and for the mirrors
+  of Istio, 12 for Knative, 8 for TCP and TLS. When the next one leads to a Service, the log tells it.
 
 A standalone kube-state-metrics takes what is under `customResourceState.config` in the file given to
 `--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole needs the
@@ -814,7 +814,8 @@ its pods; the widest exposure wins.
 - **Traefik IngressRoutes:** routes on an entrypoint of `exposure.publicEntrypoints` (default `web`,
   `websecure`) are internet-facing; entrypoints ending in `-internal` or `-int` are internal. Any
   other entrypoint counts as internet-facing and is logged once (`unclassified Traefik
-  entrypoint`): list your public ones.
+  entrypoint`): list your public ones. So does a route without `entryPoints`, that Traefik puts on its
+  default ones.
 - **Ingresses:** by class, from `exposure.ingressClasses` (`class: internet|internal`). Unlisted
   classes are internal when they are named `internal`, `int` or `private`, alone or after a dash
   (`nginx-internal`), internet-facing otherwise; so are Ingresses without a class.
@@ -830,22 +831,27 @@ its pods; the widest exposure wins.
   which private IPs are the cluster's.
 - **Any other route:** likewise, by its addresses when its status has some, else by its class, from
   `exposure.ingressClasses`. For a `VirtualService`, the class is the name of its gateway, with its namespace
-  (`istio-system/public: internet`); one for the sidecars only (`mesh`, the default) is not exposed. For a
-  kind without a class, it is the kind (`Mapping: internal`).
+  (`istio-system/public: internet`), that is only internal when it is listed so: anybody can name one. One for
+  the sidecars only (`mesh`, the default) is not exposed. For a kind without a class, it is the kind
+  (`Mapping: internal`). A `TargetGroupBinding` that AWS makes for an Ingress, a Service or a Gateway has
+  their exposure.
 - **LoadBalancer Services and external IPs:** by address, from `exposure.loadBalancers` (an IP, a CIDR or a
   hostname pattern: `internet|internal`). The others are internal when the load balancer has a private IP
   (RFC 1918, or `fc00::/7`) or the hostname of an internal AWS Classic or Application Load Balancer
   (`internal-….elb.amazonaws.com`), internet-facing otherwise. A hostname that does not tell is logged
   once (`unclassified load balancer`).
-- **NodePort Services:** by the addresses of the nodes, likewise: internet-facing as soon as one is public.
-  `exposure.nodePorts` tells it instead: `internal` when a firewall closes these ports, `internet` when a
-  load balancer from outside of the cluster leads to them, `none` to leave these Services out.
+- **NodePort Services,** and LoadBalancer Services that have no address yet: by the addresses of the nodes,
+  likewise: internet-facing as soon as one is public, or when they are not known (kube-state-metrics gives
+  them from v2.11.0 on). `exposure.nodePorts` tells it instead: `internal` when a firewall closes these
+  ports, `internet` when a load balancer from outside of the cluster leads to them, `none` to leave these
+  Services out.
 
 EndpointSlices name the pods behind a Service, host network ones included. Endpoints only give
 IPs, which host network pods share with their node: with Endpoints alone, those pods are not
 attributed. When none of the routing series exist, or a cluster has routes but neither EndpointSlice
 nor Endpoints series (the log names it), paindash reports exposure as unavailable rather than
-marking workloads unexposed.
+marking workloads unexposed. NodePort Services alone do not make it available, unless `exposure.nodePorts`
+is set: they do not tell that the other routes are read.
 
 Known limits:
 
@@ -856,7 +862,10 @@ Known limits:
   (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An Ingress with only a
   `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing. A pod reached on the
   network of its node (`hostNetwork`, `hostPort`) or through a tunnel that is configured elsewhere
-  (`cloudflared`) counts as not exposed. So do the `alternateBackends` of an OpenShift Route and, for the
+  (`cloudflared`) counts as not exposed, as does what a route only names by the address of a pod. The ports
+  that a LoadBalancer Service opens on the nodes only count when `exposure.nodePorts` is `internet`. A
+  `TargetGroupBinding` written by hand with the labels of the AWS controller hides its load balancer, when they
+  name an Ingress, a Service or a Gateway that leads to the same Service. So do the `alternateBackends` of an OpenShift Route and, for the
   Gateway API, an `InferencePool`, the second mirror of a same backend, and the routes attached to a Service
   (a mesh).
 

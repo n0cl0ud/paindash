@@ -15,9 +15,12 @@ artifacts are signed separately from the jobs that build them.
 ### Before you upgrade
 
 - **Database:** no migration.
-- **NodePort Services now count in the exposure.** Their workloads show as internal, or as internet-facing when
-  a node has a public address. Set `exposure.nodePorts` to override it, or to `none` to keep the previous
-  behavior.
+- **More workloads can show as exposed.** NodePort Services, external IPs and OpenShift Routes now count.
+  Workloads behind a NodePort Service show as internal, or as internet-facing when a node has a public address
+  or when the addresses of the nodes are not known. Set `exposure.nodePorts` to override it, or to `none` to
+  keep the previous behavior.
+- **`exposure.ingressClasses` applies to more routes:** an entry named after an OpenShift router (`default`, for
+  example) now classifies the Routes of that router.
 - **Traefik IngressRoutes:** replace your kube-state-metrics configuration with
   [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data). The previous one still works, but only
   exports the first Service of each route.
@@ -47,8 +50,9 @@ artifacts are signed separately from the jobs that build them.
 
 ### Fixed
 
-- **Exposure:** Services that receive mirrored requests, and every Service of a Traefik route beyond the first,
-  are no longer reported as not exposed.
+- **Exposure:** Services that receive mirrored requests, every Service of a Traefik route beyond the first, the
+  Services of an IngressRoute without `entryPoints`, and those behind an ExternalName Service are no longer
+  reported as not exposed.
 - **Monitoring:** two Traefik routes to the same Service no longer produce duplicate series, which could fire
   `PrometheusDuplicateTimestamps`.
 

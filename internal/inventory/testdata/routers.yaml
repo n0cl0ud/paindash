@@ -20,6 +20,45 @@ spec:
     - {group: multicluster.x-k8s.io, kind: ServiceImport, name: import-internal, port: 80}
     - {group: networking.istio.io, kind: Hostname, name: far-hostname-internal.far.svc.cluster.local, port: 80}
 ---
+# Without an address, its class decides.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: classed, namespace: app}
+spec: {gatewayClassName: nginx-internal, listeners: [{name: http, port: 80, protocol: HTTP}]}
+---
+# It only looks like the Service "edge-private", that has a private address.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: lookalike, namespace: app}
+spec: {gatewayClassName: edge, listeners: [{name: http, port: 80, protocol: HTTP}]}
+status: {addresses: [{type: Hostname, value: edge-private.far.svc.example.com}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: lookalike, namespace: app}
+spec:
+  parentRefs: [{name: lookalike}]
+  rules: [{backendRefs: [{name: gateway-lookalike-internet, port: 80}]}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata: {name: extra, namespace: app}
+spec: {parentRef: {name: classed}, listeners: [{name: more, port: 81, protocol: HTTP}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: classed, namespace: app}
+spec:
+  parentRefs: [{name: classed}]
+  rules: [{backendRefs: [{name: gateway-class-internal, port: 80}]}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: listed, namespace: app}
+spec:
+  parentRefs: [{group: gateway.networking.k8s.io, kind: ListenerSet, name: extra}]
+  rules: [{backendRefs: [{name: gateway-listenerset-internal, port: 80}]}]
+---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: Backend
 metadata: {name: shop, namespace: app}
@@ -27,6 +66,7 @@ spec:
   endpoints:
   - fqdn: {hostname: far-backend-internal.far.svc.cluster.local, port: 80}
   - fqdn: {hostname: api.example.com, port: 443}
+  - ip: {address: 10.43.0.11, port: 80} # the Service ip-backend-internal
 ---
 # --- Traefik
 apiVersion: traefik.io/v1alpha1
@@ -38,6 +78,12 @@ spec:
   - {kind: Rule, match: "PathPrefix(`/a`)", services: [{name: traefik-first-internet, port: 80}, {name: traefik-second-internet, port: 80}]}
   - {kind: Rule, match: "PathPrefix(`/b`)", services: [{name: weighted, kind: TraefikService}]}
   - {kind: Rule, match: "PathPrefix(`/c`)", services: [{name: traefik-first-internet, port: 80}]}
+---
+# On the default entrypoints of Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: default, namespace: app}
+spec: {routes: [{kind: Rule, match: "PathPrefix(`/d`)", services: [{name: traefik-default-internet, port: 80}]}]}
 ---
 apiVersion: traefik.io/v1alpha1
 kind: TraefikService
@@ -112,7 +158,7 @@ spec: {hosts: [istio-default-none], http: [{route: [{destination: {host: istio-d
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata: {name: named, namespace: app}
-spec: {hosts: [corp.example.com], gateways: [istio-system/internal], http: [{route: [{destination: {host: istio-named-internal}}]}]}
+spec: {hosts: [corp.example.com], gateways: [web-int], http: [{route: [{destination: {host: istio-named-internet}}]}]}
 ---
 apiVersion: networking.istio.io/v1
 kind: VirtualService
@@ -148,6 +194,17 @@ spec:
   includes: [{name: shop, namespace: app}]
 status: {loadBalancer: {ingress: [{ip: 203.0.113.20}]}}
 ---
+# Contour prefers the annotations.
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: annotated, namespace: app, annotations: {projectcontour.io/ingress.class: public}}
+spec: {ingressClassName: nginx-internal, virtualhost: {fqdn: a.example.com}, routes: [{services: [{name: contour-annotation-internet, port: 80}]}]}
+---
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: legacy, namespace: app, annotations: {kubernetes.io/ingress.class: public}}
+spec: {ingressClassName: nginx-internal, virtualhost: {fqdn: b.example.com}, routes: [{services: [{name: contour-legacy-internet, port: 80}]}]}
+---
 apiVersion: projectcontour.io/v1
 kind: HTTPProxy
 metadata: {name: orphan, namespace: app}
@@ -171,9 +228,9 @@ spec:
   ingressClassName: nginx
   upstreams:
   - {name: a, service: nginx-upstream-internet, port: 80, backup: nginx-backup-internet, backupPort: 80}
-  - {name: b, service: nginx-upstream-internet, port: 80}
+  - {name: b, service: nginx-upstream-internet, port: 80, backup: nginx-backup-internet, backupPort: 80}
   - {name: c, service: far/far-nginx-upstream-internet, port: 80}
-  routes: [{path: /a, action: {pass: a}}, {path: /b, route: far/child}]
+  routes: [{path: /a, action: {pass: a}}, {path: /b, route: far/child}, {path: /c, route: far/child}]
 status: {externalEndpoints: [{ip: 203.0.113.21, ports: "[80,443]"}]}
 ---
 apiVersion: k8s.nginx.org/v1
@@ -245,6 +302,11 @@ metadata: {name: self, namespace: app}
 spec: {hostname: "*", prefix: /self/, service: "127.0.0.1:8500"}
 ---
 apiVersion: getambassador.io/v3alpha1
+kind: Mapping
+metadata: {name: ip, namespace: app}
+spec: {hostname: "*", prefix: /ip/, service: "http://10.43.0.12:80"} # the Service ip-mapping-internet
+---
+apiVersion: getambassador.io/v3alpha1
 kind: TCPMapping
 metadata: {name: db, namespace: app}
 spec: {port: 5432, service: "emissary-tcp-internet:5432"}
@@ -255,7 +317,7 @@ kind: RouteGroup
 metadata: {name: shop, namespace: app}
 spec:
   hosts: [shop.example.com]
-  backends: [{name: a, type: service, serviceName: skipper-internal, servicePort: 80}, {name: none, type: shunt}]
+  backends: [{name: a, type: service, serviceName: skipper-internal, servicePort: 80}, {name: b, type: service, serviceName: skipper-internal, servicePort: 80}, {name: c, type: network, address: "http://skipper-address-internal.app.svc.cluster.local"}, {name: none, type: shunt}]
   defaultBackends: [{backendName: a}]
 status: {loadBalancer: {routegroup: [{hostname: internal-shop-1.eu-west-1.elb.amazonaws.com}]}}
 ---
@@ -276,7 +338,20 @@ kind: Ingress
 metadata: {name: hello, namespace: app}
 spec:
   ingressClassName: alb-internal
-  rules: [{http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: aws-ingress-internal, port: {number: 80}}}}]}}]
+  rules: [{http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: aws-ingress-internal, port: {number: 80}}}}, {path: /g, pathType: Prefix, backend: {service: {name: aws-group-internal, port: {number: 80}}}}]}}]
+---
+# It says that it is made for an Ingress, that does not lead to its Service.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: office, namespace: app}
+spec:
+  ingressClassName: nginx-internal
+  rules: [{http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: aws-hidden-internet, port: {number: 80}}}}]}}]
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: hides, namespace: app, labels: {ingress.k8s.aws/stack-name: hello}}
+spec: {serviceRef: {name: aws-hidden-internet, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/h/1"}
 ---
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
@@ -289,7 +364,7 @@ metadata: {name: aws, namespace: app}
 spec:
   parentRefs: [{name: corp}]
   rules:
-  - backendRefs: [{name: aws-alb-internal, port: 80}, {name: aws-nlb-internal, port: 80}, {name: aws-group-internal, port: 80}, {name: aws-service-internal, port: 80}]
+  - backendRefs: [{name: aws-alb-internal, port: 80}, {name: aws-nlb-internal, port: 80}]
 ---
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
@@ -308,7 +383,7 @@ spec: {serviceRef: {name: aws-group-internal, port: 80}, targetGroupARN: "arn:aw
 ---
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
-metadata: {name: k8s-app-service, namespace: app, labels: {service.k8s.aws/stack-namespace: app, service.k8s.aws/stack-name: corp}}
+metadata: {name: k8s-app-service, namespace: app, labels: {service.k8s.aws/stack-namespace: app, service.k8s.aws/stack-name: aws-service-internal}}
 spec: {serviceRef: {name: aws-service-internal, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/g/1"}
 ---
 # --- Knative Serving: what it gives to its gateway. The Service of a revision

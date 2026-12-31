@@ -60,7 +60,7 @@ customResourceState: &customResourceState
           namespace: [metadata, namespace]
           gateway: [metadata, name]
         metrics:
-        - name: info_info
+        - name: info
           help: Class of a Gateway.
           each:
             type: Info
@@ -82,7 +82,7 @@ customResourceState: &customResourceState
           namespace: [metadata, namespace]
           listenerset: [metadata, name]
         metrics:
-        - name: info_info
+        - name: info
           help: Gateway of a ListenerSet.
           each:
             type: Info
@@ -216,6 +216,7 @@ customResourceState: &customResourceState
         metricNamePrefix: kube_gatewayapi_udproute
         labelsFromPath: *routeLabels
         metrics: *l4Metrics
+      # kube_traefik_ingressroute_entry_info{namespace,ingressroute}: without an entrypoint, it is on the default ones.
       # kube_traefik_ingressroute_entrypoint{namespace,ingressroute,entrypoint}
       # kube_traefik_ingressroute_route_<n>_info{namespace,ingressroute,service,service_namespace,service_kind,service_port}
       # One by rule here too: the first 32 (8 for TCP and UDP), and one that tells that there are more.
@@ -223,6 +224,7 @@ customResourceState: &customResourceState
         metricNamePrefix: kube_traefik_ingressroute
         labelsFromPath: {namespace: [metadata, namespace], ingressroute: [metadata, name]}
         metrics:
+        - {name: entry_info, help: A route, with entrypoints or not, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
         - {name: entrypoint, help: Entrypoints of a route, each: {type: Info, info: {path: [spec, entryPoints], labelsFromPath: {entrypoint: []}}}}
         - {name: route_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "0", services], labelsFromPath: &traefikService {service: [name], service_namespace: [namespace], service_kind: [kind], service_port: [port]}}}}
         - {name: route_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "1", services], labelsFromPath: *traefikService}}}
@@ -262,6 +264,7 @@ customResourceState: &customResourceState
         metricNamePrefix: kube_traefik_ingressroutetcp
         labelsFromPath: {namespace: [metadata, namespace], ingressroute: [metadata, name]}
         metrics: &traefikL4
+        - {name: entry_info, help: A route, with entrypoints or not, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
         - {name: entrypoint, help: Entrypoints of a route, each: {type: Info, info: {path: [spec, entryPoints], labelsFromPath: {entrypoint: []}}}}
         - {name: route_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "0", services], labelsFromPath: *traefikService}}}
         - {name: route_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "1", services], labelsFromPath: *traefikService}}}
@@ -300,6 +303,7 @@ customResourceState: &customResourceState
         labelsFromPath: *route
         metrics:
         - {name: to_info, help: Services of a Backend, each: {type: Info, info: {path: [spec, endpoints], labelsFromPath: {to: [fqdn, hostname], port: [fqdn, port]}}}}
+        - {name: to_ip_info, help: Address of a Backend, each: {type: Info, info: {path: [spec, endpoints], labelsFromPath: {to: [ip, address], port: [ip, port]}}}}
         - {name: to_service_info, help: Service of a Backend, each: {type: Info, info: {path: [spec, kubernetesService], labelsFromPath: {to: [name], port: [port]}}}}
       # Istio 1.22 or later (v1beta1 before).
       - groupVersionKind: {group: networking.istio.io, version: v1, kind: VirtualService}
@@ -420,6 +424,9 @@ customResourceState: &customResourceState
         - {name: to_tcp_6_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "6", route], labelsFromPath: *istio}}}
         - {name: to_tcp_7_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "7", route], labelsFromPath: *istio}}}
         - {name: more_http_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, http, "32", route], labelsFromPath: *istio}}}
+        - {name: more_mirror_info, help: Mirror of one rule too many, each: {type: Info, info: {path: [spec, http, "16"], labelsFromPath: *istioMirror}}}
+        - {name: more_mirrors_info, help: Mirrors of one rule too many, each: {type: Info, info: {path: [spec, http, "16", mirrors], labelsFromPath: *istio}}}
+        - {name: more_delegate_info, help: VirtualService of one rule too many, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "32", delegate], labelsFromPath: *object}}}
         - {name: more_tls_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, tls, "8", route], labelsFromPath: *istio}}}
         - {name: more_tcp_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, tcp, "8", route], labelsFromPath: *istio}}}
       # Contour.
@@ -490,8 +497,8 @@ customResourceState: &customResourceState
         - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
         - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, externalEndpoints], labelsFromPath: {ip: [ip], hostname: [hostname]}}}}
         - {name: to_info, help: Services of the upstreams, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: &nginxUpstream {to: [service], name: [name]}}}}
-        - {name: to_backup_info, help: Services that stand in for them, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: &nginxBackup {to: [backup], port: [backupPort]}}}}
-        - {name: to_route_info, help: VirtualServerRoute that has the rules, commonLabels: {to_kind: VirtualServerRoute}, each: {type: Info, info: {path: [spec, routes], labelsFromPath: {to: [route]}}}}
+        - {name: to_backup_info, help: Services that stand in for them, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: &nginxBackup {to: [backup], name: [name]}}}}
+        - {name: to_route_info, help: VirtualServerRoute that has the rules, commonLabels: {to_kind: VirtualServerRoute}, each: {type: Info, info: {path: [spec, routes], labelsFromPath: {to: [route], path: [path]}}}}
       - groupVersionKind: {group: k8s.nginx.org, version: v1, kind: VirtualServerRoute}
         metricNamePrefix: paindash_route
         labelsFromPath: *classRoute
@@ -520,6 +527,7 @@ customResourceState: &customResourceState
         - {name: to_services_5_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "5", services], labelsFromPath: *named}}}
         - {name: to_services_6_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "6", services], labelsFromPath: *named}}}
         - {name: to_services_7_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "7", services], labelsFromPath: *named}}}
+        - {name: more_services_info, help: Services of one TCP frontend too many, each: {type: Info, info: {path: [spec, "8", services], labelsFromPath: *named}}}
       # Kong Ingress Controller.
       - groupVersionKind: {group: configuration.konghq.com, version: v1beta1, kind: TCPIngress}
         metricNamePrefix: paindash_route
@@ -590,9 +598,11 @@ customResourceState: &customResourceState
         metrics:
         - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
         - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, loadBalancer, routegroup], labelsFromPath: {ip: [ip], hostname: [hostname]}}}}
-        - {name: to_info, help: Services of the backends, each: {type: Info, info: {path: [spec, backends], labelsFromPath: {to: [serviceName], port: [servicePort]}}}}
+        - {name: to_info, help: Services of the backends, each: {type: Info, info: {path: [spec, backends], labelsFromPath: {to: [serviceName], name: [name]}}}}
+        - {name: to_address_info, help: Address of a backend, each: {type: Info, info: {path: [spec, backends], labelsFromPath: {to: [address], name: [name]}}}}
       # AWS Load Balancer Controller: a load balancer made outside of the cluster. The controller labels those
-      # that it makes for an Ingress, a Service or a Gateway, that are counted already: owner_* tells them apart.
+      # that it makes for an Ingress, a Service or a Gateway, that are counted already: owner_* says for
+      # which one.
       - groupVersionKind: {group: elbv2.k8s.aws, version: v1beta1, kind: TargetGroupBinding}
         metricNamePrefix: paindash_route
         labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], owner_ingress: [metadata, labels, ingress.k8s.aws/stack-name], owner_group: [metadata, labels, ingress.k8s.aws/stack], owner_service: [metadata, labels, service.k8s.aws/stack-name], owner_alb: [metadata, labels, gateway.k8s.aws.alb/stack-name], owner_nlb: [metadata, labels, gateway.k8s.aws.nlb/stack-name]}
@@ -619,6 +629,31 @@ customResourceState: &customResourceState
         - {name: to_rule_4_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "4", http, paths, "1", splits], labelsFromPath: *knative}}}
         - {name: to_rule_5_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "0", splits], labelsFromPath: *knative}}}
         - {name: to_rule_5_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_6_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "6", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_6_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "6", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_7_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "7", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_7_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "7", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_8_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "8", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_8_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "8", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_9_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "9", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_9_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "9", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_10_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "10", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_10_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "10", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_11_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_11_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: more_path_0_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "0", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_1_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "1", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_2_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "2", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_3_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "3", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_4_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "4", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_5_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_6_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "6", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_7_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "7", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_8_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "8", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_9_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "9", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_10_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "10", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_path_11_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "2", splits], labelsFromPath: *knative}}}
+        - {name: more_rule_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, rules, "12", http, paths, "0", splits], labelsFromPath: *knative}}}
 # The same, where kube-prometheus-stack has the values of kube-state-metrics.
 kube-state-metrics:
   rbac: *rbac
