@@ -17,6 +17,7 @@ spec:
   rules:
   - backendRefs:
     - {group: gateway.envoyproxy.io, kind: Backend, name: shop, port: 80}
+    - {group: gateway.envoyproxy.io, kind: Backend, name: addresses, port: 80}
     - {group: multicluster.x-k8s.io, kind: ServiceImport, name: import-internal, port: 80}
     - {group: networking.istio.io, kind: Hostname, name: far-hostname-internal.far.svc.cluster.local, port: 80}
 ---
@@ -66,7 +67,11 @@ spec:
   endpoints:
   - fqdn: {hostname: far-backend-internal.far.svc.cluster.local, port: 80}
   - fqdn: {hostname: api.example.com, port: 443}
-  - ip: {address: 10.43.0.11, port: 80} # the Service ip-backend-internal
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata: {name: addresses, namespace: app}
+spec: {endpoints: [{ip: {address: 10.43.0.11, port: 80}}]} # the Service ip-backend-internal
 ---
 # --- Traefik
 apiVersion: traefik.io/v1alpha1
