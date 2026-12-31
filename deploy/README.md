@@ -34,7 +34,7 @@ Every cluster to inventory runs kube-state-metrics, and its series are queryable
 | For | Series |
 |---|---|
 | Inventory | `kube_pod_container_info`, `kube_pod_init_container_info`, `kube_pod_owner`, `kube_replicaset_owner`, `kube_job_owner`, `kube_cronjob_info` |
-| Exposure | `kube_service_status_load_balancer_ingress`, `kube_ingress_info`, `kube_ingress_path`, the optional [`kube_traefik_*`](#exposure-data) series |
+| Exposure | `kube_service_status_load_balancer_ingress`, `kube_ingress_info`, `kube_ingress_path`, the optional [`kube_gatewayapi_*` and `kube_traefik_*`](#exposure-data) series, `kube_service_info` with the first |
 | From Services to pods | `kube_endpointslice_endpoints`, or `kube_endpoint_address` with `kube_pod_info` |
 
 - **Several clusters:** the series must carry an env label and a cluster label (default `env` and
@@ -311,242 +311,30 @@ the same user as paindash, in its container: what pulls the images is a setting 
 
 Ingresses and LoadBalancer Services need nothing beyond the default kube-state-metrics series:
 EndpointSlices (a default resource since v2.18.0) or Endpoints (the default before) lead from each
-Service to its pods. The routes of the Gateway API and Traefik IngressRoutes need a custom resource
-state config: with both, one `resources` list holds the entries of the two.
+Service to its pods. For the routes of the **Gateway API** and the **Traefik IngressRoutes**, add
+[kube-state-metrics.yaml](kube-state-metrics.yaml) to the values of your chart, `kube-prometheus-stack` or
+`kube-state-metrics`, in the command that you already upgrade it with:
 
-<details>
-<summary><b>Gateway API:</b> the kube-state-metrics configuration</summary>
-
-With the `prometheus-community/kube-state-metrics` chart (under `kube-state-metrics:` in
-kube-prometheus-stack):
-
-```yaml
-rbac:
-  extraRules:
-  - apiGroups: [gateway.networking.k8s.io]
-    resources: [gateways, listenersets, httproutes, grpcroutes, tlsroutes, tcproutes, udproutes]
-    verbs: [list, watch]
-customResourceState:
-  enabled: true
-  config:
-    spec:
-      resources:
-      # kube_gatewayapi_gateway_info{namespace,gateway,gatewayclass}
-      # kube_gatewayapi_gateway_address{namespace,gateway,value}
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: Gateway}
-        metricNamePrefix: kube_gatewayapi_gateway
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          gateway: [metadata, name]
-        metrics:
-        - name: info
-          help: Class of a Gateway.
-          each:
-            type: Info
-            info:
-              labelsFromPath:
-                gatewayclass: [spec, gatewayClassName]
-        - name: address
-          help: Addresses that a Gateway was given.
-          each:
-            type: Info
-            info:
-              path: [status, addresses]
-              labelsFromPath:
-                value: [value]
-      # kube_gatewayapi_listenerset_info{namespace,listenerset,parent_name,parent_namespace}
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: ListenerSet}
-        metricNamePrefix: kube_gatewayapi_listenerset
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          listenerset: [metadata, name]
-        metrics:
-        - name: info
-          help: Gateway of a ListenerSet.
-          each:
-            type: Info
-            info:
-              labelsFromPath:
-                parent_name: [spec, parentRef, name]
-                parent_namespace: [spec, parentRef, namespace]
-      # kube_gatewayapi_httproute_parent{namespace,route,parent_name,parent_namespace,parent_kind,parent_section,parent_port}
-      # kube_gatewayapi_httproute_rule_<n>{namespace,route,service,service_namespace,service_kind,service_port}
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: HTTPRoute}
-        metricNamePrefix: kube_gatewayapi_httproute
-        labelsFromPath: &routeLabels
-          namespace: [metadata, namespace]
-          route: [metadata, name]
-        metrics: &routeMetrics
-        - name: parent
-          help: Gateways a route is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, parentRefs]
-              labelsFromPath:
-                parent_name: [name]
-                parent_namespace: [namespace]
-                parent_kind: [kind]
-                parent_section: [sectionName]
-                parent_port: [port]
-        - name: rule_0
-          help: Backends of the first rule of a route.
-          each:
-            type: Info
-            info:
-              path: [spec, rules, "0", backendRefs]
-              labelsFromPath: &backend
-                service: [name]
-                service_namespace: [namespace]
-                service_kind: [kind]
-                service_port: [port]
-        # One by rule, since two of them can have the same backends. A route has 16 at most.
-        - {name: rule_1, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "1", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_2, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "2", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_3, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "3", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_4, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "4", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_5, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "5", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_6, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "6", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_7, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "7", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_8, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "8", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_9, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "9", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_10, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "10", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_11, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "11", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_12, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "12", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_13, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "13", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_14, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "14", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_15, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "15", backendRefs], labelsFromPath: *backend}}}
-      # The other routes have the same series: kube_gatewayapi_grpcroute_parent...
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: GRPCRoute}
-        metricNamePrefix: kube_gatewayapi_grpcroute
-        labelsFromPath: *routeLabels
-        metrics: *routeMetrics
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TLSRoute}
-        metricNamePrefix: kube_gatewayapi_tlsroute
-        labelsFromPath: *routeLabels
-        metrics: *routeMetrics
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TCPRoute}
-        metricNamePrefix: kube_gatewayapi_tcproute
-        labelsFromPath: *routeLabels
-        metrics: *routeMetrics
-      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: UDPRoute}
-        metricNamePrefix: kube_gatewayapi_udproute
-        labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+```sh
+helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
+  -f https://raw.githubusercontent.com/n0cl0ud/paindash/v0.11.0/deploy/kube-state-metrics.yaml
 ```
 
-Remove the kinds that the cluster does not have. Before Gateway API 1.5, `TLSRoute` is `v1alpha2` and
-there is no `ListenerSet`; before 1.6, `TCPRoute` and `UDPRoute` are `v1alpha2`. A rule that lists the same
-Service and port twice still gives a duplicate, that Prometheus drops: the exposure is right all the same.
+- **One file for every cluster.** What a cluster does not have is left out, and read once it is installed,
+  without a restart (kube-state-metrics v2.21.0). Traefik before v2.10 uses the `traefik.containo.us`
+  group: change it in a copy.
+- **Helm replaces lists.** If your values have `rbac.extraRules` or a `customResourceState` already, put the
+  entries together in one file.
+- **Coming from paindash 0.10 or before, with Traefik:** use this file in place of the configuration that
+  was here. Two routes to the same Service had the same series: Prometheus dropped one at each scrape, which
+  can fire `PrometheusDuplicateTimestamps`. The label `match` now tells them apart. Only a rule that lists
+  the same Service and port twice still does this. The exposure is right in both cases.
+- `match` is the rule of an IngressRoute as it is written: whoever reads Prometheus reads it, and one longer
+  than a `label_value_length_limit` of yours fails the scrape.
 
-</details>
-
-<details>
-<summary><b>Traefik IngressRoutes:</b> the kube-state-metrics configuration</summary>
-
-With the `prometheus-community/kube-state-metrics` chart (under `kube-state-metrics:` in
-kube-prometheus-stack):
-
-```yaml
-rbac:
-  extraRules:
-  - apiGroups: [traefik.io]
-    resources: [ingressroutes, ingressroutetcps, ingressrouteudps]
-    verbs: [list, watch]
-customResourceState:
-  enabled: true
-  config:
-    spec:
-      resources:
-      # kube_traefik_ingressroute_entrypoint{namespace,ingressroute,entrypoint}
-      # kube_traefik_ingressroute_service{namespace,ingressroute,match,service,service_namespace,service_kind}
-      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRoute}
-        metricNamePrefix: kube_traefik_ingressroute
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          ingressroute: [metadata, name]
-        metrics:
-        - name: entrypoint
-          help: Entrypoints an IngressRoute is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, entryPoints]
-              labelsFromPath:
-                entrypoint: []
-        - name: service
-          help: First Service of each route of an IngressRoute.
-          each:
-            type: Info
-            info:
-              path: [spec, routes]
-              labelsFromPath:
-                match: [match]
-                service: [services, "0", name]
-                service_namespace: [services, "0", namespace]
-                service_kind: [services, "0", kind]
-      # kube_traefik_ingressroutetcp_entrypoint / _service
-      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteTCP}
-        metricNamePrefix: kube_traefik_ingressroutetcp
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          ingressroute: [metadata, name]
-        metrics:
-        - name: entrypoint
-          help: Entrypoints an IngressRouteTCP is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, entryPoints]
-              labelsFromPath:
-                entrypoint: []
-        - name: service
-          help: First Service of each route of an IngressRouteTCP.
-          each:
-            type: Info
-            info:
-              path: [spec, routes]
-              labelsFromPath:
-                match: [match]
-                service: [services, "0", name]
-                service_namespace: [services, "0", namespace]
-      # kube_traefik_ingressrouteudp_entrypoint / _service
-      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteUDP}
-        metricNamePrefix: kube_traefik_ingressrouteudp
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          ingressroute: [metadata, name]
-        metrics:
-        - name: entrypoint
-          help: Entrypoints an IngressRouteUDP is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, entryPoints]
-              labelsFromPath:
-                entrypoint: []
-        - name: service
-          help: First Service of each route of an IngressRouteUDP.
-          each:
-            type: Info
-            info:
-              path: [spec, routes]
-              labelsFromPath:
-                service: [services, "0", name]
-                service_namespace: [services, "0", namespace]
-```
-
-Only the first Service of each route is exported; a missing `service_kind` means `Service`. `match` tells two
-routes to the same Service apart: without it, as before paindash 0.11.0, Prometheus drops the second and can
-fire `PrometheusDuplicateTimestamps`. It is the rule as it is written: whoever reads Prometheus reads it, and
-one longer than a `label_value_length_limit` of yours fails the scrape.
-Traefik before v2.10 uses the `traefik.containo.us` group.
-
-</details>
-
-A standalone kube-state-metrics takes the same `spec` in the file given to
-`--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole
-needs the same rules, plus list and watch on `customresourcedefinitions` (`apiextensions.k8s.io`).
+A standalone kube-state-metrics takes what is under `customResourceState.config` in the file given to
+`--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole needs the
+rules of `rbac.extraRules`, plus list and watch on `customresourcedefinitions` (`apiextensions.k8s.io`).
 
 ### Network egress
 
@@ -1009,12 +797,13 @@ Known limits:
 
 - **Overstated:** an internal AWS Network Load Balancer (the AWS Load Balancer Controller's
   default) has no marker in its hostname and counts as internet-facing, until it is listed in
-  `exposure.loadBalancers`.
+  `exposure.loadBalancers`. So does a route that its Gateway refuses, as long as it names it.
 - **Understated:** a load balancer with a private IP that a NAT or a port forwarding exposes to the internet
   (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An Ingress with only a
   `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing; OpenShift Routes, Istio's
-  own gateways and NodePorts are not read. Of the Gateway API, neither are the targets of `requestMirror`, the
-  backends that are a `ServiceImport`, nor the routes attached to a Service (a mesh).
+  own gateways and NodePorts are not read. Of an IngressRoute, only the first Service of each route is. Of the
+  Gateway API, neither are the backends that are a `ServiceImport`, the second mirror of a same backend, nor
+  the routes attached to a Service (a mesh).
 
 ## Upgrades
 

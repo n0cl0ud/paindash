@@ -821,8 +821,7 @@ A workload can be reachable and still show as not exposed:
 
 - its route targets another Service: when the route of an app points to a proxy in front of it
   (Pomerium, for example), the proxy's pods are internet-facing, not the app's;
-- it is routed by the Gateway API, whose series need [their configuration](../deploy/README.md#exposure-data),
-  or only receives mirrored requests;
+- it is routed by the Gateway API, whose series need [their configuration](../deploy/README.md#exposure-data);
 - it is behind the second or later Service of an IngressRoute route (only the first is exported);
 - it is behind an Ingress with only a `defaultBackend` (no rules, so no `kube_ingress_path`);
 - it is behind a load balancer with a private IP that a NAT exposes to the internet (counted as

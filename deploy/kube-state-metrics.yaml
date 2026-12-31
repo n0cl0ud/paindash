@@ -1,0 +1,245 @@
+# What paindash reads to tell who reaches each workload, for kube-state-metrics:
+# the routes of the Gateway API and the IngressRoutes of Traefik. A kind that the
+# cluster does not have is left out. Values for the charts of prometheus-community,
+# kube-state-metrics and kube-prometheus-stack alike: add -f with this file to your
+# helm upgrade. Helm replaces lists: if yours have rbac.extraRules or
+# customResourceState already, put the entries together. See README.md, "Exposure data".
+rbac: &rbac
+  extraRules:
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, listenersets, httproutes, grpcroutes, tlsroutes, tcproutes, udproutes]
+    verbs: [list, watch]
+  - apiGroups: [traefik.io]
+    resources: [ingressroutes, ingressroutetcps, ingressrouteudps]
+    verbs: [list, watch]
+customResourceState: &customResourceState
+  enabled: true
+  config:
+    spec:
+      resources:
+      # kube_gatewayapi_gateway_info{namespace,gateway,gatewayclass}
+      # kube_gatewayapi_gateway_address{namespace,gateway,value}
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: Gateway}
+        metricNamePrefix: kube_gatewayapi_gateway
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          gateway: [metadata, name]
+        metrics:
+        - name: info
+          help: Class of a Gateway.
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                gatewayclass: [spec, gatewayClassName]
+        - name: address
+          help: Addresses that a Gateway was given.
+          each:
+            type: Info
+            info:
+              path: [status, addresses]
+              labelsFromPath:
+                value: [value]
+      # kube_gatewayapi_listenerset_info{namespace,listenerset,parent_name,parent_namespace}
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: ListenerSet}
+        metricNamePrefix: kube_gatewayapi_listenerset
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          listenerset: [metadata, name]
+        metrics:
+        - name: info
+          help: Gateway of a ListenerSet.
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                parent_name: [spec, parentRef, name]
+                parent_namespace: [spec, parentRef, namespace]
+      # kube_gatewayapi_httproute_parent{namespace,route,parent_name,parent_namespace,parent_kind,parent_section,parent_port}
+      # kube_gatewayapi_httproute_rule_<n>{namespace,route,service,service_namespace,service_kind,service_port,mirror,mirror_namespace,mirror_kind}
+      # kube_gatewayapi_httproute_mirror_<n>{namespace,route,service,service_namespace,service_kind,service_port}
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: HTTPRoute}
+        metricNamePrefix: kube_gatewayapi_httproute
+        labelsFromPath: &routeLabels
+          namespace: [metadata, namespace]
+          route: [metadata, name]
+        metrics: &routeMetrics
+        - name: parent
+          help: Gateways a route is attached to.
+          each:
+            type: Info
+            info:
+              path: [spec, parentRefs]
+              labelsFromPath:
+                parent_name: [name]
+                parent_namespace: [namespace]
+                parent_kind: [kind]
+                parent_section: [sectionName]
+                parent_port: [port]
+        - name: rule_0
+          help: Backends of the first rule of a route.
+          each:
+            type: Info
+            info:
+              path: [spec, rules, "0", backendRefs]
+              labelsFromPath: &backend
+                service: [name]
+                service_namespace: [namespace]
+                service_kind: [kind]
+                service_port: [port]
+                mirror: [filters, "[type=RequestMirror]", requestMirror, backendRef, name]
+                mirror_namespace: [filters, "[type=RequestMirror]", requestMirror, backendRef, namespace]
+                mirror_kind: [filters, "[type=RequestMirror]", requestMirror, backendRef, kind]
+        # One by rule, since two of them can have the same backends. A route has 16 at most.
+        - {name: rule_1, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "1", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_2, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "2", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_3, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "3", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_4, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "4", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_5, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "5", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_6, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "6", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_7, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "7", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_8, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "8", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_9, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "9", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_10, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "10", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_11, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "11", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_12, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "12", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_13, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "13", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_14, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "14", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_15, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "15", backendRefs], labelsFromPath: *backend}}}
+        # Who gets a copy of the requests of a rule (requestMirror).
+        - name: mirror_0
+          help: Mirrors of the first rule of a route.
+          each:
+            type: Info
+            info:
+              path: [spec, rules, "0", filters]
+              labelsFromPath: &mirror
+                service: [requestMirror, backendRef, name]
+                service_namespace: [requestMirror, backendRef, namespace]
+                service_kind: [requestMirror, backendRef, kind]
+                service_port: [requestMirror, backendRef, port]
+        - {name: mirror_1, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "1", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_2, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "2", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_3, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "3", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_4, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "4", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_5, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "5", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_6, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "6", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_7, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "7", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_8, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "8", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_9, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "9", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_10, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "10", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_11, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "11", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_12, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "12", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_13, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "13", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_14, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "14", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_15, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "15", filters], labelsFromPath: *mirror}}}
+      # The other routes have the same series: kube_gatewayapi_grpcroute_parent...
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: GRPCRoute}
+        metricNamePrefix: kube_gatewayapi_grpcroute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TLSRoute}
+        metricNamePrefix: kube_gatewayapi_tlsroute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TCPRoute}
+        metricNamePrefix: kube_gatewayapi_tcproute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: UDPRoute}
+        metricNamePrefix: kube_gatewayapi_udproute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      # Before the Gateway API 1.5 (TLS) and 1.6 (TCP, UDP).
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1alpha2, kind: TLSRoute}
+        metricNamePrefix: kube_gatewayapi_tlsroute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1alpha2, kind: TCPRoute}
+        metricNamePrefix: kube_gatewayapi_tcproute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1alpha2, kind: UDPRoute}
+        metricNamePrefix: kube_gatewayapi_udproute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      # kube_traefik_ingressroute_entrypoint{namespace,ingressroute,entrypoint}
+      # kube_traefik_ingressroute_service{namespace,ingressroute,match,service,service_namespace,service_kind}
+      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRoute}
+        metricNamePrefix: kube_traefik_ingressroute
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          ingressroute: [metadata, name]
+        metrics:
+        - name: entrypoint
+          help: Entrypoints an IngressRoute is attached to.
+          each:
+            type: Info
+            info:
+              path: [spec, entryPoints]
+              labelsFromPath:
+                entrypoint: []
+        - name: service
+          help: First Service of each route of an IngressRoute.
+          each:
+            type: Info
+            info:
+              path: [spec, routes]
+              labelsFromPath:
+                match: [match]
+                service: [services, "0", name]
+                service_namespace: [services, "0", namespace]
+                service_kind: [services, "0", kind]
+      # kube_traefik_ingressroutetcp_entrypoint / _service
+      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteTCP}
+        metricNamePrefix: kube_traefik_ingressroutetcp
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          ingressroute: [metadata, name]
+        metrics:
+        - name: entrypoint
+          help: Entrypoints an IngressRouteTCP is attached to.
+          each:
+            type: Info
+            info:
+              path: [spec, entryPoints]
+              labelsFromPath:
+                entrypoint: []
+        - name: service
+          help: First Service of each route of an IngressRouteTCP.
+          each:
+            type: Info
+            info:
+              path: [spec, routes]
+              labelsFromPath:
+                match: [match]
+                service: [services, "0", name]
+                service_namespace: [services, "0", namespace]
+      # kube_traefik_ingressrouteudp_entrypoint / _service
+      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteUDP}
+        metricNamePrefix: kube_traefik_ingressrouteudp
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          ingressroute: [metadata, name]
+        metrics:
+        - name: entrypoint
+          help: Entrypoints an IngressRouteUDP is attached to.
+          each:
+            type: Info
+            info:
+              path: [spec, entryPoints]
+              labelsFromPath:
+                entrypoint: []
+        - name: service
+          help: First Service of each route of an IngressRouteUDP.
+          each:
+            type: Info
+            info:
+              path: [spec, routes]
+              labelsFromPath:
+                service: [services, "0", name]
+                service_namespace: [services, "0", namespace]
+# The same, where kube-prometheus-stack has the values of kube-state-metrics.
+kube-state-metrics:
+  rbac: *rbac
+  customResourceState: *customResourceState

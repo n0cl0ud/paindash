@@ -4,10 +4,13 @@
 
 - **Routes of the Gateway API count in the exposure**: HTTP, gRPC, TLS, TCP and UDP routes give their Services
   the exposure of their Gateways, from the addresses of these or, when they have none, from the new
-  `exposure.gatewayClasses` (`PAINDASH_GATEWAY_CLASSES`). kube-state-metrics needs
-  [a configuration](deploy/README.md#exposure-data) to export them: until then, nothing changes. The one
-  for Traefik gains `match`: without it, two routes to the same Service made Prometheus drop a duplicate at
-  each scrape, and could fire `PrometheusDuplicateTimestamps`.
+  `exposure.gatewayClasses` (`PAINDASH_GATEWAY_CLASSES`). A Service that only gets a copy of the requests
+  (`requestMirror`) counts too.
+- **One file configures kube-state-metrics** for these routes and for Traefik:
+  [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data), to add to the values of its chart. Until
+  then, nothing changes. **If you use Traefik IngressRoutes, take it in place of your configuration**: two
+  routes to the same Service made Prometheus drop a duplicate at each scrape, and could fire
+  `PrometheusDuplicateTimestamps`.
 - **`/api/v1/findings` has pages**: `next` in the answer, `after=` in the request, and nothing skipped nor
   told twice when the list changes between two of them ([pages](docs/api.md#pages)). Findings of the same
   vulnerability and urgency now always come in the same order.

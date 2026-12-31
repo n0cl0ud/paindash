@@ -48,9 +48,15 @@ func (t *Prometheus) gatewayRoutes(ctx context.Context, sel string, pods []map[s
 		case metric == "parent" && s["parent_kind"] != "Service": // that is the route of a mesh, inside of the cluster
 			s["route"] = kind + "/" + s["route"] // two kinds can share a name
 			routed = append(routed, s)
-		case strings.HasPrefix(metric, "rule_"): // one series by rule, as two can have the same backends
+		// One name by rule, as two can have the same backends. A mirror gets a
+		// copy of the requests: whoever reaches the route sends it what they want.
+		case strings.HasPrefix(metric, "rule_"), strings.HasPrefix(metric, "mirror_"):
 			s["route"] = kind + "/" + s["route"]
 			backends = append(backends, s)
+			if s["mirror"] != "" { // of that backend only
+				backends = append(backends, map[string]string{cl: s[cl], "namespace": s["namespace"], "route": s["route"],
+					"service": s["mirror"], "service_namespace": s["mirror_namespace"], "service_kind": s["mirror_kind"]})
+			}
 		}
 	}
 	if len(routed) == 0 {

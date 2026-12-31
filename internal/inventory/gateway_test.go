@@ -1,9 +1,12 @@
 package inventory
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -118,6 +121,21 @@ func TestGatewayAPI(t *testing.T) {
 	g.app("bucket")
 	backend("httproute_rule_1", "public", "service", "bucket", "service_kind", "Backend")
 	want["app/bucket-1"] = model.ExposureNone
+	// Who gets a copy of the requests: of a rule, or of a backend, even one that
+	// is no Service.
+	for _, name := range []string{"rule-mirror", "backend-mirror", "bucket-mirror", "private-mirror"} {
+		g.app(name)
+		want["app/"+name+"-1"] = model.ExposureInternet
+	}
+	backend("httproute_mirror_3", "public", "service", "rule-mirror", "service_kind", "Service")
+	backend("grpcroute_mirror_0", "grpcroute", "service", "private-mirror")
+	want["app/private-mirror-1"] = model.ExposureInternal
+	backend("httproute_rule_2", "public", "service", "public", "mirror", "backend-mirror", "mirror_namespace", "app", "mirror_kind", "Service")
+	backend("httproute_rule_1", "public", "service", "bucket", "service_kind", "Backend", "mirror", "bucket-mirror")
+	g.add("kube_pod_container_info", podContainer("other", "copy-1", "copy"))
+	g.add("kube_endpointslice_endpoints", sliceEndpoint("other", "copy-8z99r", "copy-1", "10.42.0.9"))
+	backend("httproute_rule_3", "private", "service", "private", "mirror", "copy", "mirror_namespace", "other")
+	want["other/copy-1"] = model.ExposureInternal
 	// Routes of two kinds with the same name are two routes.
 	g.app("twin-tcp")
 	parent("httproute", "twin", "public", "Gateway")
@@ -248,5 +266,29 @@ func TestGatewayQueriesFail(t *testing.T) {
 			t.Errorf("%s: %v, want the error of the query", refused, err)
 		}
 		srv.Close()
+	}
+}
+
+// The configuration that is given for kube-state-metrics exports what is read
+// here, for as many rules as a route can have.
+func TestExposureConfiguration(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/kube-state-metrics.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(b)
+	for _, kind := range []string{"gatewayapi_gateway", "gatewayapi_listenerset", "gatewayapi_httproute", "gatewayapi_grpcroute", "gatewayapi_tlsroute", "gatewayapi_tcproute", "gatewayapi_udproute",
+		"traefik_ingressroute", "traefik_ingressroutetcp", "traefik_ingressrouteudp"} {
+		if !strings.Contains(config, "metricNamePrefix: kube_"+kind+"\n") {
+			t.Errorf("no series kube_%s_*", kind)
+		}
+	}
+	for n := range 16 {
+		for name, field := range map[string]string{"rule": "backendRefs", "mirror": "filters"} {
+			_, metric, ok := strings.Cut(config, fmt.Sprintf("name: %s_%d", name, n))
+			if path := fmt.Sprintf("path: [spec, rules, %q, %s]", strconv.Itoa(n), field); !ok || strings.Index(metric, "path: ") != strings.Index(metric, path) {
+				t.Errorf("%s_%d is not %s", name, n, path)
+			}
+		}
 	}
 }
