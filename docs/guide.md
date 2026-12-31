@@ -209,9 +209,9 @@ some containers link it and others do not, it is listed twice with **Show not li
 its own containers.
 
 What it rests on: the functions are the ones of grype's vulnerability database, which
-[takes them](https://github.com/anchore/grype/blob/v0.122.1/grype/pkg/qualifier/gosymbols/qualifier.go#L10-L19)
+[takes them](https://github.com/anchore/grype/blob/v0.124.0/grype/pkg/qualifier/gosymbols/qualifier.go#L10-L19)
 from the Go vulnerability database, compared by grype with the ones that syft read in the binary. grype
-[documents one limit](https://github.com/anchore/grype/blob/v0.122.1/grype/pkg/golang_symbol.go#L18-L20):
+[documents one limit](https://github.com/anchore/grype/blob/v0.124.0/grype/pkg/golang_symbol.go#L18-L20):
 it may not recognize a method of a generic type instantiated with another generic type. An advisory
 that names no function is not told "not linked": the version decides. Neither is what grype ignores
 because the package of the distribution that owns the binary fixed it: that stays out, as before.
@@ -223,7 +223,7 @@ and reports every vulnerability of a module at a vulnerable version, with the fu
 advisory: it does not check what is linked. On the Prometheus 2.45.0 binary it reports 93
 vulnerabilities with a function, and 159 on a stripped copy of the same binary (govulncheck v1.9.0,
 December 2026). syft reads
-[the table that the Go runtime keeps](https://github.com/anchore/syft/blob/v1.57.2/syft/pkg/cataloger/golang/symbols.go#L33-L67)
+[the table that the Go runtime keeps](https://github.com/anchore/syft/blob/v1.58.0/syft/pkg/cataloger/golang/symbols.go#L33-L67)
 in every binary, stripped or not, with the functions that the compiler inlined.
 
 ### Exposure

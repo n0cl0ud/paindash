@@ -23,6 +23,8 @@
 - The image is built, scanned and signed by three jobs, and the chart and the agent are signed by another than
   the one that builds them: what builds or scans can no longer sign. A new version of a dependency waits a
   week before its pull request, security fixes excepted.
+- syft 1.58.0 and grype 0.124.0: the `.deb` reader with a known vulnerability, which image scans never ran, is
+  gone.
 
 ## 0.10.0
 

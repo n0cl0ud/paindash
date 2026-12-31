@@ -9,12 +9,11 @@ Dockerfile from these modules instead of their release binaries. That way we can
 - keep every dependency in a `go.sum`, under the eyes of Dependabot and govulncheck.
 
 Each module pins its program with a `tool` directive. Only these dependencies differ from
-upstream (and the `golang.org/x` modules they pull along):
+upstream (and the `golang.org/x` modules they pull along, at that version or a later one):
 
 | Module | In | Override | Why |
 |---|---|---|---|
-| `golang.org/x/net` | syft, grype | v0.62.0 → v0.65.0 | CVE-2026-97044 (IDNA), CVE-2026-97047 (HTTP/2 trailers) |
-| `golang.org/x/crypto` | syft, grype | v0.58.0 → v0.62.0 | GO-2026-5932: drops the unmaintained `openpgp` packages |
+| `golang.org/x/net` | syft, grype | v0.63.0 → v0.65.0 | CVE-2026-97044 (IDNA), CVE-2026-97047 (HTTP/2 trailers) |
 | `golang.org/x/sys` | ecr-login | v0.20.0 → v0.51.0 | CVE-2026-39824 (Windows only, but image scanners report it) |
 
 Dependabot (gomod, one entry per module) proposes the bumps of each program once a release is two
