@@ -20,6 +20,9 @@
 - **Nobody takes the place of the others**: a user has 50 live streams and one search of a package at once,
   and the API tokens that are none wait for each other, so many for each address (429), never in front of the
   others. `auth.trustedProxies` names their client in every mode.
+- The image is built, scanned and signed by three jobs, and the chart and the agent are signed by another than
+  the one that builds them: what builds or scans can no longer sign. A new version of a dependency waits a
+  week before its pull request, security fixes excepted.
 
 ## 0.10.0
 

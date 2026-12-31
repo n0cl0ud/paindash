@@ -68,7 +68,10 @@ The latest release.
   chart's optional NetworkPolicy closes it to everyone but your Prometheus.
 - **Supply chain.** syft, grype and the ECR credential helper are built from pinned sources; every
   base image and CI action is pinned by digest. CI scans the image on each platform, then signs it,
-  before any tag points to it; it carries SLSA provenance and an SBOM.
+  before any tag points to it; it carries SLSA provenance and an SBOM. What builds or scans the
+  image, the chart and the agent cannot sign them. Dependabot proposes a new version of a dependency a week
+  after its release, two for the scanners, and a security fix at once. The digests of the base images
+  follow their tags each month.
 - **Runtime image.** Chainguard static (Wolfi): no shell, no package manager, no libc, a CA bundle
   that follows Mozilla's. It runs as UID 10001 with a read-only root filesystem (chart and
   manifests); to look inside the pod, attach an ephemeral container with `kubectl debug`.

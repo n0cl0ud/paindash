@@ -41,18 +41,22 @@ jobs:
     with:
       docker-build: false
 
-  docker-push:
-    name: Docker Push
+  # Three jobs, so that no third-party tool runs where it could do the work of
+  # another: what builds the image and what scans it cannot sign, what scans it
+  # cannot push, and what signs it runs cosign and docker only.
+
+  build:
+    name: Build
     runs-on: ubuntu-24.04
     needs: [verify]
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-      id-token: write # keyless signature
     outputs:
       image: ${{ steps.vars.outputs.image }}
       version: ${{ steps.vars.outputs.tag }}
+      extra-tag: ${{ steps.vars.outputs.extra-tag }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
     - name: Check out code
@@ -76,13 +80,13 @@ jobs:
         {
           echo "IMAGE=$image"
           echo "TAG=$tag"
-          echo "EXTRA_TAG=$extra"
           echo "SOURCE_DATE_EPOCH=$epoch"
           echo "IMAGE_CREATED=$(date -u -d @"$epoch" +%Y-%m-%dT%H:%M:%SZ)"
         } >> "$GITHUB_ENV"
         {
           echo "image=$image"
           echo "tag=$tag"
+          echo "extra-tag=$extra"
         } >> "$GITHUB_OUTPUT"
       timeout-minutes: 1
 
@@ -108,7 +112,7 @@ jobs:
 
     # Both platforms (arm64 cross-compiled, see the Dockerfile), with SLSA
     # provenance and an SBOM attached to the index. Pushed by digest: what the
-    # next steps check is exactly what gets tagged, and nobody pulls it before.
+    # next jobs check is exactly what gets tagged, and nobody pulls it before.
     - name: Build and push, without a tag
       id: build
       run: |
@@ -128,9 +132,34 @@ jobs:
           --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
           --metadata-file /tmp/build-metadata.json
         digest=$(jq -er '."containerimage.digest"' /tmp/build-metadata.json)
-        echo "DIGEST=${digest}" >> "$GITHUB_ENV"
         echo "digest=${digest}" >> "$GITHUB_OUTPUT"
       timeout-minutes: 20
+
+  scan:
+    name: Scan
+    runs-on: ubuntu-24.04
+    needs: [build]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+      timeout-minutes: 2
+
+    - name: Login to GitHub Container Registry
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      timeout-minutes: 2
 
     - name: Trivy scan (each platform, as pushed)
       run: |
@@ -154,6 +183,28 @@ jobs:
         go install "${GOVULNCHECK}"
         contribs/audit-scanners "${IMAGE}@${DIGEST}"
       timeout-minutes: 5
+
+  sign:
+    name: Sign and tag
+    runs-on: ubuntu-24.04
+    needs: [build, scan]
+    timeout-minutes: 15
+    permissions:
+      packages: write # the signature and the tags
+      id-token: write # keyless signature
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      TAG: ${{ needs.build.outputs.version }}
+      EXTRA_TAG: ${{ needs.build.outputs.extra-tag }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+    - name: Login to GitHub Container Registry
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      timeout-minutes: 2
 
     - name: Install cosign
       uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -187,20 +238,18 @@ jobs:
 
   # -- releases only -----------------------------------------------------------
 
-  release:
-    name: Chart and draft release
+  package:
+    name: Chart and agent
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
-    needs: [docker-push]
+    needs: [build, sign]
     timeout-minutes: 15
     permissions:
-      contents: write # draft release
-      packages: write # chart
-      id-token: write # keyless signature
+      contents: read
     env:
-      IMAGE: ${{ needs.docker-push.outputs.image }}
-      VERSION: ${{ needs.docker-push.outputs.version }}
-      DIGEST: ${{ needs.docker-push.outputs.digest }}
+      IMAGE: ${{ needs.build.outputs.image }}
+      VERSION: ${{ needs.build.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -223,6 +272,43 @@ jobs:
     - name: Build paindash-agent
       run: contribs/build-agent "${VERSION}" dist
       timeout-minutes: 5
+
+    - name: Hand them to the job that signs
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: dist
+        path: dist/
+        if-no-files-found: error
+        retention-days: 1
+      timeout-minutes: 3
+
+  release:
+    name: Sign and draft the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    needs: [build, package]
+    timeout-minutes: 15
+    permissions:
+      contents: write # draft release
+      packages: write # chart
+      id-token: write # keyless signature
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      VERSION: ${{ needs.build.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+      timeout-minutes: 2
+
+    - name: Get the chart and the agent
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: dist
+        path: dist
+      timeout-minutes: 3
 
     - name: Login to GitHub Container Registry
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

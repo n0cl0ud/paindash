@@ -4,6 +4,8 @@
 # CONTRIBUTING.md).
 # Security fixes come together too, one PR per directory: the checks scan the
 # whole project, so that a PR with one fix fails on the advisories of the others.
+# A new version waits a week before its PR, two for the scanners: the time for a
+# compromised release to be found and withdrawn. Security updates do not wait.
 # Docker digest pins are not tracked by Dependabot: see audit-docker-digests.yml.
 version: 2
 updates:
@@ -15,6 +17,8 @@ updates:
     day: monday
     time: "05:00"
     timezone: Europe/Paris
+  cooldown:
+    default-days: 7
   open-pull-requests-limit: 5
   labels: [dependencies]
   commit-message:
@@ -97,6 +101,8 @@ updates:
     day: monday
     time: "05:00"
     timezone: Europe/Paris
+  cooldown:
+    default-days: 7
   open-pull-requests-limit: 5
   labels: [dependencies]
   commit-message:
@@ -120,6 +126,8 @@ updates:
     day: monday
     time: "05:00"
     timezone: Europe/Paris
+  cooldown:
+    default-days: 7
   open-pull-requests-limit: 5
   labels: [dependencies, ci]
   commit-message:
@@ -136,6 +144,8 @@ updates:
     day: monday
     time: "05:00"
     timezone: Europe/Paris
+  cooldown:
+    default-days: 7
   open-pull-requests-limit: 5
   labels: [dependencies, docker]
   commit-message:

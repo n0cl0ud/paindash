@@ -39,6 +39,17 @@ and pitfalls.
 For maintainers. A release is a tag: CI builds the image once for both platforms, scans it, signs
 it, tags it, publishes the chart, builds `paindash-agent` and drafts the GitHub release.
 
+The versions follow [Semantic Versioning](https://semver.org). Until 1.0.0:
+
+- **0.x.0** has something new, or something to do when upgrading: "When upgrading from" says what.
+- **0.x.y** only fixes: upgrading is always safe, and asks for nothing.
+
+`/api/v1`, the settings and the values of the chart only change by addition, or say it there.
+
+A version is something to install, so changes wait for each other: they gather under "Unreleased", and a
+release has a set of them that is worth an upgrade. Bumps of dependencies go out with the next one. What does
+not wait is a fix of a vulnerability in paindash or in its image, and of something that broke.
+
 1. `contribs/set-version 1.2.3`, then in `CHANGELOG.md` rename "Unreleased" to the version and
    introduce it in a sentence. Merge it as "Bump the version to 1.2.3".
 2. `git tag -a v1.2.3 -m "paindash 1.2.3" && git push origin v1.2.3`.
@@ -55,8 +66,8 @@ A tag never moves: fix a bad release with the next one.
 
 Dependabot opens its pull requests on Monday; a maintainer goes through them every week. A pull
 request that fixes a published advisory never stays open more than 14 days: merge it, replace it with
-a newer bump, or say in it why the advisory does not apply. Then release: the fix only reaches users
-in a new image.
+a newer bump, or say in it why the advisory does not apply. Then release, when paindash runs the code
+that it fixes: the fix only reaches users in a new image. Other bumps wait for the next release.
 
 By contributing, you agree that your contributions are licensed under the [Apache-2.0](LICENSE)
 license.

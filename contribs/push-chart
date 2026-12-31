@@ -6,11 +6,12 @@ set -euo pipefail
 # contribs/push-chart <chart.tgz> <registry/repository>
 # =============================================================================
 # Pushes a packaged chart to an OCI registry, with the credentials of the
-# `docker` CLI, and prints the digest it got there.
+# `docker` CLI, and prints the digest it got there, once the registry shows this
+# very chart under it: what is signed next is not what helm says it pushed.
 #
-# Needs the `docker` CLI only. To try it on a local registry:
-#   docker run -d -p 5000:5000 registry:3
-#   PLAIN_HTTP=1 contribs/push-chart chart.tgz host.docker.internal:5000/charts
+# Needs the `docker` CLI and `jq`. To try it on a local registry:
+#   docker run -d --network host registry:3
+#   PLAIN_HTTP=1 contribs/push-chart chart.tgz localhost:5000/charts
 # =============================================================================
 
 HELM=helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e
@@ -31,13 +32,26 @@ else
 fi
 
 # shellcheck disable=SC2016 # expanded in the container
-output=$(tar -C "${tmp}" -cf - chart.tgz config.json | docker run --rm -i -e PLAIN_HTTP --entrypoint sh "${HELM}" -euc '
+output=$(tar -C "${tmp}" -cf - chart.tgz config.json | docker run --rm -i -e PLAIN_HTTP ${PLAIN_HTTP:+--network host} --entrypoint sh "${HELM}" -euc '
   mkdir /tmp/push && cd /tmp/push && tar -xf -
   helm push chart.tgz "oci://$0" --registry-config config.json ${PLAIN_HTTP:+--plain-http} 2>&1' "$2")
 echo "${output}" >&2
 digest=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' <<< "${output}")
 if [[ -z ${digest} ]]; then
   echo "✗ no digest in the output of helm push" >&2
+  exit 1
+fi
+
+docker buildx imagetools inspect --raw "$2/paindash@${digest}" > "${tmp}/manifest.json"
+pushed=$(jq -r '[.layers[].digest] | join(" ")' "${tmp}/manifest.json")
+if [[ "sha256:$(sha256sum < "${tmp}/manifest.json" | cut -d' ' -f1)" != "${digest}" || ${pushed} != "sha256:$(sha256sum < "$1" | cut -d' ' -f1)" ]]; then
+  echo "✗ ${digest} is not $1 in the registry" >&2
+  exit 1
+fi
+version=$(tar -xzOf "$1" paindash/Chart.yaml | sed -n 's/^version: //p')
+tagged=$(docker buildx imagetools inspect --raw "$2/paindash:${version}" | sha256sum | cut -d' ' -f1)
+if [[ "sha256:${tagged}" != "${digest}" ]]; then
+  echo "✗ $2/paindash:${version} is sha256:${tagged}, not ${digest}" >&2
   exit 1
 fi
 echo "${digest}"

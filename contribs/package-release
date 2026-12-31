@@ -50,6 +50,15 @@ tar -C "${tmp}" -cf - paindash | docker run --rm -i --entrypoint sh "${HELM}" -e
   mkdir /tmp/charts && cd /tmp/charts && tar -xf -
   helm package paindash >&2
   cat paindash-*.tgz' > "${out}/paindash-${version}.tgz"
+# helm writes Chart.yaml again and leaves out what .helmignore says. It adds and
+# changes nothing else.
+mkdir "${tmp}/packaged"
+tar -C "${tmp}/packaged" -xzf "${out}/paindash-${version}.tgz"
+changed=$(diff -rq "${tmp}/paindash" "${tmp}/packaged/paindash" | grep -vE "^Only in ${tmp}/paindash|/paindash/Chart.yaml differ$" || true)
+if [[ -n ${changed} || $(ls -A "${tmp}/packaged") != paindash ]]; then
+  echo "✗ the packaged chart is not the one of the sources: ${changed}" >&2
+  exit 1
+fi
 
 # Every container of the manifests runs that image: paindash and its scanner.
 cp deploy/kubernetes/paindash.yaml "${tmp}/manifests.yaml"
