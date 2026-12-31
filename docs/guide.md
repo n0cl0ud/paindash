@@ -236,7 +236,10 @@ pods:
 | Traefik IngressRoute (HTTP, TCP, UDP) | entrypoint in `PAINDASH_PUBLIC_ENTRYPOINTS` (default `web`, `websecure`), or any unclassified entrypoint | entrypoint ending in `-internal` or `-int` |
 | Ingress | class mapped to `internet` in `PAINDASH_INGRESS_CLASSES`; any other class, or none, unless it is internal | class mapped to `internal`, or an unlisted class named `internal`, `int` or `private`, alone or after a dash (`nginx-internal`) |
 | Gateway API route (HTTP, gRPC, TLS, TCP, UDP) | GatewayClass mapped to `internet` in `PAINDASH_GATEWAY_CLASSES`; or a Gateway with a public address, or one that does not tell | a Gateway whose addresses are all internal; or without an address, or with one of the cluster, when its class is mapped to `internal`, or named `internal`, `int` or `private`, alone or after a dash |
-| LoadBalancer Service | address mapped to `internet` in `PAINDASH_LOAD_BALANCERS`; any other load balancer, internal AWS Network Load Balancers included | address mapped to `internal`; private IP address, or hostname of an internal AWS Classic or Application Load Balancer (`internal-….elb.amazonaws.com`) |
+| OpenShift Route | as an Ingress, with the name of its router as class | likewise |
+| Any other route ([list](../deploy/README.md#exposure-data)) | as for a Gateway, with its own addresses, and its class in `PAINDASH_INGRESS_CLASSES`: the name of its gateway for Istio, its kind when it has none | likewise |
+| LoadBalancer Service, external IP | address mapped to `internet` in `PAINDASH_LOAD_BALANCERS`; any other load balancer, internal AWS Network Load Balancers included | address mapped to `internal`; private IP address, or hostname of an internal AWS Classic or Application Load Balancer (`internal-….elb.amazonaws.com`) |
+| NodePort Service | a node has a public address, or `PAINDASH_NODE_PORTS` is `internet` | the nodes only have private addresses, or it is `internal` |
 
 A route gives its level to the Service it targets, the Service's EndpointSlices (or Endpoints)
 give it to the pods behind it, and the widest level wins: a workload with one public and one
@@ -244,8 +247,8 @@ internal route is internet-facing. A finding's exposure is the widest among the 
 affects. What is not known to be internal (Traefik entrypoints, Ingress and Gateway classes, hostnames of
 load balancers) counts as internet-facing, and is logged, rather than being understated.
 
-When paindash finds none of the routing series (Traefik IngressRoute, Gateway API route, Ingress paths,
-LoadBalancer ingress), or a cluster has routes but no series leading from its Services to its pods, exposure is
+When paindash finds none of the routing series (Ingress paths, addresses of Services,
+routes of any kind), or a cluster has routes but no series leading from its Services to its pods, exposure is
 **not configured**: the badges, the Exposure filter and the internet-facing numbers are hidden
 instead of showing every workload as "not exposed". See the
 [FAQ](#why-is-exposure-not-configured-or-my-app-not-exposed) and
@@ -809,10 +812,9 @@ Other causes:
 
 ### Why is exposure "not configured", or my app "not exposed"?
 
-"Not configured" means the last inventory sync found none of the routing series: Traefik IngressRoute
-entrypoints or parents of Gateway API routes (which need the kube-state-metrics custom resource
-configuration in [deploy/README.md](../deploy/README.md#exposure-data)), `kube_ingress_path`, or
-`kube_service_status_load_balancer_ingress`. Or a cluster has some, but neither
+"Not configured" means the last inventory sync found none of the routing series: `kube_ingress_path`,
+LoadBalancer or NodePort Services, external IPs, OpenShift Routes, or the routes that need the
+kube-state-metrics custom resource configuration in [deploy/README.md](../deploy/README.md#exposure-data). Or a cluster has some, but neither
 `kube_endpointslice_endpoints` nor `kube_endpoint_address`: its kube-state-metrics runs without the
 `endpointslices` resource (a default since v2.18.0) and without `endpoints`, and paindash logs
 "exposure unavailable" with the cluster. Check with `make snapshot` (the EXPOSURE column).
@@ -821,13 +823,13 @@ A workload can be reachable and still show as not exposed:
 
 - its route targets another Service: when the route of an app points to a proxy in front of it
   (Pomerium, for example), the proxy's pods are internet-facing, not the app's;
-- it is routed by the Gateway API, whose series need [their configuration](../deploy/README.md#exposure-data);
-- it is behind a `VirtualService` of Istio, an `HTTPProxy` of Contour, an OpenShift Route or a NodePort, which
-  are not read;
-- it is behind the second or later Service of an IngressRoute route (only the first is exported);
+- it is behind a route other than an Ingress (Gateway API, Traefik, Istio, Contour...), whose series need
+  [their configuration](../deploy/README.md#exposure-data), or of a kind that is
+  [not in it](../deploy/README.md#another-router);
 - it is behind an Ingress with only a `defaultBackend` (no rules, so no `kube_ingress_path`);
 - it is behind a load balancer with a private IP that a NAT exposes to the internet (counted as
   internal);
+- it is reached on the network of its node (`hostNetwork`, `hostPort`), or through a tunnel;
 - its pods use the host network and kube-state-metrics exports Endpoints but not EndpointSlices
   (Endpoints only give IPs, and those pods share their node's).
 

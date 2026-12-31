@@ -80,12 +80,13 @@ for the user you are talking to.
    put in `exposure`: ask whether each one is reachable from the internet.
 
    The exposure comes from Ingresses of any class and LoadBalancer Services. If the cluster has Traefik
-   IngressRoutes, or routes of the Gateway API (read from paindash 0.11.0 on), suggest to add
+   IngressRoutes or, from paindash 0.11.0 on, routes of the Gateway API, Istio, Contour, NGINX, HAProxy, Kong,
+   APISIX, Emissary, Skipper or Knative, suggest to add
    [this file](https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/kube-state-metrics.yaml) to the
    values of their kube-state-metrics or kube-prometheus-stack ("Exposure data" in Deploying paindash): it is
-   their monitoring, so they upgrade it, not you. OpenShift Routes, NodePorts, the `VirtualService` of Istio
-   and the `HTTPProxy` of Contour are not read: if the cluster uses them, tell the user that what is only
-   behind them shows as "not exposed".
+   their monitoring, so they upgrade it, not you. If something else leads to the workloads (a tunnel, the
+   network of the nodes, another kind of route), tell the user that what is only behind it shows as "not
+   exposed".
 
 ### 3. Ask the user
 
@@ -130,13 +131,13 @@ See what the cluster routes with, and how its working routes are written:
 
 ```sh
 kubectl get ingressclass; kubectl get ingress -A
-kubectl api-resources | grep -E 'gateway.networking.k8s.io|traefik.io|route.openshift.io|networking.istio.io'
+kubectl api-resources | grep -E 'gateway.networking.k8s.io|traefik.io|route.openshift.io|networking.istio.io|projectcontour.io'
 ```
 
 | The cluster uses | Then |
 |---|---|
 | an Ingress controller, whichever it is | `ingress.enabled`, `ingress.className`, `ingress.hosts`, `ingress.tls`. Take `ingress.annotations` from an Ingress that already works there (certificate issuer, internal or public load balancer, target type), and check them in the documentation of that controller |
-| Gateway API, Traefik IngressRoute, OpenShift Route or Istio | the chart does not create these: leave `ingress.enabled` off, and write the route in a file of its own, on the model of one that works, to the Service `paindash`, port 8080. It needs the agreement of the user like the rest |
+| Gateway API, Traefik IngressRoute, OpenShift Route, Istio or Contour | the chart does not create these: leave `ingress.enabled` off, and write the route in a file of its own, on the model of one that works, to the Service `paindash`, port 8080. It needs the agreement of the user like the rest |
 | nothing yet, or just for a try | `kubectl -n paindash port-forward svc/paindash 8080`, with `auth.publicUrl: http://localhost:8080` |
 
 Whatever it is:

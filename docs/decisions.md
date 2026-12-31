@@ -158,8 +158,9 @@ have no change markers. Any counting change in the summary must be mirrored in `
 break ties between equal severities.
 
 ### 13. Exposure: three levels, never understated
-**Decision.** internet / internal / none, from Ingress classes, LoadBalancer Services, Gateways and
-Traefik IngressRoute entrypoints. Internal is what is configured so, a private IP, the hostnames that AWS
+**Decision.** internet / internal / none, from Ingress classes, the addresses of Services and Gateways, and
+the routes of any router: those that paindash knows by their own series, the others through a format that a
+configuration of kube-state-metrics gives them (`paindash_route_*`), so that a new router needs no new code. Internal is what is configured so, a private IP, the hostnames that AWS
 keeps for internal load balancers, and the classes and entrypoints named so by convention. The addresses
 of a Gateway say more than its class, since whoever writes it can ask for a public one; its private IP
 says nothing when it is one of the cluster: a load balancer that Kubernetes does not know can stand in

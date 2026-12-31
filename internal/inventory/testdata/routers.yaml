@@ -1,0 +1,339 @@
+# Routes of every router that deploy/kube-state-metrics.yaml reads. The name of
+# each Service ends with the exposure that it must get. They are in the
+# namespace "app", or in "far" when their name starts with it.
+
+# --- Gateway API: a Backend of Envoy Gateway, a ServiceImport, a Hostname of Istio
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: corp, namespace: app}
+spec: {gatewayClassName: edge, listeners: [{name: http, port: 80, protocol: HTTP}]}
+status: {addresses: [{type: IPAddress, value: 10.20.0.5}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: backends, namespace: app}
+spec:
+  parentRefs: [{name: corp}]
+  rules:
+  - backendRefs:
+    - {group: gateway.envoyproxy.io, kind: Backend, name: shop, port: 80}
+    - {group: multicluster.x-k8s.io, kind: ServiceImport, name: import-internal, port: 80}
+    - {group: networking.istio.io, kind: Hostname, name: far-hostname-internal.far.svc.cluster.local, port: 80}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata: {name: shop, namespace: app}
+spec:
+  endpoints:
+  - fqdn: {hostname: far-backend-internal.far.svc.cluster.local, port: 80}
+  - fqdn: {hostname: api.example.com, port: 443}
+---
+# --- Traefik
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: shop, namespace: app}
+spec:
+  entryPoints: [websecure]
+  routes:
+  - {kind: Rule, match: "PathPrefix(`/a`)", services: [{name: traefik-first-internet, port: 80}, {name: traefik-second-internet, port: 80}]}
+  - {kind: Rule, match: "PathPrefix(`/b`)", services: [{name: weighted, kind: TraefikService}]}
+  - {kind: Rule, match: "PathPrefix(`/c`)", services: [{name: traefik-first-internet, port: 80}]}
+---
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata: {name: weighted, namespace: app}
+spec:
+  weighted:
+    services: [{name: traefik-weighted-internet, port: 80, weight: 1}, {name: mirrored, kind: TraefikService, weight: 1}]
+---
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata: {name: mirrored, namespace: app}
+spec:
+  mirroring:
+    name: traefik-mirrored-internet
+    port: 80
+    mirrors: [{name: far-traefik-mirror-internet, namespace: far, port: 80, percent: 10}]
+---
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata: {name: unused, namespace: app}
+spec:
+  weighted: {services: [{name: traefik-unused-none, port: 80, weight: 1}]}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata: {name: shop, namespace: app}
+spec:
+  entryPoints: [db-internal]
+  routes: [{match: "HostSNI(`*`)", services: [{name: traefik-tcp-internal, port: 5432}]}]
+---
+# --- Istio
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: shop, namespace: app}
+spec:
+  hosts: [shop.example.com]
+  gateways: [mesh, istio-system/public]
+  http:
+  - match: [{uri: {prefix: /a}}]
+    route:
+    - {destination: {host: istio-route-internet, subset: v1}, weight: 90}
+    - {destination: {host: istio-route-internet, subset: v2}, weight: 10}
+    mirror: {host: istio-mirror-internet}
+  - match: [{uri: {prefix: /b}}]
+    route: [{destination: {host: far-istio-fqdn-internet.far.svc.cluster.local, port: {number: 80}}}]
+    mirrors: [{destination: {host: istio-mirrors-internet}}]
+  - match: [{uri: {prefix: /c}}]
+    delegate: {name: child, namespace: far}
+  - route: [{destination: {host: api.example.com}}]
+  tls:
+  - match: [{port: 443, sniHosts: [tls.example.com]}]
+    route: [{destination: {host: istio-tls-internet}}]
+  tcp:
+  - route: [{destination: {host: istio-tcp-internet}}]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: child, namespace: far}
+spec:
+  http: [{route: [{destination: {host: far-istio-delegate-internet}}]}]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: sidecars, namespace: app}
+spec: {hosts: [istio-mesh-none], gateways: [mesh], http: [{route: [{destination: {host: istio-mesh-none}}]}]}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: default-gateways, namespace: app}
+spec: {hosts: [istio-default-none], http: [{route: [{destination: {host: istio-default-none}}]}]}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: named, namespace: app}
+spec: {hosts: [corp.example.com], gateways: [istio-system/internal], http: [{route: [{destination: {host: istio-named-internal}}]}]}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: listed, namespace: app}
+spec: {hosts: [corp.example.com], gateways: [office], http: [{route: [{destination: {host: istio-listed-internal}}]}]}
+---
+# The Gateway "office" of another namespace is not the one that is listed.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: listed, namespace: far}
+spec: {hosts: [corp.example.com], gateways: [office], http: [{route: [{destination: {host: far-istio-listed-internet}}]}]}
+---
+# --- Contour
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: shop, namespace: app}
+spec:
+  virtualhost: {fqdn: shop.example.com}
+  routes:
+  - conditions: [{prefix: /a}]
+    services: [{name: contour-route-internet, port: 80}, {name: contour-mirror-internet, port: 80, mirror: true}]
+  - conditions: [{prefix: /b}]
+    services: [{name: contour-route-internet, port: 80}]
+  includes: [{name: child, namespace: far, conditions: [{prefix: /c}]}]
+status: {loadBalancer: {ingress: [{ip: 203.0.113.20}]}}
+---
+# Contour gives the address to all, those that nothing includes too.
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: child, namespace: far}
+spec:
+  routes: [{services: [{name: far-contour-include-internet, port: 80}]}]
+  includes: [{name: shop, namespace: app}]
+status: {loadBalancer: {ingress: [{ip: 203.0.113.20}]}}
+---
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: orphan, namespace: app}
+spec: {routes: [{services: [{name: contour-orphan-none, port: 80}]}]}
+status: {loadBalancer: {ingress: [{ip: 203.0.113.20}]}}
+---
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: corp, namespace: app}
+spec:
+  virtualhost: {fqdn: db.example.com, tls: {passthrough: true}}
+  tcpproxy: {services: [{name: contour-tcp-internal, port: 5432}]}
+status: {loadBalancer: {ingress: [{ip: 10.20.0.6}]}}
+---
+# --- NGINX Ingress Controller of F5
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata: {name: shop, namespace: app}
+spec:
+  host: shop.example.com
+  ingressClassName: nginx
+  upstreams:
+  - {name: a, service: nginx-upstream-internet, port: 80, backup: nginx-backup-internet, backupPort: 80}
+  - {name: b, service: nginx-upstream-internet, port: 80}
+  - {name: c, service: far/far-nginx-upstream-internet, port: 80}
+  routes: [{path: /a, action: {pass: a}}, {path: /b, route: far/child}]
+status: {externalEndpoints: [{ip: 203.0.113.21, ports: "[80,443]"}]}
+---
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata: {name: child, namespace: far}
+spec:
+  host: shop.example.com
+  upstreams: [{name: a, service: far-nginx-subroute-internet, port: 80}]
+  subroutes: [{path: /b, action: {pass: a}}]
+---
+apiVersion: k8s.nginx.org/v1
+kind: TransportServer
+metadata: {name: db, namespace: app}
+spec:
+  ingressClassName: nginx-internal
+  listener: {name: db, protocol: TCP}
+  upstreams: [{name: db, service: nginx-transport-internal, port: 5432}]
+  action: {pass: db}
+---
+# --- HAProxy
+apiVersion: ingress.v3.haproxy.org/v3
+kind: TCP
+metadata: {name: db, namespace: app, annotations: {ingress.class: haproxy}}
+spec:
+- name: db
+  frontend: {name: db, binds: {v4: {name: v4, port: 32766}}}
+  service: {name: haproxy-tcp-internet, port: 5432}
+  services: [{name: haproxy-switched-internet, port: 5432}]
+---
+# --- Kong
+apiVersion: configuration.konghq.com/v1beta1
+kind: TCPIngress
+metadata: {name: db, namespace: app, annotations: {kubernetes.io/ingress.class: kong}}
+spec: {rules: [{port: 9000, backend: {serviceName: kong-tcp-internal, servicePort: 5432}}]}
+status: {loadBalancer: {ingress: [{ip: 10.20.0.7}]}}
+---
+apiVersion: configuration.konghq.com/v1beta1
+kind: UDPIngress
+metadata: {name: dns, namespace: app, annotations: {kubernetes.io/ingress.class: kong}}
+spec: {rules: [{port: 9001, backend: {serviceName: kong-udp-internet, servicePort: 53}}]}
+---
+# --- Apache APISIX
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: shop, namespace: app}
+spec:
+  ingressClassName: apisix
+  http:
+  - name: a
+    match: {paths: [/a]}
+    backends: [{serviceName: apisix-http-internet, servicePort: 80}, {serviceName: apisix-split-internet, servicePort: 80}]
+  stream:
+  - {name: db, protocol: TCP, match: {ingressPort: 9100}, backend: {serviceName: apisix-stream-internet, servicePort: 5432}}
+---
+# --- Emissary-ingress
+apiVersion: getambassador.io/v3alpha1
+kind: Mapping
+metadata: {name: shop, namespace: app}
+spec: {hostname: "*", prefix: /shop/, service: "http://far-emissary-url-internet.far:8080"}
+---
+apiVersion: getambassador.io/v3alpha1
+kind: Mapping
+metadata: {name: short, namespace: app}
+spec: {hostname: "*", prefix: /short/, service: emissary-short-internet}
+---
+apiVersion: getambassador.io/v3alpha1
+kind: Mapping
+metadata: {name: self, namespace: app}
+spec: {hostname: "*", prefix: /self/, service: "127.0.0.1:8500"}
+---
+apiVersion: getambassador.io/v3alpha1
+kind: TCPMapping
+metadata: {name: db, namespace: app}
+spec: {port: 5432, service: "emissary-tcp-internet:5432"}
+---
+# --- Skipper
+apiVersion: zalando.org/v1
+kind: RouteGroup
+metadata: {name: shop, namespace: app}
+spec:
+  hosts: [shop.example.com]
+  backends: [{name: a, type: service, serviceName: skipper-internal, servicePort: 80}, {name: none, type: shunt}]
+  defaultBackends: [{backendName: a}]
+status: {loadBalancer: {routegroup: [{hostname: internal-shop-1.eu-west-1.elb.amazonaws.com}]}}
+---
+# --- AWS Load Balancer Controller: made by hand, for an Ingress, and pretending
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: by-hand, namespace: app}
+spec: {serviceRef: {name: aws-by-hand-internet, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/a/1"}
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: k8s-app-corp, namespace: app, labels: {ingress.k8s.aws/stack-namespace: app, ingress.k8s.aws/stack-name: hello}}
+spec: {serviceRef: {name: aws-ingress-internal, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/b/1"}
+---
+# It has the name of the one of Knative, below, that is internet-facing.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: hello, namespace: app}
+spec:
+  ingressClassName: alb-internal
+  rules: [{http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: aws-ingress-internal, port: {number: 80}}}}]}}]
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: pretends, namespace: app, labels: {ingress.k8s.aws/stack-name: nothing}}
+spec: {serviceRef: {name: aws-alone-internet, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/c/1"}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: aws, namespace: app}
+spec:
+  parentRefs: [{name: corp}]
+  rules:
+  - backendRefs: [{name: aws-alb-internal, port: 80}, {name: aws-nlb-internal, port: 80}, {name: aws-group-internal, port: 80}, {name: aws-service-internal, port: 80}]
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: k8s-app-alb, namespace: app, labels: {gateway.k8s.aws.alb/stack-namespace: app, gateway.k8s.aws.alb/stack-name: corp}}
+spec: {serviceRef: {name: aws-alb-internal, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/d/1"}
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: k8s-app-nlb, namespace: app, labels: {gateway.k8s.aws.nlb/stack-namespace: app, gateway.k8s.aws.nlb/stack-name: corp}}
+spec: {serviceRef: {name: aws-nlb-internal, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/e/1"}
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: k8s-app-group, namespace: app, labels: {ingress.k8s.aws/stack: shared}}
+spec: {serviceRef: {name: aws-group-internal, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/f/1"}
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata: {name: k8s-app-service, namespace: app, labels: {service.k8s.aws/stack-namespace: app, service.k8s.aws/stack-name: corp}}
+spec: {serviceRef: {name: aws-service-internal, port: 80}, targetGroupARN: "arn:aws:elasticloadbalancing:eu-west-1:000000000000:targetgroup/g/1"}
+---
+# --- Knative Serving: what it gives to its gateway. The Service of a revision
+# leads to its pods, or to the activator: "-private" always leads to the pods.
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: Ingress
+metadata: {name: hello, namespace: app, annotations: {networking.knative.dev/ingress.class: kourier.ingress.networking.knative.dev}}
+spec:
+  rules:
+  - {hosts: [hello.app.svc.cluster.local], visibility: ClusterLocal, http: {paths: [{splits: [{serviceName: knative-hello-internet, serviceNamespace: app, servicePort: 80, percent: 100}]}]}}
+  - {hosts: [hello.example.com], visibility: ExternalIP, http: {paths: [{splits: [{serviceName: knative-hello-internet, serviceNamespace: app, servicePort: 80, percent: 100}]}]}}
+status: {publicLoadBalancer: {ingress: [{domainInternal: edge.far.svc.cluster.local}]}}
+---
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: Ingress
+metadata: {name: corp, namespace: app}
+spec:
+  rules:
+  - {hosts: [corp.example.com], visibility: ExternalIP, http: {paths: [{splits: [{serviceName: knative-corp-internal, serviceNamespace: app, servicePort: 80, percent: 100}]}]}}
+status: {publicLoadBalancer: {ingress: [{domainInternal: edge-private.far.svc.cluster.local}]}}
+---
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: Ingress
+metadata: {name: local, namespace: app}
+spec:
+  rules:
+  - {hosts: [local.app.svc.cluster.local], visibility: ClusterLocal, http: {paths: [{splits: [{serviceName: knative-local-none, serviceNamespace: app, servicePort: 80, percent: 100}]}]}}
+status: {publicLoadBalancer: {ingress: [{domainInternal: edge.far.svc.cluster.local}]}}

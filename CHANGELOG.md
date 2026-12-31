@@ -2,16 +2,20 @@
 
 ## Unreleased
 
-- **Routes of the Gateway API count in the exposure**: HTTP, gRPC, TLS, TCP and UDP routes give their Services
-  the exposure of their Gateways, from the addresses of these or, when they have none, from the new
-  `exposure.gatewayClasses` (`PAINDASH_GATEWAY_CLASSES`). A Service that only gets a copy of the requests
-  (`requestMirror`) counts too. Tried with Envoy Gateway, HAProxy, Istio, NGINX Gateway
-  Fabric and Traefik.
-- **One file configures kube-state-metrics** for these routes and for Traefik:
-  [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data), to add to the values of its chart. Until
-  then, nothing changes. **If you use Traefik IngressRoutes, take it in place of your configuration**: two
-  routes to the same Service made Prometheus drop a duplicate at each scrape, and could fire
-  `PrometheusDuplicateTimestamps`.
+- **The exposure comes from any router.** Without anything to configure: NodePort Services, external IPs and
+  the Routes of OpenShift, besides Ingresses and LoadBalancer Services. With one file given to
+  kube-state-metrics, [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data): the Gateway API
+  (tried with Envoy Gateway, HAProxy, Istio, NGINX Gateway Fabric and Traefik), Traefik, Istio, Contour,
+  NGINX, HAProxy, Kong, APISIX, Emissary, Skipper, AWS target groups and Knative.
+  [Any other](deploy/README.md#another-router) can be described in a few lines.
+- **More workloads can show as exposed after the upgrade**: those behind a NodePort Service are internal, or
+  internet-facing when a node has a public address. The new `exposure.nodePorts` (`PAINDASH_NODE_PORTS`) says
+  it otherwise, and `none` leaves them out, as before.
+- **`exposure.gatewayClasses`** (`PAINDASH_GATEWAY_CLASSES`) tells who reaches the Gateways that have no
+  address, and `exposure.ingressClasses` takes the gateways of Istio and the routers of OpenShift too.
+- **If you use Traefik IngressRoutes, take the new file in place of your configuration**, which still works:
+  it gives all the Services of a route, and two routes to the same Service no longer make Prometheus drop a
+  duplicate at each scrape, which could fire `PrometheusDuplicateTimestamps`.
 - **`/api/v1/findings` has pages**: `next` in the answer, `after=` in the request, and nothing skipped nor
   told twice when the list changes between two of them ([pages](docs/api.md#pages)). Findings of the same
   vulnerability and urgency now always come in the same order.

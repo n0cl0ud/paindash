@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -307,6 +308,10 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("PAINDASH_LOAD_BALANCERS: %w", err)
 	}
+	nodePorts := os.Getenv("PAINDASH_NODE_PORTS")
+	if !slices.Contains([]string{"", model.ExposureInternet, model.ExposureInternal, model.ExposureNone}, nodePorts) {
+		return nil, fmt.Errorf("PAINDASH_NODE_PORTS: %q: want internet, internal or none", nodePorts)
+	}
 	registries := list(os.Getenv("PAINDASH_REGISTRY_ALLOW"))
 	if err := scan.ValidateRegistries(registries); err != nil {
 		return nil, fmt.Errorf("PAINDASH_REGISTRY_ALLOW: %w", err)
@@ -344,6 +349,7 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 		IngressClasses:    classes,
 		GatewayClasses:    gateways,
 		LoadBalancers:     balancers,
+		NodePorts:         nodePorts,
 		Registries:        registries,
 		BearerTokenFile:   token,
 		Headers:           headers,

@@ -51,8 +51,10 @@ type Prometheus struct {
 	// logged) rather than silently understated.
 	PublicEntrypoints []string
 	// IngressClasses maps Ingress classes to an exposure ("internet" or
-	// "internal"). Unlisted classes are internal when they are named so
-	// ("internal", "*-internal"...), internet-facing otherwise.
+	// "internal"), and what stands for one with other routers: the name of a
+	// router of OpenShift, of a gateway of Istio ("namespace/name"), or the kind
+	// of a route without a class. Unlisted ones are internal when they are named
+	// so ("internal", "*-internal"...), internet-facing otherwise.
 	IngressClasses map[string]string
 	// GatewayClasses maps the classes of the Gateway API likewise. The Gateways
 	// of an unlisted one are what their addresses say, as load balancers.
@@ -62,6 +64,10 @@ type Prometheus struct {
 	// internal when their IP is private, or their hostname one that a provider
 	// keeps for internal load balancers, internet-facing otherwise.
 	LoadBalancers map[string]string
+	// NodePorts is the exposure of the NodePort Services, "none" to leave them
+	// out. When it is empty, the addresses of the nodes tell, as the ones of a
+	// load balancer.
+	NodePorts string
 	// Registries, when set, are the only ones to scan images from (hosts, with
 	// wildcards, and maybe the start of a path): the containers of the others
 	// are left out. Whoever can write metrics chooses where syft connects.
@@ -159,48 +165,77 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 	return stripPodKeys(cs), nil
 }
 
-// exposure maps each pod to its exposure: Ingresses (by class), Traefik
-// IngressRoute entrypoints, Gateways and LoadBalancer Services give a level per Service,
+// exposure maps each pod to its exposure: what is reached from outside of a
+// cluster (Ingresses, by class, Gateways, routes of any router, LoadBalancer and
+// NodePort Services) gives a level to the Services that it leads to,
 // EndpointSlices name the pods behind each Service, and Endpoints (the default
 // of kube-state-metrics before v2.18.0) give their IPs, mapped back to pods
 // with kube_pod_info.
 func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]string, error) {
 	cl := t.clusterLabel()
-	queries := []string{"kube_service_status_load_balancer_ingress", "kube_endpoint_address", "kube_pod_info", "kube_ingress_info", "kube_ingress_path", "kube_endpointslice_endpoints"}
-	var entrypoints, routes []map[string]string
-	for _, kind := range []string{"ingressroute", "ingressroutetcp", "ingressrouteudp"} {
-		queries = append(queries, "kube_traefik_"+kind+"_entrypoint", "kube_traefik_"+kind+"_service")
-	}
-	series := map[string][]map[string]string{}
-	for _, metric := range queries {
-		res, err := t.query(ctx, metric+sel)
-		if err != nil {
+	var endpoints, pods, ingresses, paths, sliceEndpoints []map[string]string
+	for metric, res := range map[string]*[]map[string]string{"kube_endpoint_address": &endpoints, "kube_pod_info": &pods,
+		"kube_ingress_info": &ingresses, "kube_ingress_path": &paths, "kube_endpointslice_endpoints": &sliceEndpoints} {
+		var err error
+		if *res, err = t.query(ctx, metric+sel); err != nil {
 			return nil, fmt.Errorf("%s: %w", metric, err)
 		}
-		// HTTP and TCP routes can share a name: key them by kind too.
-		kind := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(metric, "kube_traefik_"), "_entrypoint"), "_service")
-		for _, m := range res {
-			m["ingressroute"] = kind + "/" + m["ingressroute"]
-		}
-		switch {
-		case strings.HasSuffix(metric, "_entrypoint"):
-			entrypoints = append(entrypoints, res...)
-		case strings.HasSuffix(metric, "_service") && strings.HasPrefix(metric, "kube_traefik_"):
-			routes = append(routes, res...)
-		default:
-			series[metric] = res
-		}
 	}
-	lbs, endpoints, pods := series[queries[0]], series[queries[1]], series[queries[2]]
-	ingresses, paths, sliceEndpoints := series[queries[3]], series[queries[4]], series[queries[5]]
-	// "none" is only trusted where routes can be followed to pods: a cluster
-	// with routes but neither EndpointSlice nor Endpoints series (resources
-	// left out of kube-state-metrics) would show every workload unexposed.
-	svcLevel, gatewayRoutes, err := t.gatewayRoutes(ctx, sel, pods) // (cluster, namespace, service)
+	inside, err := t.insideAddresses(ctx, sel, pods)
 	if err != nil {
 		return nil, err
 	}
-	routed, joined := clusters(cl, entrypoints, paths, lbs, gatewayRoutes), clusters(cl, endpoints, sliceEndpoints)
+	r := newRoutes()
+	open, err := t.openServices(ctx, sel, r, pods) // first: a Gateway can have the name of one as address
+	if err != nil {
+		return nil, err
+	}
+	gateways, err := t.gatewayRoutes(ctx, sel, r, inside)
+	if err != nil {
+		return nil, err
+	}
+	entrypoints, err := t.traefikRoutes(ctx, sel, r)
+	if err != nil {
+		return nil, err
+	}
+	openShift, err := t.openShiftRoutes(ctx, sel, r)
+	if err != nil {
+		return nil, err
+	}
+	custom, owned, err := t.customRoutes(ctx, sel, r, inside)
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range ingresses { // in lower case: Knative has a kind Ingress too
+		r.enter(objKey{i[cl], i["namespace"], "ingress/" + i["ingress"]}, t.ingressClassExposure(i["ingressclass"]))
+	}
+	for _, p := range paths { // without a Service, the backend is a resource
+		k := objKey{p[cl], p["namespace"], "ingress/" + p["ingress"]}
+		if r.level[k] == "" {
+			r.enter(k, t.ingressClassExposure(""))
+		}
+		r.lead(k, "", "", p["service_name"])
+	}
+	r.spread()
+	// What something else made (a load balancer for an Ingress) is counted
+	// through that one, unless nothing tells: anybody can write that label.
+	made := map[objKey]string{}
+	for k, lvl := range owned {
+		for _, to := range r.leads[k] {
+			if model.ExposureRank(r.level[to]) == 0 {
+				made[to] = model.WiderExposure(made[to], lvl)
+			}
+		}
+	}
+	for k, lvl := range made {
+		r.enter(k, lvl)
+	}
+	r.spread()
+
+	// "none" is only trusted where routes can be followed to pods: a cluster
+	// with routes but neither EndpointSlice nor Endpoints series (resources
+	// left out of kube-state-metrics) would show every workload unexposed.
+	routed, joined := clusters(cl, paths, open, gateways, entrypoints, openShift, custom), clusters(cl, endpoints, sliceEndpoints)
 	t.exposureAvailable = len(routed) > 0
 	for c := range routed {
 		if !joined[c] {
@@ -208,55 +243,12 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 			t.warnOnce("cluster/"+c, "exposure unavailable: routes but no kube_endpointslice_endpoints or kube_endpoint_address series: enable the endpointslices resource of kube-state-metrics", "cluster", c)
 		}
 	}
-
-	routeLevel := map[objKey]string{} // (cluster, namespace, kind/ingressroute)
-	for _, e := range entrypoints {
-		k := objKey{e[cl], e["namespace"], e["ingressroute"]}
-		routeLevel[k] = model.WiderExposure(routeLevel[k], t.entrypointExposure(e["entrypoint"]))
-	}
-	if svcLevel == nil {
-		svcLevel = map[objKey]string{}
-	}
-	for _, r := range routes {
-		if kind := r["service_kind"]; kind != "" && kind != "Service" {
-			continue // TraefikService and the like
-		}
-		lvl, ok := routeLevel[objKey{r[cl], r["namespace"], r["ingressroute"]}]
-		if !ok {
-			continue
-		}
-		ns := r["service_namespace"]
-		if ns == "" {
-			ns = r["namespace"]
-		}
-		k := objKey{r[cl], ns, r["service"]}
-		svcLevel[k] = model.WiderExposure(svcLevel[k], lvl)
-	}
-	ingressLevel := map[objKey]string{} // (cluster, namespace, ingress)
-	for _, i := range ingresses {
-		ingressLevel[objKey{i[cl], i["namespace"], i["ingress"]}] = t.ingressClassExposure(i["ingressclass"])
-	}
-	for _, p := range paths {
-		if p["service_name"] == "" {
-			continue // resource backend
-		}
-		lvl, ok := ingressLevel[objKey{p[cl], p["namespace"], p["ingress"]}]
-		if !ok {
-			lvl = t.ingressClassExposure("")
-		}
-		k := objKey{p[cl], p["namespace"], p["service_name"]}
-		svcLevel[k] = model.WiderExposure(svcLevel[k], lvl)
-	}
-	for _, lb := range lbs {
-		k := objKey{lb[cl], lb["namespace"], lb["service"]}
-		svcLevel[k] = model.WiderExposure(svcLevel[k], t.loadBalancerExposure(lb["ip"], lb["hostname"]))
-	}
 	out := map[objKey]string{}
 	// An EndpointSlice names its pods, host network ones included. Its
 	// hostname, serving and terminating labels are wrong before
 	// kube-state-metrics v2.20.0: unused.
 	byBase := map[objKey]string{} // (cluster, namespace, slice name base); long names can share a base, the widest wins
-	for k, lvl := range svcLevel {
+	for k, lvl := range r.level {
 		b := objKey{k.cluster, k.namespace, sliceBase(k.name)}
 		byBase[b] = model.WiderExposure(byBase[b], lvl)
 	}
@@ -283,7 +275,7 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 		podByIP[[2]string{p[cl], p["pod_ip"]}] = objKey{p[cl], p["namespace"], p["pod"]}
 	}
 	for _, e := range endpoints {
-		lvl, ok := svcLevel[objKey{e[cl], e["namespace"], e["endpoint"]}]
+		lvl, ok := r.level[objKey{e[cl], e["namespace"], e["endpoint"]}]
 		if !ok {
 			continue
 		}

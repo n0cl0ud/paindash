@@ -11,6 +11,7 @@ exposure:
   ingressClasses: {nginx: internet, office: internal}
   gatewayClasses: {edge: internet, office: internal}
   loadBalancers: {"*.corp.example.com": internal, 10.20.0.0/24: internet}
+  nodePorts: internal
 auth:
   pomerium:
     jwksUrl: https://authenticate.example.com/.well-known/pomerium/jwks.json

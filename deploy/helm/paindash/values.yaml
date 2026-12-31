@@ -69,7 +69,8 @@ exposure:
   # Traefik entrypoints reachable from the internet (binary default web,websecure).
   publicEntrypoints: []
   # Ingress class -> "internet" or "internal". Unlisted classes are internet-facing, unless they are
-  # named internal, int or private, alone or after a dash (nginx-internal).
+  # named internal, int or private, alone or after a dash (nginx-internal). Likewise for what stands for a
+  # class: a router of OpenShift, a gateway of Istio ("namespace/name"), or the kind of a route that has none.
   ingressClasses: {}
   # GatewayClass -> "internet" or "internal", for the Gateways without an address, or with one of the cluster. The
   # name of an unlisted class decides, as for an Ingress. "internal" does not hide a public address, nor a hostname:
@@ -79,6 +80,9 @@ exposure:
   # {"*.corp.example.com": internal, "10.20.0.0/24": internet} for private addresses behind a NAT.
   # The others are internal with a private IP or the hostname of an internal AWS load balancer.
   loadBalancers: {}
+  # Who reaches the NodePort Services: "internet", "internal", or "none" to leave them out. When it is empty, the
+  # addresses of the nodes tell, as the ones of a load balancer: internet-facing as soon as a node has a public one.
+  nodePorts: ""
 
 auth:
   # "pomerium" (verify the Pomerium JWT), "oidc" (sign in with an OpenID Connect provider), "local"

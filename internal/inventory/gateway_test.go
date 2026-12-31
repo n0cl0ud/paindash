@@ -1,12 +1,9 @@
 package inventory
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -23,7 +20,7 @@ func (g gatewayCluster) add(metric string, s map[string]string) { g[metric] = ap
 func (g gatewayCluster) gateway(name, class string, addresses ...string) {
 	g.add("kube_gatewayapi_gateway_info", lbl("namespace", "infra", "gateway", name, "gatewayclass", class))
 	for _, a := range addresses {
-		g.add("kube_gatewayapi_gateway_address", lbl("namespace", "infra", "gateway", name, "value", a))
+		g.add("kube_gatewayapi_gateway_address_info", lbl("namespace", "infra", "gateway", name, "value", a))
 	}
 }
 
@@ -36,8 +33,8 @@ func (g gatewayCluster) app(name string) {
 // route adds an app behind a Gateway.
 func (g gatewayCluster) route(kind, name, gateway string) {
 	g.app(name)
-	g.add("kube_gatewayapi_"+kind+"_parent", lbl("namespace", "app", "route", name, "parent_name", gateway, "parent_namespace", "infra", "parent_kind", "Gateway"))
-	g.add("kube_gatewayapi_"+kind+"_rule_0", lbl("namespace", "app", "route", name, "service", name, "service_kind", "Service"))
+	g.add("kube_gatewayapi_"+kind+"_parent_info", lbl("namespace", "app", "route", name, "parent_name", gateway, "parent_namespace", "infra", "parent_kind", "Gateway"))
+	g.add("kube_gatewayapi_"+kind+"_rule_0_info", lbl("namespace", "app", "route", name, "service", name, "service_kind", "Service"))
 }
 
 func TestGatewayAPI(t *testing.T) {
@@ -94,7 +91,7 @@ func TestGatewayAPI(t *testing.T) {
 	g.add("kube_pod_info", lbl("namespace", "infra", "pod", "edge-2", "pod_ip", "10.42.0.4", "host_ip", "10.0.0.2"))
 
 	parent := func(kind, route, gateway, gatewayKind string) {
-		g.add("kube_gatewayapi_"+kind+"_parent", lbl("namespace", "app", "route", route, "parent_name", gateway, "parent_namespace", "infra", "parent_kind", gatewayKind))
+		g.add("kube_gatewayapi_"+kind+"_parent_info", lbl("namespace", "app", "route", route, "parent_name", gateway, "parent_namespace", "infra", "parent_kind", gatewayKind))
 	}
 	backend := func(metric, route string, kv ...string) {
 		s := lbl("namespace", "app", "route", route)
@@ -145,7 +142,7 @@ func TestGatewayAPI(t *testing.T) {
 	// The namespace and the kind of a parent have defaults.
 	g.app("defaults")
 	g.add("kube_gatewayapi_gateway_info", lbl("namespace", "app", "gateway", "own", "gatewayclass", "edge-internal"))
-	g.add("kube_gatewayapi_httproute_parent", lbl("namespace", "app", "route", "defaults", "parent_name", "own"))
+	g.add("kube_gatewayapi_httproute_parent_info", lbl("namespace", "app", "route", "defaults", "parent_name", "own"))
 	backend("httproute_rule_0", "defaults", "service", "defaults")
 	want["app/defaults-1"] = model.ExposureInternal
 	// The ListenerSet of a Gateway, one that is not known, and a mesh.
@@ -214,8 +211,8 @@ func TestGatewayAddressUnknown(t *testing.T) {
 func TestGatewayMeshOnly(t *testing.T) {
 	g := gatewayCluster{}
 	g.app("mesh")
-	g.add("kube_gatewayapi_httproute_parent", lbl("namespace", "app", "route", "mesh", "parent_name", "mesh", "parent_kind", "Service"))
-	g.add("kube_gatewayapi_httproute_rule_0", lbl("namespace", "app", "route", "mesh", "service", "mesh"))
+	g.add("kube_gatewayapi_httproute_parent_info", lbl("namespace", "app", "route", "mesh", "parent_name", "mesh", "parent_kind", "Service"))
+	g.add("kube_gatewayapi_httproute_rule_0_info", lbl("namespace", "app", "route", "mesh", "service", "mesh"))
 	srv := fakePrometheus(t, g)
 	defer srv.Close()
 	p := &Prometheus{URL: srv.URL}
@@ -266,29 +263,5 @@ func TestGatewayQueriesFail(t *testing.T) {
 			t.Errorf("%s: %v, want the error of the query", refused, err)
 		}
 		srv.Close()
-	}
-}
-
-// The configuration that is given for kube-state-metrics exports what is read
-// here, for as many rules as a route can have.
-func TestExposureConfiguration(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/kube-state-metrics.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := string(b)
-	for _, kind := range []string{"gatewayapi_gateway", "gatewayapi_listenerset", "gatewayapi_httproute", "gatewayapi_grpcroute", "gatewayapi_tlsroute", "gatewayapi_tcproute", "gatewayapi_udproute",
-		"traefik_ingressroute", "traefik_ingressroutetcp", "traefik_ingressrouteudp"} {
-		if !strings.Contains(config, "metricNamePrefix: kube_"+kind+"\n") {
-			t.Errorf("no series kube_%s_*", kind)
-		}
-	}
-	for n := range 16 {
-		for name, field := range map[string]string{"rule": "backendRefs", "mirror": "filters"} {
-			_, metric, ok := strings.Cut(config, fmt.Sprintf("name: %s_%d", name, n))
-			if path := fmt.Sprintf("path: [spec, rules, %q, %s]", strconv.Itoa(n), field); !ok || strings.Index(metric, "path: ") != strings.Index(metric, path) {
-				t.Errorf("%s_%d is not %s", name, n, path)
-			}
-		}
 	}
 }

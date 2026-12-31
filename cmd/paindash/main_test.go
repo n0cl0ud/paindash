@@ -384,3 +384,13 @@ func TestAccessPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestNodePorts(t *testing.T) {
+	t.Setenv("PAINDASH_PROMETHEUS_URL", "http://prometheus:9090")
+	for v, ok := range map[string]bool{"": true, "internet": true, "internal": true, "none": true, "Internal": false, "public": false} {
+		t.Setenv("PAINDASH_NODE_PORTS", v)
+		if p, err := prometheusSource(nil); (err == nil) != ok || ok && p.NodePorts != v {
+			t.Errorf("%q: %+v, %v", v, p, err)
+		}
+	}
+}

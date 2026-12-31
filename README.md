@@ -59,7 +59,8 @@ Then open http://localhost:8080.
 - Who runs a library, in which versions and where, before a vulnerability in it has a number.
 - "Already fixed in test, promote" hints along your promotion chain (dev → test → prod).
 - The exposure of each workload (internet-facing, internal or not exposed), from Ingresses,
-  LoadBalancer Services, Gateway API routes and Traefik IngressRoutes.
+  LoadBalancer and NodePort Services, and the routes of the Gateway API, Traefik, Istio, Contour, OpenShift and
+  [others](deploy/README.md#exposure-data), or of [any router](deploy/README.md#another-router) that you describe.
 
 **Stay on top of it**
 
@@ -253,8 +254,8 @@ runs `go vet`, `go test -race`, govulncheck, `npm audit`, gitleaks, Trivy and ac
 are scanned on each platform, then signed, before they are tagged. See [CONTRIBUTING.md](CONTRIBUTING.md); coding agents and new
 maintainers start with [CLAUDE.md](CLAUDE.md).
 
-Next on the [roadmap](ROADMAP.md): a Kubernetes API inventory source, Gateway API routes in the
-exposure and passkeys for local accounts. paindash is maintained on a best-effort basis.
+Next on the [roadmap](ROADMAP.md): a Kubernetes API inventory source and passkeys
+for local accounts. paindash is maintained on a best-effort basis.
 
 ## License
 

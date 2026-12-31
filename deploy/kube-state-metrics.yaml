@@ -1,16 +1,51 @@
 # What paindash reads to tell who reaches each workload, for kube-state-metrics:
-# the routes of the Gateway API and the IngressRoutes of Traefik. A kind that the
-# cluster does not have is left out. Values for the charts of prometheus-community,
-# kube-state-metrics and kube-prometheus-stack alike: add -f with this file to your
-# helm upgrade. Helm replaces lists: if yours have rbac.extraRules or
-# customResourceState already, put the entries together. See README.md, "Exposure data".
+# the routes of the Gateway API, of Traefik, Istio, Contour, NGINX, HAProxy, Kong,
+# APISIX, Emissary, Skipper, AWS and Knative. A kind that the cluster does not have
+# is left out. Another router can be added: see "Another router" in README.md.
+# Values for the charts of prometheus-community, kube-state-metrics and
+# kube-prometheus-stack alike: add -f with this file to your helm upgrade. Helm
+# replaces lists: if yours have rbac.extraRules or customResourceState already, put
+# the entries together. See README.md, "Exposure data".
 rbac: &rbac
   extraRules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways, listenersets, httproutes, grpcroutes, tlsroutes, tcproutes, udproutes]
     verbs: [list, watch]
   - apiGroups: [traefik.io]
-    resources: [ingressroutes, ingressroutetcps, ingressrouteudps]
+    resources: [ingressroutes, ingressroutetcps, ingressrouteudps, traefikservices]
+    verbs: [list, watch]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources: [backends]
+    verbs: [list, watch]
+  - apiGroups: [networking.istio.io]
+    resources: [virtualservices]
+    verbs: [list, watch]
+  - apiGroups: [projectcontour.io]
+    resources: [httpproxies]
+    verbs: [list, watch]
+  - apiGroups: [k8s.nginx.org]
+    resources: [virtualservers, virtualserverroutes, transportservers]
+    verbs: [list, watch]
+  - apiGroups: [ingress.v3.haproxy.org]
+    resources: [tcps]
+    verbs: [list, watch]
+  - apiGroups: [configuration.konghq.com]
+    resources: [tcpingresses, udpingresses]
+    verbs: [list, watch]
+  - apiGroups: [apisix.apache.org]
+    resources: [apisixroutes]
+    verbs: [list, watch]
+  - apiGroups: [getambassador.io]
+    resources: [mappings, tcpmappings]
+    verbs: [list, watch]
+  - apiGroups: [zalando.org]
+    resources: [routegroups]
+    verbs: [list, watch]
+  - apiGroups: [elbv2.k8s.aws]
+    resources: [targetgroupbindings]
+    verbs: [list, watch]
+  - apiGroups: [networking.internal.knative.dev]
+    resources: [ingresses]
     verbs: [list, watch]
 customResourceState: &customResourceState
   enabled: true
@@ -18,21 +53,21 @@ customResourceState: &customResourceState
     spec:
       resources:
       # kube_gatewayapi_gateway_info{namespace,gateway,gatewayclass}
-      # kube_gatewayapi_gateway_address{namespace,gateway,value}
+      # kube_gatewayapi_gateway_address_info{namespace,gateway,value}
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: Gateway}
         metricNamePrefix: kube_gatewayapi_gateway
         labelsFromPath:
           namespace: [metadata, namespace]
           gateway: [metadata, name]
         metrics:
-        - name: info
+        - name: info_info
           help: Class of a Gateway.
           each:
             type: Info
             info:
               labelsFromPath:
                 gatewayclass: [spec, gatewayClassName]
-        - name: address
+        - name: address_info
           help: Addresses that a Gateway was given.
           each:
             type: Info
@@ -47,7 +82,7 @@ customResourceState: &customResourceState
           namespace: [metadata, namespace]
           listenerset: [metadata, name]
         metrics:
-        - name: info
+        - name: info_info
           help: Gateway of a ListenerSet.
           each:
             type: Info
@@ -55,28 +90,28 @@ customResourceState: &customResourceState
               labelsFromPath:
                 parent_name: [spec, parentRef, name]
                 parent_namespace: [spec, parentRef, namespace]
-      # kube_gatewayapi_httproute_parent{namespace,route,parent_name,parent_namespace,parent_kind,parent_section,parent_port}
-      # kube_gatewayapi_httproute_rule_<n>{namespace,route,service,service_namespace,service_kind,service_port,mirror,mirror_namespace,mirror_kind}
-      # kube_gatewayapi_httproute_mirror_<n>{namespace,route,service,service_namespace,service_kind,service_port}
+      # kube_gatewayapi_httproute_parent_info{namespace,route,parent_name,parent_namespace,parent_kind,parent_section,parent_port}
+      # kube_gatewayapi_httproute_rule_<n>_info{namespace,route,service,service_namespace,service_kind,service_port,mirror,mirror_namespace,mirror_kind}
+      # kube_gatewayapi_httproute_mirror_<n>_info{namespace,route,service,service_namespace,service_kind,service_port}
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: HTTPRoute}
         metricNamePrefix: kube_gatewayapi_httproute
         labelsFromPath: &routeLabels
           namespace: [metadata, namespace]
           route: [metadata, name]
         metrics: &routeMetrics
-        - name: parent
+        - name: parent_info
           help: Gateways a route is attached to.
           each:
             type: Info
             info:
               path: [spec, parentRefs]
-              labelsFromPath:
+              labelsFromPath: &parentRef
                 parent_name: [name]
                 parent_namespace: [namespace]
                 parent_kind: [kind]
                 parent_section: [sectionName]
                 parent_port: [port]
-        - name: rule_0
+        - name: rule_0_info
           help: Backends of the first rule of a route.
           each:
             type: Info
@@ -91,23 +126,23 @@ customResourceState: &customResourceState
                 mirror_namespace: [filters, "[type=RequestMirror]", requestMirror, backendRef, namespace]
                 mirror_kind: [filters, "[type=RequestMirror]", requestMirror, backendRef, kind]
         # One by rule, since two of them can have the same backends. A route has 16 at most.
-        - {name: rule_1, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "1", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_2, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "2", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_3, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "3", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_4, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "4", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_5, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "5", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_6, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "6", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_7, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "7", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_8, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "8", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_9, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "9", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_10, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "10", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_11, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "11", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_12, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "12", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_13, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "13", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_14, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "14", backendRefs], labelsFromPath: *backend}}}
-        - {name: rule_15, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "15", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_1_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "1", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_2_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "2", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_3_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "3", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_4_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "4", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_5_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "5", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_6_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "6", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_7_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "7", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_8_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "8", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_9_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "9", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_10_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "10", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_11_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "11", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_12_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "12", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_13_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "13", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_14_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "14", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_15_info, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "15", backendRefs], labelsFromPath: *backend}}}
         # Who gets a copy of the requests of a rule (requestMirror).
-        - name: mirror_0
+        - name: mirror_0_info
           help: Mirrors of the first rule of a route.
           each:
             type: Info
@@ -118,127 +153,472 @@ customResourceState: &customResourceState
                 service_namespace: [requestMirror, backendRef, namespace]
                 service_kind: [requestMirror, backendRef, kind]
                 service_port: [requestMirror, backendRef, port]
-        - {name: mirror_1, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "1", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_2, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "2", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_3, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "3", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_4, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "4", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_5, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "5", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_6, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "6", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_7, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "7", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_8, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "8", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_9, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "9", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_10, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "10", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_11, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "11", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_12, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "12", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_13, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "13", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_14, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "14", filters], labelsFromPath: *mirror}}}
-        - {name: mirror_15, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "15", filters], labelsFromPath: *mirror}}}
-      # The other routes have the same series: kube_gatewayapi_grpcroute_parent...
+        - {name: mirror_1_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "1", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_2_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "2", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_3_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "3", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_4_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "4", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_5_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "5", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_6_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "6", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_7_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "7", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_8_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "8", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_9_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "9", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_10_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "10", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_11_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "11", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_12_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "12", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_13_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "13", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_14_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "14", filters], labelsFromPath: *mirror}}}
+        - {name: mirror_15_info, help: Mirrors of another rule, each: {type: Info, info: {path: [spec, rules, "15", filters], labelsFromPath: *mirror}}}
+      # The other routes have the same series: kube_gatewayapi_grpcroute_parent_info...
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: GRPCRoute}
         metricNamePrefix: kube_gatewayapi_grpcroute
         labelsFromPath: *routeLabels
         metrics: *routeMetrics
+      # These have no mirrors.
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TLSRoute}
         metricNamePrefix: kube_gatewayapi_tlsroute
         labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+        metrics: &l4Metrics
+        - {name: parent_info, help: Gateways a route is attached to., each: {type: Info, info: {path: [spec, parentRefs], labelsFromPath: *parentRef}}}
+        - {name: rule_0_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "0", backendRefs], labelsFromPath: &l4Backend {service: [name], service_namespace: [namespace], service_kind: [kind], service_port: [port]}}}}
+        - {name: rule_1_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "1", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_2_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "2", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_3_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "3", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_4_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "4", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_5_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "5", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_6_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "6", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_7_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "7", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_8_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "8", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_9_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "9", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_10_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "10", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_11_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "11", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_12_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "12", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_13_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "13", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_14_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "14", backendRefs], labelsFromPath: *l4Backend}}}
+        - {name: rule_15_info, help: Backends of a rule, each: {type: Info, info: {path: [spec, rules, "15", backendRefs], labelsFromPath: *l4Backend}}}
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TCPRoute}
         metricNamePrefix: kube_gatewayapi_tcproute
         labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+        metrics: *l4Metrics
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: UDPRoute}
         metricNamePrefix: kube_gatewayapi_udproute
         labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+        metrics: *l4Metrics
       # Before the Gateway API 1.5 (TLS) and 1.6 (TCP, UDP).
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1alpha2, kind: TLSRoute}
         metricNamePrefix: kube_gatewayapi_tlsroute
         labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+        metrics: *l4Metrics
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1alpha2, kind: TCPRoute}
         metricNamePrefix: kube_gatewayapi_tcproute
         labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+        metrics: *l4Metrics
       - groupVersionKind: {group: gateway.networking.k8s.io, version: v1alpha2, kind: UDPRoute}
         metricNamePrefix: kube_gatewayapi_udproute
         labelsFromPath: *routeLabels
-        metrics: *routeMetrics
+        metrics: *l4Metrics
       # kube_traefik_ingressroute_entrypoint{namespace,ingressroute,entrypoint}
-      # kube_traefik_ingressroute_service{namespace,ingressroute,match,service,service_namespace,service_kind}
+      # kube_traefik_ingressroute_route_<n>_info{namespace,ingressroute,service,service_namespace,service_kind,service_port}
+      # One by rule here too: the first 32 (8 for TCP and UDP), and one that tells that there are more.
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRoute}
         metricNamePrefix: kube_traefik_ingressroute
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          ingressroute: [metadata, name]
+        labelsFromPath: {namespace: [metadata, namespace], ingressroute: [metadata, name]}
         metrics:
-        - name: entrypoint
-          help: Entrypoints an IngressRoute is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, entryPoints]
-              labelsFromPath:
-                entrypoint: []
-        - name: service
-          help: First Service of each route of an IngressRoute.
-          each:
-            type: Info
-            info:
-              path: [spec, routes]
-              labelsFromPath:
-                match: [match]
-                service: [services, "0", name]
-                service_namespace: [services, "0", namespace]
-                service_kind: [services, "0", kind]
-      # kube_traefik_ingressroutetcp_entrypoint / _service
+        - {name: entrypoint, help: Entrypoints of a route, each: {type: Info, info: {path: [spec, entryPoints], labelsFromPath: {entrypoint: []}}}}
+        - {name: route_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "0", services], labelsFromPath: &traefikService {service: [name], service_namespace: [namespace], service_kind: [kind], service_port: [port]}}}}
+        - {name: route_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "1", services], labelsFromPath: *traefikService}}}
+        - {name: route_2_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "2", services], labelsFromPath: *traefikService}}}
+        - {name: route_3_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "3", services], labelsFromPath: *traefikService}}}
+        - {name: route_4_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "4", services], labelsFromPath: *traefikService}}}
+        - {name: route_5_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "5", services], labelsFromPath: *traefikService}}}
+        - {name: route_6_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "6", services], labelsFromPath: *traefikService}}}
+        - {name: route_7_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "7", services], labelsFromPath: *traefikService}}}
+        - {name: route_8_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "8", services], labelsFromPath: *traefikService}}}
+        - {name: route_9_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "9", services], labelsFromPath: *traefikService}}}
+        - {name: route_10_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "10", services], labelsFromPath: *traefikService}}}
+        - {name: route_11_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "11", services], labelsFromPath: *traefikService}}}
+        - {name: route_12_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "12", services], labelsFromPath: *traefikService}}}
+        - {name: route_13_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "13", services], labelsFromPath: *traefikService}}}
+        - {name: route_14_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "14", services], labelsFromPath: *traefikService}}}
+        - {name: route_15_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "15", services], labelsFromPath: *traefikService}}}
+        - {name: route_16_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "16", services], labelsFromPath: *traefikService}}}
+        - {name: route_17_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "17", services], labelsFromPath: *traefikService}}}
+        - {name: route_18_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "18", services], labelsFromPath: *traefikService}}}
+        - {name: route_19_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "19", services], labelsFromPath: *traefikService}}}
+        - {name: route_20_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "20", services], labelsFromPath: *traefikService}}}
+        - {name: route_21_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "21", services], labelsFromPath: *traefikService}}}
+        - {name: route_22_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "22", services], labelsFromPath: *traefikService}}}
+        - {name: route_23_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "23", services], labelsFromPath: *traefikService}}}
+        - {name: route_24_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "24", services], labelsFromPath: *traefikService}}}
+        - {name: route_25_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "25", services], labelsFromPath: *traefikService}}}
+        - {name: route_26_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "26", services], labelsFromPath: *traefikService}}}
+        - {name: route_27_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "27", services], labelsFromPath: *traefikService}}}
+        - {name: route_28_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "28", services], labelsFromPath: *traefikService}}}
+        - {name: route_29_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "29", services], labelsFromPath: *traefikService}}}
+        - {name: route_30_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "30", services], labelsFromPath: *traefikService}}}
+        - {name: route_31_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "31", services], labelsFromPath: *traefikService}}}
+        - {name: route_more_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, routes, "32", services], labelsFromPath: *traefikService}}}
+      # kube_traefik_ingressroutetcp_entrypoint, kube_traefik_ingressroutetcp_route_<n>_info
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteTCP}
         metricNamePrefix: kube_traefik_ingressroutetcp
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          ingressroute: [metadata, name]
-        metrics:
-        - name: entrypoint
-          help: Entrypoints an IngressRouteTCP is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, entryPoints]
-              labelsFromPath:
-                entrypoint: []
-        - name: service
-          help: First Service of each route of an IngressRouteTCP.
-          each:
-            type: Info
-            info:
-              path: [spec, routes]
-              labelsFromPath:
-                match: [match]
-                service: [services, "0", name]
-                service_namespace: [services, "0", namespace]
-      # kube_traefik_ingressrouteudp_entrypoint / _service
+        labelsFromPath: {namespace: [metadata, namespace], ingressroute: [metadata, name]}
+        metrics: &traefikL4
+        - {name: entrypoint, help: Entrypoints of a route, each: {type: Info, info: {path: [spec, entryPoints], labelsFromPath: {entrypoint: []}}}}
+        - {name: route_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "0", services], labelsFromPath: *traefikService}}}
+        - {name: route_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "1", services], labelsFromPath: *traefikService}}}
+        - {name: route_2_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "2", services], labelsFromPath: *traefikService}}}
+        - {name: route_3_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "3", services], labelsFromPath: *traefikService}}}
+        - {name: route_4_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "4", services], labelsFromPath: *traefikService}}}
+        - {name: route_5_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "5", services], labelsFromPath: *traefikService}}}
+        - {name: route_6_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "6", services], labelsFromPath: *traefikService}}}
+        - {name: route_7_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "7", services], labelsFromPath: *traefikService}}}
+        - {name: route_more_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, routes, "8", services], labelsFromPath: *traefikService}}}
+      # kube_traefik_ingressrouteudp_entrypoint, kube_traefik_ingressrouteudp_route_<n>_info
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteUDP}
         metricNamePrefix: kube_traefik_ingressrouteudp
-        labelsFromPath:
-          namespace: [metadata, namespace]
-          ingressroute: [metadata, name]
+        labelsFromPath: {namespace: [metadata, namespace], ingressroute: [metadata, name]}
+        metrics: *traefikL4
+      # Any other router: these series say what paindash needs of a route, of whatever kind. "to" is a Service,
+      # in any way to write one, or what to_kind says, another route for example.
+      # paindash_route_entry_info{namespace,route,class,gateway}: it is reached from outside of the cluster.
+      # paindash_route_address_info{namespace,route,ip,hostname}: where, when its status says it.
+      # paindash_route_to_<any>_info{namespace,route,to,to_namespace,to_kind}: what it leads to.
+      # paindash_route_more_<any>, like "to": it has more rules than the series above.
+      # Traefik: what an IngressRoute can name in place of a Service.
+      - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: TraefikService}
+        metricNamePrefix: paindash_route
+        labelsFromPath: &route {namespace: [metadata, namespace], route: [metadata, name]}
         metrics:
-        - name: entrypoint
-          help: Entrypoints an IngressRouteUDP is attached to.
-          each:
-            type: Info
-            info:
-              path: [spec, entryPoints]
-              labelsFromPath:
-                entrypoint: []
-        - name: service
-          help: First Service of each route of an IngressRouteUDP.
-          each:
-            type: Info
-            info:
-              path: [spec, routes]
-              labelsFromPath:
-                service: [services, "0", name]
-                service_namespace: [services, "0", namespace]
+        - {name: to_weighted_info, help: Services of a TraefikService, each: {type: Info, info: {path: [spec, weighted, services], labelsFromPath: &traefikTo {to: [name], to_namespace: [namespace], to_kind: [kind], port: [port]}}}}
+        - {name: to_hashed_info, help: Services of a TraefikService, each: {type: Info, info: {path: [spec, highestRandomWeight, services], labelsFromPath: *traefikTo}}}
+        - {name: to_mirrored_info, help: Service that a TraefikService mirrors, each: {type: Info, info: {path: [spec, mirroring], labelsFromPath: *traefikTo}}}
+        - {name: to_mirror_info, help: Mirrors of a TraefikService, each: {type: Info, info: {path: [spec, mirroring, mirrors], labelsFromPath: *traefikTo}}}
+        - {name: to_first_info, help: Service of a failover, each: {type: Info, info: {path: [spec, failover, service], labelsFromPath: *traefikTo}}}
+        - {name: to_fallback_info, help: Service of a failover, each: {type: Info, info: {path: [spec, failover, fallback], labelsFromPath: *traefikTo}}}
+      # Envoy Gateway: what a route of the Gateway API can name in place of a Service.
+      - groupVersionKind: {group: gateway.envoyproxy.io, version: v1alpha1, kind: Backend}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *route
+        metrics:
+        - {name: to_info, help: Services of a Backend, each: {type: Info, info: {path: [spec, endpoints], labelsFromPath: {to: [fqdn, hostname], port: [fqdn, port]}}}}
+        - {name: to_service_info, help: Service of a Backend, each: {type: Info, info: {path: [spec, kubernetesService], labelsFromPath: {to: [name], port: [port]}}}}
+      # Istio 1.22 or later (v1beta1 before).
+      - groupVersionKind: {group: networking.istio.io, version: v1, kind: VirtualService}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *route
+        metrics:
+        - {name: entry_info, help: Gateways of a VirtualService, each: {type: Info, info: {path: [spec, gateways], labelsFromPath: {gateway: []}}}}
+        - {name: to_http_0_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "0", route], labelsFromPath: &istio {to: [destination, host], subset: [destination, subset], port: [destination, port, number]}}}}
+        - {name: to_http_1_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "1", route], labelsFromPath: *istio}}}
+        - {name: to_http_2_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "2", route], labelsFromPath: *istio}}}
+        - {name: to_http_3_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "3", route], labelsFromPath: *istio}}}
+        - {name: to_http_4_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "4", route], labelsFromPath: *istio}}}
+        - {name: to_http_5_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "5", route], labelsFromPath: *istio}}}
+        - {name: to_http_6_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "6", route], labelsFromPath: *istio}}}
+        - {name: to_http_7_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "7", route], labelsFromPath: *istio}}}
+        - {name: to_http_8_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "8", route], labelsFromPath: *istio}}}
+        - {name: to_http_9_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "9", route], labelsFromPath: *istio}}}
+        - {name: to_http_10_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "10", route], labelsFromPath: *istio}}}
+        - {name: to_http_11_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "11", route], labelsFromPath: *istio}}}
+        - {name: to_http_12_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "12", route], labelsFromPath: *istio}}}
+        - {name: to_http_13_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "13", route], labelsFromPath: *istio}}}
+        - {name: to_http_14_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "14", route], labelsFromPath: *istio}}}
+        - {name: to_http_15_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "15", route], labelsFromPath: *istio}}}
+        - {name: to_http_16_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "16", route], labelsFromPath: *istio}}}
+        - {name: to_http_17_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "17", route], labelsFromPath: *istio}}}
+        - {name: to_http_18_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "18", route], labelsFromPath: *istio}}}
+        - {name: to_http_19_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "19", route], labelsFromPath: *istio}}}
+        - {name: to_http_20_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "20", route], labelsFromPath: *istio}}}
+        - {name: to_http_21_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "21", route], labelsFromPath: *istio}}}
+        - {name: to_http_22_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "22", route], labelsFromPath: *istio}}}
+        - {name: to_http_23_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "23", route], labelsFromPath: *istio}}}
+        - {name: to_http_24_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "24", route], labelsFromPath: *istio}}}
+        - {name: to_http_25_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "25", route], labelsFromPath: *istio}}}
+        - {name: to_http_26_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "26", route], labelsFromPath: *istio}}}
+        - {name: to_http_27_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "27", route], labelsFromPath: *istio}}}
+        - {name: to_http_28_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "28", route], labelsFromPath: *istio}}}
+        - {name: to_http_29_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "29", route], labelsFromPath: *istio}}}
+        - {name: to_http_30_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "30", route], labelsFromPath: *istio}}}
+        - {name: to_http_31_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "31", route], labelsFromPath: *istio}}}
+        - {name: to_mirror_0_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "0"], labelsFromPath: &istioMirror {to: [mirror, host], subset: [mirror, subset], port: [mirror, port, number]}}}}
+        - {name: to_mirror_1_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "1"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_2_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "2"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_3_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "3"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_4_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "4"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_5_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "5"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_6_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "6"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_7_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "7"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_8_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "8"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_9_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "9"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_10_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "10"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_11_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "11"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_12_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "12"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_13_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "13"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_14_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "14"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirror_15_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "15"], labelsFromPath: *istioMirror}}}
+        - {name: to_mirrors_0_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "0", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_1_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "1", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_2_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "2", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_3_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "3", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_4_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "4", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_5_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "5", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_6_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "6", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_7_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "7", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_8_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "8", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_9_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "9", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_10_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "10", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_11_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "11", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_12_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "12", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_13_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "13", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_14_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "14", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_15_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "15", mirrors], labelsFromPath: *istio}}}
+        - {name: to_delegate_0_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "0", delegate], labelsFromPath: &object {to: [name], to_namespace: [namespace]}}}}
+        - {name: to_delegate_1_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "1", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_2_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "2", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_3_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "3", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_4_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "4", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_5_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "5", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_6_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "6", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_7_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "7", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_8_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "8", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_9_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "9", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_10_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "10", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_11_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "11", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_12_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "12", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_13_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "13", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_14_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "14", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_15_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "15", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_16_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "16", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_17_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "17", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_18_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "18", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_19_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "19", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_20_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "20", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_21_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "21", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_22_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "22", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_23_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "23", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_24_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "24", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_25_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "25", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_26_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "26", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_27_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "27", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_28_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "28", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_29_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "29", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_30_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "30", delegate], labelsFromPath: *object}}}
+        - {name: to_delegate_31_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "31", delegate], labelsFromPath: *object}}}
+        - {name: to_tls_0_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "0", route], labelsFromPath: *istio}}}
+        - {name: to_tls_1_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "1", route], labelsFromPath: *istio}}}
+        - {name: to_tls_2_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "2", route], labelsFromPath: *istio}}}
+        - {name: to_tls_3_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "3", route], labelsFromPath: *istio}}}
+        - {name: to_tls_4_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "4", route], labelsFromPath: *istio}}}
+        - {name: to_tls_5_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "5", route], labelsFromPath: *istio}}}
+        - {name: to_tls_6_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "6", route], labelsFromPath: *istio}}}
+        - {name: to_tls_7_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "7", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_0_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "0", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_1_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "1", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_2_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "2", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_3_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "3", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_4_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "4", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_5_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "5", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_6_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "6", route], labelsFromPath: *istio}}}
+        - {name: to_tcp_7_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "7", route], labelsFromPath: *istio}}}
+        - {name: more_http_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, http, "32", route], labelsFromPath: *istio}}}
+        - {name: more_tls_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, tls, "8", route], labelsFromPath: *istio}}}
+        - {name: more_tcp_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, tcp, "8", route], labelsFromPath: *istio}}}
+      # Contour.
+      - groupVersionKind: {group: projectcontour.io, version: v1, kind: HTTPProxy}
+        metricNamePrefix: paindash_route
+        labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], class: [spec, ingressClassName], class_annotation: [metadata, annotations, projectcontour.io/ingress.class], class_legacy: [metadata, annotations, kubernetes.io/ingress.class]}
+        metrics:
+        - {name: entry_info, help: A root HTTPProxy, each: {type: Info, info: {path: [spec, virtualhost], labelsFromPath: {host: [fqdn]}}}}
+        - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, loadBalancer, ingress], labelsFromPath: {ip: [ip], hostname: [hostname]}}}}
+        - {name: to_route_0_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "0", services], labelsFromPath: &contour {to: [name], port: [port], mirror: [mirror]}}}}
+        - {name: to_route_1_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "1", services], labelsFromPath: *contour}}}
+        - {name: to_route_2_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "2", services], labelsFromPath: *contour}}}
+        - {name: to_route_3_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "3", services], labelsFromPath: *contour}}}
+        - {name: to_route_4_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "4", services], labelsFromPath: *contour}}}
+        - {name: to_route_5_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "5", services], labelsFromPath: *contour}}}
+        - {name: to_route_6_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "6", services], labelsFromPath: *contour}}}
+        - {name: to_route_7_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "7", services], labelsFromPath: *contour}}}
+        - {name: to_route_8_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "8", services], labelsFromPath: *contour}}}
+        - {name: to_route_9_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "9", services], labelsFromPath: *contour}}}
+        - {name: to_route_10_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "10", services], labelsFromPath: *contour}}}
+        - {name: to_route_11_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "11", services], labelsFromPath: *contour}}}
+        - {name: to_route_12_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "12", services], labelsFromPath: *contour}}}
+        - {name: to_route_13_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "13", services], labelsFromPath: *contour}}}
+        - {name: to_route_14_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "14", services], labelsFromPath: *contour}}}
+        - {name: to_route_15_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "15", services], labelsFromPath: *contour}}}
+        - {name: to_route_16_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "16", services], labelsFromPath: *contour}}}
+        - {name: to_route_17_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "17", services], labelsFromPath: *contour}}}
+        - {name: to_route_18_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "18", services], labelsFromPath: *contour}}}
+        - {name: to_route_19_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "19", services], labelsFromPath: *contour}}}
+        - {name: to_route_20_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "20", services], labelsFromPath: *contour}}}
+        - {name: to_route_21_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "21", services], labelsFromPath: *contour}}}
+        - {name: to_route_22_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "22", services], labelsFromPath: *contour}}}
+        - {name: to_route_23_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "23", services], labelsFromPath: *contour}}}
+        - {name: to_route_24_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "24", services], labelsFromPath: *contour}}}
+        - {name: to_route_25_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "25", services], labelsFromPath: *contour}}}
+        - {name: to_route_26_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "26", services], labelsFromPath: *contour}}}
+        - {name: to_route_27_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "27", services], labelsFromPath: *contour}}}
+        - {name: to_route_28_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "28", services], labelsFromPath: *contour}}}
+        - {name: to_route_29_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "29", services], labelsFromPath: *contour}}}
+        - {name: to_route_30_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "30", services], labelsFromPath: *contour}}}
+        - {name: to_route_31_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "31", services], labelsFromPath: *contour}}}
+        - {name: to_include_0_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "0"], labelsFromPath: *object}}}
+        - {name: to_include_1_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "1"], labelsFromPath: *object}}}
+        - {name: to_include_2_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "2"], labelsFromPath: *object}}}
+        - {name: to_include_3_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "3"], labelsFromPath: *object}}}
+        - {name: to_include_4_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "4"], labelsFromPath: *object}}}
+        - {name: to_include_5_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "5"], labelsFromPath: *object}}}
+        - {name: to_include_6_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "6"], labelsFromPath: *object}}}
+        - {name: to_include_7_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "7"], labelsFromPath: *object}}}
+        - {name: to_include_8_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "8"], labelsFromPath: *object}}}
+        - {name: to_include_9_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "9"], labelsFromPath: *object}}}
+        - {name: to_include_10_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "10"], labelsFromPath: *object}}}
+        - {name: to_include_11_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "11"], labelsFromPath: *object}}}
+        - {name: to_include_12_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "12"], labelsFromPath: *object}}}
+        - {name: to_include_13_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "13"], labelsFromPath: *object}}}
+        - {name: to_include_14_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "14"], labelsFromPath: *object}}}
+        - {name: to_include_15_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "15"], labelsFromPath: *object}}}
+        - {name: to_tcp_info, help: Services of a TCP proxy, each: {type: Info, info: {path: [spec, tcpproxy, services], labelsFromPath: *contour}}}
+        - {name: to_tcp_include_info, help: HTTPProxy that has the TCP proxy, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, tcpproxy, include], labelsFromPath: *object}}}
+        - {name: to_tcp_includes_info, help: HTTPProxy that has the TCP proxy, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, tcpproxy, includes], labelsFromPath: *object}}}
+        - {name: more_route_info, help: Services of one route too many, each: {type: Info, info: {path: [spec, routes, "32", services], labelsFromPath: *contour}}}
+        - {name: more_include_info, help: One HTTPProxy too many, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "16"], labelsFromPath: *object}}}
+      # NGINX Ingress Controller, the one of F5.
+      - groupVersionKind: {group: k8s.nginx.org, version: v1, kind: VirtualServer}
+        metricNamePrefix: paindash_route
+        labelsFromPath: &classRoute {namespace: [metadata, namespace], route: [metadata, name], class: [spec, ingressClassName]}
+        metrics:
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, externalEndpoints], labelsFromPath: {ip: [ip], hostname: [hostname]}}}}
+        - {name: to_info, help: Services of the upstreams, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: &nginxUpstream {to: [service], name: [name]}}}}
+        - {name: to_backup_info, help: Services that stand in for them, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: &nginxBackup {to: [backup], port: [backupPort]}}}}
+        - {name: to_route_info, help: VirtualServerRoute that has the rules, commonLabels: {to_kind: VirtualServerRoute}, each: {type: Info, info: {path: [spec, routes], labelsFromPath: {to: [route]}}}}
+      - groupVersionKind: {group: k8s.nginx.org, version: v1, kind: VirtualServerRoute}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *classRoute
+        metrics:
+        - {name: to_info, help: Services of the upstreams, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: *nginxUpstream}}}
+        - {name: to_backup_info, help: Services that stand in for them, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: *nginxBackup}}}
+      - groupVersionKind: {group: k8s.nginx.org, version: v1, kind: TransportServer}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *classRoute
+        metrics:
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: to_info, help: Services of the upstreams, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: *nginxUpstream}}}
+        - {name: to_backup_info, help: Services that stand in for them, each: {type: Info, info: {path: [spec, upstreams], labelsFromPath: *nginxBackup}}}
+      # HAProxy Kubernetes Ingress Controller.
+      - groupVersionKind: {group: ingress.v3.haproxy.org, version: v3, kind: TCP}
+        metricNamePrefix: paindash_route
+        labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], class_annotation: [metadata, annotations, ingress.class]}
+        metrics:
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: to_info, help: Service of a TCP frontend, each: {type: Info, info: {path: [spec], labelsFromPath: {to: [service, name], name: [name]}}}}
+        - {name: to_services_0_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "0", services], labelsFromPath: &named {to: [name], port: [port]}}}}
+        - {name: to_services_1_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "1", services], labelsFromPath: *named}}}
+        - {name: to_services_2_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "2", services], labelsFromPath: *named}}}
+        - {name: to_services_3_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "3", services], labelsFromPath: *named}}}
+        - {name: to_services_4_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "4", services], labelsFromPath: *named}}}
+        - {name: to_services_5_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "5", services], labelsFromPath: *named}}}
+        - {name: to_services_6_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "6", services], labelsFromPath: *named}}}
+        - {name: to_services_7_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "7", services], labelsFromPath: *named}}}
+      # Kong Ingress Controller.
+      - groupVersionKind: {group: configuration.konghq.com, version: v1beta1, kind: TCPIngress}
+        metricNamePrefix: paindash_route
+        labelsFromPath: &kongRoute {namespace: [metadata, namespace], route: [metadata, name], class_annotation: [metadata, annotations, kubernetes.io/ingress.class]}
+        metrics: &kong
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, loadBalancer, ingress], labelsFromPath: {ip: [ip], hostname: [hostname]}}}}
+        - {name: to_info, help: Services of the rules, each: {type: Info, info: {path: [spec, rules], labelsFromPath: {to: [backend, serviceName], port: [port], host: [host]}}}}
+      - groupVersionKind: {group: configuration.konghq.com, version: v1beta1, kind: UDPIngress}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *kongRoute
+        metrics: *kong
+      # Apache APISIX.
+      - groupVersionKind: {group: apisix.apache.org, version: v2, kind: ApisixRoute}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *classRoute
+        metrics:
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: to_http_0_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "0", backends], labelsFromPath: &apisix {to: [serviceName], port: [servicePort], subset: [subset]}}}}
+        - {name: to_http_1_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "1", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_2_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "2", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_3_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "3", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_4_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "4", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_5_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "5", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_6_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "6", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_7_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "7", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_8_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "8", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_9_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "9", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_10_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "10", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_11_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "11", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_12_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "12", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_13_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "13", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_14_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "14", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_15_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "15", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_16_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "16", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_17_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "17", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_18_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "18", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_19_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "19", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_20_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "20", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_21_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "21", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_22_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "22", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_23_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "23", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_24_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "24", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_25_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "25", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_26_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "26", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_27_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "27", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_28_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "28", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_29_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "29", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_30_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "30", backends], labelsFromPath: *apisix}}}
+        - {name: to_http_31_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "31", backends], labelsFromPath: *apisix}}}
+        - {name: to_stream_info, help: Service of a TCP or UDP rule, each: {type: Info, info: {path: [spec, stream], labelsFromPath: {to: [backend, serviceName], name: [name]}}}}
+        - {name: more_http_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, http, "32", backends], labelsFromPath: *apisix}}}
+      # Emissary-ingress and Ambassador.
+      - groupVersionKind: {group: getambassador.io, version: v3alpha1, kind: Mapping}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *route
+        metrics: &emissary
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: to_info, help: Service of a Mapping, each: {type: Info, info: {path: [spec], labelsFromPath: {to: [service]}}}}
+      - groupVersionKind: {group: getambassador.io, version: v3alpha1, kind: TCPMapping}
+        metricNamePrefix: paindash_route
+        labelsFromPath: *route
+        metrics: *emissary
+      # Skipper.
+      - groupVersionKind: {group: zalando.org, version: v1, kind: RouteGroup}
+        metricNamePrefix: paindash_route
+        labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], class_annotation: [metadata, annotations, zalando.org/routegroup.class]}
+        metrics:
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, loadBalancer, routegroup], labelsFromPath: {ip: [ip], hostname: [hostname]}}}}
+        - {name: to_info, help: Services of the backends, each: {type: Info, info: {path: [spec, backends], labelsFromPath: {to: [serviceName], port: [servicePort]}}}}
+      # AWS Load Balancer Controller: a load balancer made outside of the cluster. The controller labels those
+      # that it makes for an Ingress, a Service or a Gateway, that are counted already: owner_* tells them apart.
+      - groupVersionKind: {group: elbv2.k8s.aws, version: v1beta1, kind: TargetGroupBinding}
+        metricNamePrefix: paindash_route
+        labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], owner_ingress: [metadata, labels, ingress.k8s.aws/stack-name], owner_group: [metadata, labels, ingress.k8s.aws/stack], owner_service: [metadata, labels, service.k8s.aws/stack-name], owner_alb: [metadata, labels, gateway.k8s.aws.alb/stack-name], owner_nlb: [metadata, labels, gateway.k8s.aws.nlb/stack-name]}
+        metrics:
+        - {name: entry_info, help: Reached from outside of the cluster, each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}}
+        - {name: to_info, help: Service of a target group, each: {type: Info, info: {path: [spec, serviceRef], labelsFromPath: {to: [name], port: [port]}}}}
+      # Knative Serving, whatever its networking layer.
+      - groupVersionKind: {group: networking.internal.knative.dev, version: v1alpha1, kind: Ingress}
+        metricNamePrefix: paindash_route
+        labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], class_annotation: [metadata, annotations, networking.knative.dev/ingress.class]}
+        metrics:
+        - {name: entry_info, help: Not only for the cluster, each: {type: Info, info: {path: [spec, rules, "[visibility=ExternalIP]"], labelsFromPath: {visibility: [visibility]}}}}
+        - {name: address_info, help: Where it is reached, each: {type: Info, info: {path: [status, publicLoadBalancer, ingress], labelsFromPath: {ip: [ip], hostname: [domain]}}}}
+        - {name: address_service_info, help: Service where it is reached, each: {type: Info, info: {path: [status, publicLoadBalancer, ingress], labelsFromPath: {hostname: [domainInternal]}}}}
+        - {name: to_rule_0_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "0", http, paths, "0", splits], labelsFromPath: &knative {to: [serviceName], to_namespace: [serviceNamespace], port: [servicePort]}}}}
+        - {name: to_rule_0_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "0", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_1_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "1", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_1_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "1", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_2_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "2", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_2_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "2", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_3_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "3", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_3_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "3", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_4_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "4", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_4_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "4", http, paths, "1", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_5_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: to_rule_5_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "1", splits], labelsFromPath: *knative}}}
 # The same, where kube-prometheus-stack has the values of kube-state-metrics.
 kube-state-metrics:
   rbac: *rbac

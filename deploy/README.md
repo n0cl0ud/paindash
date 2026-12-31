@@ -34,7 +34,7 @@ Every cluster to inventory runs kube-state-metrics, and its series are queryable
 | For | Series |
 |---|---|
 | Inventory | `kube_pod_container_info`, `kube_pod_init_container_info`, `kube_pod_owner`, `kube_replicaset_owner`, `kube_job_owner`, `kube_cronjob_info` |
-| Exposure | `kube_service_status_load_balancer_ingress`, `kube_ingress_info`, `kube_ingress_path`, the optional [`kube_gatewayapi_*` and `kube_traefik_*`](#exposure-data) series, `kube_service_info` with the first |
+| Exposure | `kube_service_status_load_balancer_ingress`, `kube_ingress_info`, `kube_ingress_path`, `kube_service_info`, `kube_service_spec_type`, `kube_service_spec_external_ip`, `kube_node_status_addresses`, `openshift_route_info` and `openshift_route_status` on OpenShift, and the optional [`kube_gatewayapi_*`, `kube_traefik_*` and `paindash_route_*`](#exposure-data) |
 | From Services to pods | `kube_endpointslice_endpoints`, or `kube_endpoint_address` with `kube_pod_info` |
 
 - **Several clusters:** the series must carry an env label and a cluster label (default `env` and
@@ -309,38 +309,77 @@ the same user as paindash, in its container: what pulls the images is a setting 
 
 ### Exposure data
 
-Ingresses and LoadBalancer Services need nothing beyond the default kube-state-metrics series:
-EndpointSlices (a default resource since v2.18.0) or Endpoints (the default before) lead from each
-Service to its pods. For the routes of the **Gateway API** and the **Traefik IngressRoutes**, add
-[kube-state-metrics.yaml](kube-state-metrics.yaml) to the values of your chart, `kube-prometheus-stack` or
-`kube-state-metrics`, in the command that you already upgrade it with:
+paindash only asks Prometheus. What kube-state-metrics exports by default is enough for Ingresses of any
+class, for LoadBalancer and NodePort Services and for external IPs: EndpointSlices (a default resource since
+v2.18.0) or Endpoints (the default before) lead from each Service to its pods. So is what OpenShift exports
+for its Routes. For any other route, add [kube-state-metrics.yaml](kube-state-metrics.yaml) to the values of
+your chart, `kube-prometheus-stack` or `kube-state-metrics`, in the command that you already upgrade it with:
 
 ```sh
 helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
   -f https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/kube-state-metrics.yaml
 ```
 
-- **Any controller of the Gateway API** that writes the addresses of its Gateways in their status, as the API
-  wants it. Tried with Envoy Gateway 1.10, HAProxy Unified Gateway 1.1, Istio 1.32, N42 Gateway 0.17 (once
-  HAProxy Ingress), NGINX Gateway Fabric 2.9 and Traefik 3.8. A Gateway without an address, or without a load
-  balancer (a `ClusterIP` or `NodePort` Service), counts as internet-facing, with a line in the log, until its
-  class is in `exposure.gatewayClasses` or, for Istio, its hostname in `exposure.loadBalancers`.
+| It reads | From |
+|---|---|
+| Gateway API: HTTP, gRPC, TLS, TCP and UDP routes, `ListenerSet` | any controller that writes the addresses of its Gateways in their status. Tried with Envoy Gateway 1.10, HAProxy Unified Gateway 1.1, Istio 1.32, N42 Gateway 0.17 (once HAProxy Ingress), NGINX Gateway Fabric 2.9 and Traefik 3.8 |
+| `IngressRoute`, TCP and UDP, `TraefikService` | Traefik 2.10 or later (before, the group is `traefik.containo.us`: change it in a copy) |
+| `VirtualService` | Istio 1.22 or later (before, the version is `v1beta1`) |
+| `HTTPProxy` | Contour |
+| `VirtualServer`, `VirtualServerRoute`, `TransportServer` | NGINX Ingress Controller, the one of F5 |
+| `TCP` | HAProxy Kubernetes Ingress Controller |
+| `TCPIngress`, `UDPIngress` | Kong Ingress Controller |
+| `ApisixRoute` | Apache APISIX |
+| `Mapping`, `TCPMapping` | Emissary-ingress, Ambassador |
+| `RouteGroup` | Skipper |
+| `TargetGroupBinding` | AWS Load Balancer Controller, for a load balancer made outside of the cluster |
+| `Ingress` of Knative | Knative Serving, whatever its networking layer |
+
 - **One file for every cluster.** What a cluster does not have is left out, and read once it is installed,
-  without a restart (kube-state-metrics v2.21.0). Traefik before v2.10 uses the `traefik.containo.us`
-  group: change it in a copy.
+  without a restart (kube-state-metrics v2.21.0).
 - **Helm replaces lists.** If your values have `rbac.extraRules` or a `customResourceState` already, put the
   entries together in one file.
-- **Coming from paindash 0.10 or before, with Traefik:** use this file in place of the configuration that
-  was here. Two routes to the same Service had the same series: Prometheus dropped one at each scrape, which
-  can fire `PrometheusDuplicateTimestamps`. The label `match` now tells them apart. What still does this
-  is rare: two routes of an IngressRouteUDP, or of the same `match`, to the same Service, and a rule of the
-  Gateway API that lists the same Service and port twice. The exposure is right in any case.
-- `match` is the rule of an IngressRoute as it is written: whoever reads Prometheus reads it, and one longer
-  than a `label_value_length_limit` of yours fails the scrape.
+- **Coming from paindash 0.10 or before, with Traefik:** the configuration that was here still works, but
+  only gives the first Service of each route, and two routes to the same Service have the same series:
+  Prometheus drops one at each scrape, which can fire `PrometheusDuplicateTimestamps`. Use this file instead.
+- **32 rules by route** are read (16 for the Gateway API, all that it takes, and 8 for TCP and TLS). A route
+  with more is told in the log.
 
 A standalone kube-state-metrics takes what is under `customResourceState.config` in the file given to
 `--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole needs the
 rules of `rbac.extraRules`, plus list and watch on `customresourcedefinitions` (`apiextensions.k8s.io`).
+
+### Another router
+
+Any custom resource can be read, without a change in paindash: describe it to kube-state-metrics with these
+series. For a kind `Site` that names its Services in `spec.backends`, add to `resources` in a copy of the
+file, and its group to `rbac.extraRules`:
+
+```yaml
+- groupVersionKind: {group: example.com, version: v1, kind: Site}
+  metricNamePrefix: paindash_route
+  labelsFromPath: {namespace: [metadata, namespace], route: [metadata, name], class: [spec, className]}
+  metrics:
+  - name: entry_info
+    help: Reached from outside of the cluster
+    each: {type: Info, info: {path: [metadata], labelsFromPath: {uid: [uid]}}}
+  - name: address_info
+    help: Where it is reached
+    each: {type: Info, info: {path: [status, loadBalancer, ingress], labelsFromPath: {ip: [ip], hostname: [hostname]}}}
+  - name: to_info
+    help: Services that it leads to
+    each: {type: Info, info: {path: [spec, backends], labelsFromPath: {to: [service], port: [port]}}}
+```
+
+| Series | Labels, besides `namespace` and `route` |
+|---|---|
+| `paindash_route_entry_info` | says that the route is reached from outside: without it, it only counts for the routes that lead to it. `class`, looked for in `exposure.ingressClasses` (else the kind is) |
+| `paindash_route_address_info` | `ip` or `hostname`, from the status. They decide before the class, as for a Gateway |
+| `paindash_route_to_info`, `paindash_route_to_<any>_info` | `to`: a Service, written as `shop`, `ns/shop`, `shop.ns`, `shop.ns.svc.cluster.local` or a URL. `to_namespace` when it is another one. `to_kind` when it leads to another kind of route: `commonLabels: {to_kind: Site}` |
+
+A list in a list needs a series for each number, as in the file: `path: [spec, rules, "0", backends]`. Two
+series must never have the same labels: add one that differs, such as the port. Then look at the EXPOSURE
+column of `paindash snapshot`.
 
 ### Network egress
 
@@ -779,19 +818,28 @@ its pods; the widest exposure wins.
 - **Ingresses:** by class, from `exposure.ingressClasses` (`class: internet|internal`). Unlisted
   classes are internal when they are named `internal`, `int` or `private`, alone or after a dash
   (`nginx-internal`), internet-facing otherwise; so are Ingresses without a class.
+- **OpenShift Routes:** by the name of their router, as the class of an Ingress.
 - **Gateway API:** a route has the widest exposure of its Gateways, and gives it to the Services of its
   backends. The addresses of a Gateway decide, as those of LoadBalancer Services below. When it has none,
-  or the private IP of a Service, a pod or a node, which something can stand in front of, its class does:
-  from `exposure.gatewayClasses` (`class: internet|internal`), else by its name, as for an Ingress; those
-  counted as internet-facing are logged once. A class listed as `internet` always wins; one listed as
-  `internal` does not hide a public address, nor a hostname, which whoever writes a Gateway can ask for:
-  list it in `exposure.loadBalancers` if it is internal. `kube_service_info` and `kube_pod_info`, default
-  series, tell which private IPs are the cluster's.
-- **LoadBalancer Services:** by address, from `exposure.loadBalancers` (an IP, a CIDR or a hostname
-  pattern: `internet|internal`). The others are internal when the load balancer has a private IP
+  or the private IP of a Service, a pod or a node, or the name of a Service that has no load balancer, which
+  something can stand in front of, its class does: from `exposure.gatewayClasses`
+  (`class: internet|internal`), else by its name, as for an Ingress; those counted as internet-facing are
+  logged once. A class listed as `internet` always wins; one listed as `internal` does not hide a public
+  address, nor another hostname, which whoever writes a Gateway can ask for: list it in
+  `exposure.loadBalancers` if it is internal. `kube_service_info` and `kube_pod_info`, default series, tell
+  which private IPs are the cluster's.
+- **Any other route:** likewise, by its addresses when its status has some, else by its class, from
+  `exposure.ingressClasses`. For a `VirtualService`, the class is the name of its gateway, with its namespace
+  (`istio-system/public: internet`); one for the sidecars only (`mesh`, the default) is not exposed. For a
+  kind without a class, it is the kind (`Mapping: internal`).
+- **LoadBalancer Services and external IPs:** by address, from `exposure.loadBalancers` (an IP, a CIDR or a
+  hostname pattern: `internet|internal`). The others are internal when the load balancer has a private IP
   (RFC 1918, or `fc00::/7`) or the hostname of an internal AWS Classic or Application Load Balancer
   (`internal-….elb.amazonaws.com`), internet-facing otherwise. A hostname that does not tell is logged
   once (`unclassified load balancer`).
+- **NodePort Services:** by the addresses of the nodes, likewise: internet-facing as soon as one is public.
+  `exposure.nodePorts` tells it instead: `internal` when a firewall closes these ports, `internet` when a
+  load balancer from outside of the cluster leads to them, `none` to leave these Services out.
 
 EndpointSlices name the pods behind a Service, host network ones included. Endpoints only give
 IPs, which host network pods share with their node: with Endpoints alone, those pods are not
@@ -806,11 +854,11 @@ Known limits:
   `exposure.loadBalancers`. So does a route that its Gateway refuses, as long as it names it.
 - **Understated:** a load balancer with a private IP that a NAT or a port forwarding exposes to the internet
   (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An Ingress with only a
-  `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing; OpenShift Routes,
-  NodePorts and what Istio, Contour and HAProxy have of their own (`VirtualService`, `HTTPProxy`, `TCP`) are
-  not read. Of an IngressRoute, only the first Service of each route is. Of the Gateway API, neither are the
-  backends that are a `ServiceImport`, the second mirror of a same backend, nor the routes attached to a
-  Service (a mesh).
+  `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing. A pod reached on the
+  network of its node (`hostNetwork`, `hostPort`) or through a tunnel that is configured elsewhere
+  (`cloudflared`) counts as not exposed. So do the `alternateBackends` of an OpenShift Route and, for the
+  Gateway API, an `InferencePool`, the second mirror of a same backend, and the routes attached to a Service
+  (a mesh).
 
 ## Upgrades
 

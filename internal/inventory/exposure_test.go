@@ -10,26 +10,42 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
-// fakePrometheus answers each instant query with the series of its metric, or
-// of all those that start like the one of the Gateway API.
+var matcherRe = regexp.MustCompile(`([a-z_]+)(=~?)("(?:[^"\\\\]|\\\\.)*")`)
+
+// fakePrometheus answers each instant query with the series that it selects, by
+// the name of their metric or the matchers that it has.
 func fakePrometheus(t *testing.T, series map[string][]map[string]string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("query")
-		metric := q[:strings.IndexAny(q+"{", "{")]
+		metric, selector, _ := strings.Cut(r.URL.Query().Get("query"), "{")
 		res := []map[string]any{}
 		for name, all := range series {
-			if name != metric && (metric != "" || !strings.HasPrefix(q, `{__name__=~"kube_gatewayapi_.+"`) || !strings.HasPrefix(name, "kube_gatewayapi_")) {
+			if metric != "" && name != metric {
 				continue
 			}
+		next:
 			for _, m := range all {
 				named := maps.Clone(m)
 				named["__name__"] = name
+				for _, matcher := range matcherRe.FindAllStringSubmatch(selector, -1) {
+					want, err := strconv.Unquote(matcher[3])
+					if err != nil {
+						t.Error(err)
+					}
+					if matcher[2] == "=" {
+						want = regexp.QuoteMeta(want)
+					}
+					if !regexp.MustCompile("^(?:" + want + ")$").MatchString(named[matcher[1]]) {
+						continue next
+					}
+				}
 				res = append(res, map[string]any{"metric": named, "value": []any{0, "1"}})
 			}
 		}

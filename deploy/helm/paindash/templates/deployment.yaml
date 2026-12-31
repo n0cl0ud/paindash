@@ -33,6 +33,7 @@
   "PAINDASH_INGRESS_CLASSES" (join "," $classes)
   "PAINDASH_GATEWAY_CLASSES" (join "," $gateways)
   "PAINDASH_LOAD_BALANCERS" (join "," $balancers)
+  "PAINDASH_NODE_PORTS" .Values.exposure.nodePorts
   "PAINDASH_AUTH" .Values.auth.mode
   "PAINDASH_PUBLIC_URL" .Values.auth.publicUrl
   "PAINDASH_SESSION_TTL" .Values.auth.sessionTtl
