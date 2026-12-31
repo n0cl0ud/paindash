@@ -16,14 +16,22 @@ import (
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
-// fakePrometheus answers each instant query with the series of its metric.
+// fakePrometheus answers each instant query with the series of its metric, or
+// of all those that start like the one of the Gateway API.
 func fakePrometheus(t *testing.T, series map[string][]map[string]string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("query")
 		metric := q[:strings.IndexAny(q+"{", "{")]
 		res := []map[string]any{}
-		for _, m := range series[metric] {
-			res = append(res, map[string]any{"metric": m, "value": []any{0, "1"}})
+		for name, all := range series {
+			if name != metric && (metric != "" || !strings.HasPrefix(q, `{__name__=~"kube_gatewayapi_.+"`) || !strings.HasPrefix(name, "kube_gatewayapi_")) {
+				continue
+			}
+			for _, m := range all {
+				named := maps.Clone(m)
+				named["__name__"] = name
+				res = append(res, map[string]any{"metric": named, "value": []any{0, "1"}})
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": res}})
 	}))

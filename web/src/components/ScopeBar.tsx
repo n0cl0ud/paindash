@@ -19,7 +19,7 @@ interface Option {
 
 const toggled = <T extends string>(list: T[], id: T) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
-export const EXPOSURE_MISSING = "Exposure not configured: no Ingress, Traefik IngressRoute or LoadBalancer metrics found";
+export const EXPOSURE_MISSING = "Exposure not configured: no Ingress, Gateway API, Traefik IngressRoute or LoadBalancer metrics found";
 
 /**
  * Button + popover with a search box (unless `searchable` is false) and a

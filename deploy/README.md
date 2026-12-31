@@ -311,7 +311,135 @@ the same user as paindash, in its container: what pulls the images is a setting 
 
 Ingresses and LoadBalancer Services need nothing beyond the default kube-state-metrics series:
 EndpointSlices (a default resource since v2.18.0) or Endpoints (the default before) lead from each
-Service to its pods. Traefik IngressRoutes need a custom resource state config.
+Service to its pods. The routes of the Gateway API and Traefik IngressRoutes need a custom resource
+state config: with both, one `resources` list holds the entries of the two.
+
+<details>
+<summary><b>Gateway API:</b> the kube-state-metrics configuration</summary>
+
+With the `prometheus-community/kube-state-metrics` chart (under `kube-state-metrics:` in
+kube-prometheus-stack):
+
+```yaml
+rbac:
+  extraRules:
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, listenersets, httproutes, grpcroutes, tlsroutes, tcproutes, udproutes]
+    verbs: [list, watch]
+customResourceState:
+  enabled: true
+  config:
+    spec:
+      resources:
+      # kube_gatewayapi_gateway_info{namespace,gateway,gatewayclass}
+      # kube_gatewayapi_gateway_address{namespace,gateway,value}
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: Gateway}
+        metricNamePrefix: kube_gatewayapi_gateway
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          gateway: [metadata, name]
+        metrics:
+        - name: info
+          help: Class of a Gateway.
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                gatewayclass: [spec, gatewayClassName]
+        - name: address
+          help: Addresses that a Gateway was given.
+          each:
+            type: Info
+            info:
+              path: [status, addresses]
+              labelsFromPath:
+                value: [value]
+      # kube_gatewayapi_listenerset_info{namespace,listenerset,parent_name,parent_namespace}
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: ListenerSet}
+        metricNamePrefix: kube_gatewayapi_listenerset
+        labelsFromPath:
+          namespace: [metadata, namespace]
+          listenerset: [metadata, name]
+        metrics:
+        - name: info
+          help: Gateway of a ListenerSet.
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                parent_name: [spec, parentRef, name]
+                parent_namespace: [spec, parentRef, namespace]
+      # kube_gatewayapi_httproute_parent{namespace,route,parent_name,parent_namespace,parent_kind,parent_section,parent_port}
+      # kube_gatewayapi_httproute_rule_<n>{namespace,route,service,service_namespace,service_kind,service_port}
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: HTTPRoute}
+        metricNamePrefix: kube_gatewayapi_httproute
+        labelsFromPath: &routeLabels
+          namespace: [metadata, namespace]
+          route: [metadata, name]
+        metrics: &routeMetrics
+        - name: parent
+          help: Gateways a route is attached to.
+          each:
+            type: Info
+            info:
+              path: [spec, parentRefs]
+              labelsFromPath:
+                parent_name: [name]
+                parent_namespace: [namespace]
+                parent_kind: [kind]
+                parent_section: [sectionName]
+                parent_port: [port]
+        - name: rule_0
+          help: Backends of the first rule of a route.
+          each:
+            type: Info
+            info:
+              path: [spec, rules, "0", backendRefs]
+              labelsFromPath: &backend
+                service: [name]
+                service_namespace: [namespace]
+                service_kind: [kind]
+                service_port: [port]
+        # One by rule, since two of them can have the same backends. A route has 16 at most.
+        - {name: rule_1, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "1", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_2, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "2", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_3, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "3", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_4, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "4", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_5, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "5", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_6, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "6", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_7, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "7", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_8, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "8", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_9, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "9", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_10, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "10", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_11, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "11", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_12, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "12", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_13, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "13", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_14, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "14", backendRefs], labelsFromPath: *backend}}}
+        - {name: rule_15, help: Backends of another rule, each: {type: Info, info: {path: [spec, rules, "15", backendRefs], labelsFromPath: *backend}}}
+      # The other routes have the same series: kube_gatewayapi_grpcroute_parent...
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: GRPCRoute}
+        metricNamePrefix: kube_gatewayapi_grpcroute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TLSRoute}
+        metricNamePrefix: kube_gatewayapi_tlsroute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: TCPRoute}
+        metricNamePrefix: kube_gatewayapi_tcproute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+      - groupVersionKind: {group: gateway.networking.k8s.io, version: v1, kind: UDPRoute}
+        metricNamePrefix: kube_gatewayapi_udproute
+        labelsFromPath: *routeLabels
+        metrics: *routeMetrics
+```
+
+Remove the kinds that the cluster does not have. Before Gateway API 1.5, `TLSRoute` is `v1alpha2` and
+there is no `ListenerSet`; before 1.6, `TCPRoute` and `UDPRoute` are `v1alpha2`. A rule that lists the same
+Service and port twice still gives a duplicate, that Prometheus drops: the exposure is right all the same.
+
+</details>
 
 <details>
 <summary><b>Traefik IngressRoutes:</b> the kube-state-metrics configuration</summary>
@@ -331,7 +459,7 @@ customResourceState:
     spec:
       resources:
       # kube_traefik_ingressroute_entrypoint{namespace,ingressroute,entrypoint}
-      # kube_traefik_ingressroute_service{namespace,ingressroute,service,service_namespace,service_kind}
+      # kube_traefik_ingressroute_service{namespace,ingressroute,match,service,service_namespace,service_kind}
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRoute}
         metricNamePrefix: kube_traefik_ingressroute
         labelsFromPath:
@@ -353,6 +481,7 @@ customResourceState:
             info:
               path: [spec, routes]
               labelsFromPath:
+                match: [match]
                 service: [services, "0", name]
                 service_namespace: [services, "0", namespace]
                 service_kind: [services, "0", kind]
@@ -378,6 +507,7 @@ customResourceState:
             info:
               path: [spec, routes]
               labelsFromPath:
+                match: [match]
                 service: [services, "0", name]
                 service_namespace: [services, "0", namespace]
       # kube_traefik_ingressrouteudp_entrypoint / _service
@@ -406,13 +536,17 @@ customResourceState:
                 service_namespace: [services, "0", namespace]
 ```
 
-A standalone kube-state-metrics takes the same `spec` in the file given to
-`--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole
-needs the rule above plus list and watch on `customresourcedefinitions` (`apiextensions.k8s.io`).
-Only the first Service of each route is exported; a missing `service_kind` means `Service`.
+Only the first Service of each route is exported; a missing `service_kind` means `Service`. `match` tells two
+routes to the same Service apart: without it, as before paindash 0.11.0, Prometheus drops the second and can
+fire `PrometheusDuplicateTimestamps`. It is the rule as it is written: whoever reads Prometheus reads it, and
+one longer than a `label_value_length_limit` of yours fails the scrape.
 Traefik before v2.10 uses the `traefik.containo.us` group.
 
 </details>
+
+A standalone kube-state-metrics takes the same `spec` in the file given to
+`--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole
+needs the same rules, plus list and watch on `customresourcedefinitions` (`apiextensions.k8s.io`).
 
 ### Network egress
 
@@ -851,6 +985,14 @@ its pods; the widest exposure wins.
 - **Ingresses:** by class, from `exposure.ingressClasses` (`class: internet|internal`). Unlisted
   classes are internal when they are named `internal`, `int` or `private`, alone or after a dash
   (`nginx-internal`), internet-facing otherwise; so are Ingresses without a class.
+- **Gateway API:** a route has the widest exposure of its Gateways, and gives it to the Services of its
+  backends. The addresses of a Gateway decide, as those of LoadBalancer Services below. When it has none,
+  or the private IP of a Service, a pod or a node, which something can stand in front of, its class does:
+  from `exposure.gatewayClasses` (`class: internet|internal`), else by its name, as for an Ingress; those
+  counted as internet-facing are logged once. A class listed as `internet` always wins; one listed as
+  `internal` does not hide a public address, nor a hostname, which whoever writes a Gateway can ask for:
+  list it in `exposure.loadBalancers` if it is internal. `kube_service_info` and `kube_pod_info`, default
+  series, tell which private IPs are the cluster's.
 - **LoadBalancer Services:** by address, from `exposure.loadBalancers` (an IP, a CIDR or a hostname
   pattern: `internet|internal`). The others are internal when the load balancer has a private IP
   (RFC 1918, or `fc00::/7`) or the hostname of an internal AWS Classic or Application Load Balancer
@@ -868,10 +1010,11 @@ Known limits:
 - **Overstated:** an internal AWS Network Load Balancer (the AWS Load Balancer Controller's
   default) has no marker in its hostname and counts as internet-facing, until it is listed in
   `exposure.loadBalancers`.
-- **Understated:** a load balancer with a private IP that a NAT or a port forwarding exposes to the
-  internet (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An
-  Ingress with only a `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes
-  nothing; Gateway API routes, OpenShift Routes, Istio gateways and NodePorts are not read.
+- **Understated:** a load balancer with a private IP that a NAT or a port forwarding exposes to the internet
+  (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An Ingress with only a
+  `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing; OpenShift Routes, Istio's
+  own gateways and NodePorts are not read. Of the Gateway API, neither are the targets of `requestMirror`, the
+  backends that are a `ServiceImport`, nor the routes attached to a Service (a mesh).
 
 ## Upgrades
 

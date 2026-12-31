@@ -247,6 +247,11 @@ or an existing one. Empty without a policy.
 {{- fail (printf "exposure.ingressClasses.%s: %q, want \"internet\" or \"internal\"" $class (toString $level)) }}
 {{- end }}
 {{- end }}
+{{- range $class, $level := .Values.exposure.gatewayClasses }}
+{{- if not (has $level (list "internet" "internal")) }}
+{{- fail (printf "exposure.gatewayClasses.%s: %q, want \"internet\" or \"internal\"" $class (toString $level)) }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/* Secret with the keys of the session cookies, in the modes that have sessions. */}}

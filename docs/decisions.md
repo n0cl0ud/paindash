@@ -158,10 +158,12 @@ have no change markers. Any counting change in the summary must be mirrored in `
 break ties between equal severities.
 
 ### 13. Exposure: three levels, never understated
-**Decision.** internet / internal / none, from Ingress classes, LoadBalancer Services and Traefik
-IngressRoute entrypoints. Internal is what is configured so, a private IP, the hostnames that AWS
-keeps for internal load balancers, and the classes and entrypoints named so by convention. Anything
-else counts as internet-facing, and what is ambiguous is logged.
+**Decision.** internet / internal / none, from Ingress classes, LoadBalancer Services, Gateways and
+Traefik IngressRoute entrypoints. Internal is what is configured so, a private IP, the hostnames that AWS
+keeps for internal load balancers, and the classes and entrypoints named so by convention. The addresses
+of a Gateway say more than its class, since whoever writes it can ask for a public one; its private IP
+says nothing when it is one of the cluster: a load balancer that Kubernetes does not know can stand in
+front. Anything else counts as internet-facing, and what is ambiguous is logged.
 **Why.** Understating exposure is the dangerous mistake; overstating it is merely noisy. A name that
 contains "internal" proves nothing: `internal-tools.example.com` can be public.
 **Implies.** Without routing metrics, or in a cluster with routes but no series leading to its pods,

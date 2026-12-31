@@ -59,7 +59,7 @@ Then open http://localhost:8080.
 - Who runs a library, in which versions and where, before a vulnerability in it has a number.
 - "Already fixed in test, promote" hints along your promotion chain (dev → test → prod).
 - The exposure of each workload (internet-facing, internal or not exposed), from Ingresses,
-  LoadBalancer Services and Traefik IngressRoutes.
+  LoadBalancer Services, Gateway API routes and Traefik IngressRoutes.
 
 **Stay on top of it**
 

@@ -295,6 +295,10 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("PAINDASH_INGRESS_CLASSES: %w", err)
 	}
+	gateways, err := inventory.ParseLevels(list(os.Getenv("PAINDASH_GATEWAY_CLASSES")))
+	if err != nil {
+		return nil, fmt.Errorf("PAINDASH_GATEWAY_CLASSES: %w", err)
+	}
 	balancers, err := inventory.ParseLevels(list(os.Getenv("PAINDASH_LOAD_BALANCERS")))
 	if err != nil {
 		return nil, fmt.Errorf("PAINDASH_LOAD_BALANCERS: %w", err)
@@ -334,6 +338,7 @@ func prometheusSource(envs []string) (*inventory.Prometheus, error) {
 		DefaultCluster:    os.Getenv("PAINDASH_DEFAULT_CLUSTER"),
 		PublicEntrypoints: list(os.Getenv("PAINDASH_PUBLIC_ENTRYPOINTS")),
 		IngressClasses:    classes,
+		GatewayClasses:    gateways,
 		LoadBalancers:     balancers,
 		Registries:        registries,
 		BearerTokenFile:   token,

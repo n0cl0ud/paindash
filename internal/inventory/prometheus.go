@@ -54,7 +54,10 @@ type Prometheus struct {
 	// "internal"). Unlisted classes are internal when they are named so
 	// ("internal", "*-internal"...), internet-facing otherwise.
 	IngressClasses map[string]string
-	// LoadBalancers maps addresses of LoadBalancer Services (an IP, a CIDR or a
+	// GatewayClasses maps the classes of the Gateway API likewise. The Gateways
+	// of an unlisted one are what their addresses say, as load balancers.
+	GatewayClasses map[string]string
+	// LoadBalancers maps addresses of LoadBalancer Services and Gateways (an IP, a CIDR or a
 	// hostname pattern such as "*.corp.example") to an exposure. The others are
 	// internal when their IP is private, or their hostname one that a provider
 	// keeps for internal load balancers, internet-facing otherwise.
@@ -96,7 +99,7 @@ func (t *Prometheus) BetweenRuns(c model.Container) bool {
 }
 
 // ExposureAvailable reports whether the last snapshot found routing metrics
-// (Ingress, IngressRoute or LoadBalancer) and, in every cluster with routes,
+// (Ingress, IngressRoute, Gateway API or LoadBalancer) and, in every cluster with routes,
 // the EndpointSlice or Endpoints series that lead to the pods: whether "none"
 // can be trusted.
 func (t *Prometheus) ExposureAvailable() bool { return t.exposureAvailable }
@@ -157,7 +160,7 @@ func (t *Prometheus) Snapshot(ctx context.Context) ([]model.Container, error) {
 }
 
 // exposure maps each pod to its exposure: Ingresses (by class), Traefik
-// IngressRoute entrypoints and LoadBalancer Services give a level per Service,
+// IngressRoute entrypoints, Gateways and LoadBalancer Services give a level per Service,
 // EndpointSlices name the pods behind each Service, and Endpoints (the default
 // of kube-state-metrics before v2.18.0) give their IPs, mapped back to pods
 // with kube_pod_info.
@@ -193,7 +196,11 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 	// "none" is only trusted where routes can be followed to pods: a cluster
 	// with routes but neither EndpointSlice nor Endpoints series (resources
 	// left out of kube-state-metrics) would show every workload unexposed.
-	routed, joined := clusters(cl, entrypoints, paths, lbs), clusters(cl, endpoints, sliceEndpoints)
+	svcLevel, gatewayRoutes, err := t.gatewayRoutes(ctx, sel, pods) // (cluster, namespace, service)
+	if err != nil {
+		return nil, err
+	}
+	routed, joined := clusters(cl, entrypoints, paths, lbs, gatewayRoutes), clusters(cl, endpoints, sliceEndpoints)
 	t.exposureAvailable = len(routed) > 0
 	for c := range routed {
 		if !joined[c] {
@@ -207,7 +214,9 @@ func (t *Prometheus) exposure(ctx context.Context, sel string) (map[objKey]strin
 		k := objKey{e[cl], e["namespace"], e["ingressroute"]}
 		routeLevel[k] = model.WiderExposure(routeLevel[k], t.entrypointExposure(e["entrypoint"]))
 	}
-	svcLevel := map[objKey]string{} // (cluster, namespace, service)
+	if svcLevel == nil {
+		svcLevel = map[objKey]string{}
+	}
 	for _, r := range routes {
 		if kind := r["service_kind"]; kind != "" && kind != "Service" {
 			continue // TraefikService and the like
@@ -311,11 +320,11 @@ var (
 	awsPublicRe = regexp.MustCompile(`^[^.]+\.[a-z0-9-]+\.elb\.amazonaws\.(com|com\.cn|eu)$`)
 )
 
-// loadBalancerExposure classifies an address of a LoadBalancer Service.
-func (t *Prometheus) loadBalancerExposure(ip, hostname string) string {
+// loadBalancerExposure classifies an address of a LoadBalancer Service or of a
+// Gateway. A hostname often does not say, and is then taken for internet-facing.
+func (t *Prometheus) loadBalancerExposure(ip, hostname string) (lvl string) {
 	addr, err := netip.ParseAddr(ip)
 	hostname = strings.ToLower(hostname)
-	lvl := ""
 	for pattern, l := range t.LoadBalancers {
 		if matchAddress(pattern, addr, hostname) {
 			lvl = model.WiderExposure(cmpOr(lvl, model.ExposureNone), l)

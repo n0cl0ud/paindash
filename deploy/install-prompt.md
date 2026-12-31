@@ -76,13 +76,13 @@ for the user you are talking to.
    kubectl logs paindash-snapshot; kubectl delete pod paindash-snapshot
    ```
 
-   Compare the number of workloads with the cluster. Warnings about an Ingress class or a load balancer tell
-   what to put in `exposure`: ask whether each one is reachable from the internet.
+   Compare the number of workloads with the cluster. Warnings about a class or a load balancer tell what to
+   put in `exposure`: ask whether each one is reachable from the internet.
 
    The exposure comes from Ingresses of any class, LoadBalancer Services and, with
-   [more configuration](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.10.0/deploy/README.md), Traefik
-   IngressRoutes. Gateway API, OpenShift Routes, Istio and NodePorts are not read: if the cluster uses them, tell the
-   user that what is only behind them shows as "not exposed".
+   [more configuration](https://raw.githubusercontent.com/n0cl0ud/paindash/v0.10.0/deploy/README.md), routes of the
+   Gateway API and Traefik IngressRoutes. OpenShift Routes, Istio and NodePorts are not read: if the cluster uses
+   them, tell the user that what is only behind them shows as "not exposed".
 
 ### 3. Ask the user
 

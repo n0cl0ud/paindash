@@ -9,6 +9,7 @@ promotion: [staging, prod]
 exposure:
   publicEntrypoints: [web, websecure]
   ingressClasses: {nginx: internet, office: internal}
+  gatewayClasses: {edge: internet, office: internal}
   loadBalancers: {"*.corp.example.com": internal, 10.20.0.0/24: internet}
 auth:
   pomerium:

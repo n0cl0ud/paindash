@@ -191,6 +191,8 @@ flowchart LR
     IR -->|"first Service of each route"| SVC["Service level<br/>widest wins"]
     ING["Ingress class<br/>PAINDASH_INGRESS_CLASSES"] -->|"backend Service of each path"| SVC
     LB["LoadBalancer address<br/>PAINDASH_LOAD_BALANCERS"] --> SVC
+    GW["Gateway: its addresses, else its class<br/>PAINDASH_GATEWAY_CLASSES"] --> RT["Gateway API route<br/>widest of its Gateways"]
+    RT -->|"backend Services of each rule"| SVC
     SVC -->|"EndpointSlices, or Endpoints"| POD["Pods, by name<br/>or by IP"]
     POD -->|"widest over the pods"| CT["Workload container"]
 ```
@@ -200,15 +202,16 @@ flowchart LR
 | Traefik entrypoint | `internet` if in `PAINDASH_PUBLIC_ENTRYPOINTS` (default `web`, `websecure`); `internal` if it ends in `-internal` or `-int`; anything else is `internet`, logged once as "unclassified Traefik entrypoint" |
 | IngressRoute | the widest level of its entrypoints, given to the Service of each route (`service_namespace` when set, else the route's namespace); routes to a `TraefikService` are skipped |
 | Ingress | its class mapped by `PAINDASH_INGRESS_CLASSES` (`class=internet` or `class=internal`); an unlisted class, or none, is `internal` if it is named `internal`, `int` or `private`, alone or after a dash, `internet` otherwise (logged once when the name has one of these words elsewhere); given to the Service of each path (resource backends skipped) |
+| Gateway API route (HTTP, gRPC, TLS, TCP, UDP) | the widest level of its Gateways, a `ListenerSet` standing for its Gateway; given to the Services of its backends, in their namespace. A Gateway whose class is `internet` in `PAINDASH_GATEWAY_CLASSES` is so; the others have the widest level of their addresses, classified like the ones of LoadBalancer Services. None, or a private IP that is the one of a Service, a pod or a node, leaves the class to decide: `internal` when listed or named so, as for an Ingress, else `internet`, logged once. A route whose Gateway is not known is `internet`; one attached to a Service (a mesh) is skipped |
 | LoadBalancer Service | its address mapped by `PAINDASH_LOAD_BALANCERS` (IP, CIDR or hostname pattern; the widest when several match); else `internal` if its IP is private (RFC 1918, `fc00::/7`) or, without an IP, if its hostname is the one of an internal AWS Classic or Application Load Balancer (`internal-….elb.amazonaws.com`); `internet` otherwise, logged once when the hostname does not tell |
 | Service to pods | `kube_endpointslice_endpoints`: the pods named by `targetref_name`, in slices named after the Service (`<service>-` cut to 58 characters, then 5 random characters, as the apiserver generates them); and `kube_endpoint_address` IPs, mapped back to pods with `kube_pod_info`, where host-network pods share the node IP and are skipped. Both are read; the widest level wins |
 | Workload container | the widest level over its pods (replicas can differ during a rollout); `none` without any |
 
-HTTP, TCP and UDP routes are keyed by kind, so routes with the same name do not collide.
-`exposure_available` is recorded at each sync: true when at least one entrypoint, Ingress path or
-LoadBalancer series exists, and every cluster that has some also has EndpointSlice or Endpoints
-series (a cluster without them is logged once). When false, the UI hides exposure instead of
-showing every workload as `none`.
+HTTP, TCP and UDP routes are keyed by kind, so routes with the same name do not collide. `exposure_available`
+is recorded at each sync: true when at least one entrypoint, Ingress path, parent of a Gateway API route or
+LoadBalancer series exists, and every cluster that has some also has EndpointSlice or Endpoints series (a
+cluster without them is logged once). When false, the UI hides exposure instead of showing every workload as
+`none`.
 
 ## Scanning
 
@@ -937,12 +940,11 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Finished pods.** Pods of completed Jobs, and failed or evicted pods, stay in the inventory as
   long as their pod object exists: kube-state-metrics exports their containers whatever the phase.
 - **Memory.** The read dataset (every finding of every running image) is held in memory.
-- **Exposure.** No Gateway API routes yet; only the first Service of each IngressRoute route; Traefik
-  IngressRoutes need the kube-state-metrics custom resource configuration; host-network pods are
-  only attributed through EndpointSlices; exposure stops at the Service a route targets. Internal
-  AWS Network Load Balancers count as internet-facing and private load balancers behind a NAT as
-  internal until `PAINDASH_LOAD_BALANCERS` lists them, and an Ingress with only a `defaultBackend`
-  exposes nothing.
+- **Exposure.** Gateway API routes and Traefik IngressRoutes need the kube-state-metrics custom resource
+  configuration, which exports the first Service of each IngressRoute route; host-network pods are only
+  attributed through EndpointSlices; exposure stops at the Service a route targets. Internal AWS Network
+  Load Balancers count as internet-facing and private load balancers behind a NAT as internal until
+  `PAINDASH_LOAD_BALANCERS` lists them, and an Ingress with only a `defaultBackend` exposes nothing.
 - **Authentication.** Pomerium, OpenID Connect or local accounts, or none behind another
   authenticating proxy. With OpenID Connect, someone removed from the provider or from a group stays
   in until the session expires (1 h by default).

@@ -71,7 +71,11 @@ exposure:
   # Ingress class -> "internet" or "internal". Unlisted classes are internet-facing, unless they are
   # named internal, int or private, alone or after a dash (nginx-internal).
   ingressClasses: {}
-  # Address of a LoadBalancer Service (IP, CIDR or hostname pattern) -> "internet" or "internal", e.g.
+  # GatewayClass -> "internet" or "internal", for the Gateways without an address, or with one of the cluster. The
+  # name of an unlisted class decides, as for an Ingress. "internal" does not hide a public address, nor a hostname:
+  # list it below.
+  gatewayClasses: {}
+  # Address of a LoadBalancer Service or a Gateway (IP, CIDR or hostname pattern) -> "internet" or "internal", e.g.
   # {"*.corp.example.com": internal, "10.20.0.0/24": internet} for private addresses behind a NAT.
   # The others are internal with a private IP or the hostname of an internal AWS load balancer.
   loadBalancers: {}

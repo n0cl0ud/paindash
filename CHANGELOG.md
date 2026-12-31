@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Routes of the Gateway API count in the exposure**: HTTP, gRPC, TLS, TCP and UDP routes give their Services
+  the exposure of their Gateways, from the addresses of these or, when they have none, from the new
+  `exposure.gatewayClasses` (`PAINDASH_GATEWAY_CLASSES`). kube-state-metrics needs
+  [a configuration](deploy/README.md#exposure-data) to export them: until then, nothing changes. The one
+  for Traefik gains `match`: without it, two routes to the same Service made Prometheus drop a duplicate at
+  each scrape, and could fire `PrometheusDuplicateTimestamps`.
+
 ## 0.10.0
 
 Who runs a library, before a vulnerability in it has a number; and exceptions that no longer end by surprise.

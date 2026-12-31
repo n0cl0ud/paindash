@@ -3,6 +3,10 @@
 {{- range $class, $level := .Values.exposure.ingressClasses }}
 {{- $classes = append $classes (printf "%s=%s" $class $level) }}
 {{- end }}
+{{- $gateways := list }}
+{{- range $class, $level := .Values.exposure.gatewayClasses }}
+{{- $gateways = append $gateways (printf "%s=%s" $class $level) }}
+{{- end }}
 {{- $balancers := list }}
 {{- range $address, $level := .Values.exposure.loadBalancers }}
 {{- $balancers = append $balancers (printf "%s=%s" $address $level) }}
@@ -27,6 +31,7 @@
   "PAINDASH_PROMOTION" (join "," .Values.promotion)
   "PAINDASH_PUBLIC_ENTRYPOINTS" (join "," .Values.exposure.publicEntrypoints)
   "PAINDASH_INGRESS_CLASSES" (join "," $classes)
+  "PAINDASH_GATEWAY_CLASSES" (join "," $gateways)
   "PAINDASH_LOAD_BALANCERS" (join "," $balancers)
   "PAINDASH_AUTH" .Values.auth.mode
   "PAINDASH_PUBLIC_URL" .Values.auth.publicUrl
