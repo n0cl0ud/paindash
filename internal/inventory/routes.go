@@ -33,8 +33,8 @@ func (r *routes) enter(k objKey, lvl string) {
 // namespace unless told otherwise.
 func (r *routes) lead(from objKey, namespace, kind, name string) {
 	to, ok := target(from.cluster, cmpOr(namespace, from.namespace), kind, name)
-	if !ok {
-		to, ok = r.byIP[[2]string{from.cluster, hostIP(name)}]
+	if ip := hostIP(name); ip != "" {
+		to, ok = r.byIP[[2]string{from.cluster, ip}]
 	}
 	if ok {
 		r.leads[from] = append(r.leads[from], to)
@@ -145,6 +145,7 @@ func (t *Prometheus) customRoutes(ctx context.Context, sel string, r *routes, in
 				t.warnMore(k)
 			}
 			r.lead(k, s["to_namespace"], s["to_kind"], s["to"])
+			r.lead(k, "", "", s["mirror_to"]) // of the same rule
 			if s["customresource_group"] == knativeIngress && s["to"] != "" {
 				// The Service of a revision can lead to the activator of Knative,
 				// that asks the pods through this one.

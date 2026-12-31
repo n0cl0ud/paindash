@@ -258,7 +258,7 @@ customResourceState: &customResourceState
         - {name: route_29_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "29", services], labelsFromPath: *traefikService}}}
         - {name: route_30_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "30", services], labelsFromPath: *traefikService}}}
         - {name: route_31_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "31", services], labelsFromPath: *traefikService}}}
-        - {name: route_more_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, routes, "32", services], labelsFromPath: *traefikService}}}
+        - {name: route_more_info, help: One rule too many, each: {type: Info, info: {path: [spec, routes, "32"], labelFromKey: field}}}
       # kube_traefik_ingressroutetcp_entrypoint, kube_traefik_ingressroutetcp_route_<n>_info
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteTCP}
         metricNamePrefix: kube_traefik_ingressroutetcp
@@ -274,7 +274,7 @@ customResourceState: &customResourceState
         - {name: route_5_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "5", services], labelsFromPath: *traefikService}}}
         - {name: route_6_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "6", services], labelsFromPath: *traefikService}}}
         - {name: route_7_info, help: Services of a rule, each: {type: Info, info: {path: [spec, routes, "7", services], labelsFromPath: *traefikService}}}
-        - {name: route_more_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, routes, "8", services], labelsFromPath: *traefikService}}}
+        - {name: route_more_info, help: One rule too many, each: {type: Info, info: {path: [spec, routes, "8"], labelFromKey: field}}}
       # kube_traefik_ingressrouteudp_entrypoint, kube_traefik_ingressrouteudp_route_<n>_info
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: IngressRouteUDP}
         metricNamePrefix: kube_traefik_ingressrouteudp
@@ -285,7 +285,8 @@ customResourceState: &customResourceState
       # paindash_route_entry_info{namespace,route,class,gateway}: it is reached from outside of the cluster.
       # paindash_route_address_info{namespace,route,ip,hostname}: where, when its status says it.
       # paindash_route_to_<any>_info{namespace,route,to,to_namespace,to_kind}: what it leads to.
-      # paindash_route_more_<any>, like "to": it has more rules than the series above.
+      # paindash_route_more_<any>_info{namespace,route,field}: it has more rules than the series above. Only the
+      # names of the fields of the first one are given.
       # Traefik: what an IngressRoute can name in place of a Service.
       - groupVersionKind: {group: traefik.io, version: v1alpha1, kind: TraefikService}
         metricNamePrefix: paindash_route
@@ -343,22 +344,6 @@ customResourceState: &customResourceState
         - {name: to_http_29_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "29", route], labelsFromPath: *istio}}}
         - {name: to_http_30_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "30", route], labelsFromPath: *istio}}}
         - {name: to_http_31_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "31", route], labelsFromPath: *istio}}}
-        - {name: to_mirror_0_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "0"], labelsFromPath: &istioMirror {to: [mirror, host], subset: [mirror, subset], port: [mirror, port, number]}}}}
-        - {name: to_mirror_1_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "1"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_2_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "2"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_3_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "3"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_4_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "4"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_5_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "5"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_6_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "6"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_7_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "7"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_8_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "8"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_9_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "9"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_10_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "10"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_11_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "11"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_12_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "12"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_13_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "13"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_14_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "14"], labelsFromPath: *istioMirror}}}
-        - {name: to_mirror_15_info, help: Mirror of an HTTP rule, each: {type: Info, info: {path: [spec, http, "15"], labelsFromPath: *istioMirror}}}
         - {name: to_mirrors_0_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "0", mirrors], labelsFromPath: *istio}}}
         - {name: to_mirrors_1_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "1", mirrors], labelsFromPath: *istio}}}
         - {name: to_mirrors_2_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "2", mirrors], labelsFromPath: *istio}}}
@@ -375,38 +360,54 @@ customResourceState: &customResourceState
         - {name: to_mirrors_13_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "13", mirrors], labelsFromPath: *istio}}}
         - {name: to_mirrors_14_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "14", mirrors], labelsFromPath: *istio}}}
         - {name: to_mirrors_15_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "15", mirrors], labelsFromPath: *istio}}}
-        - {name: to_delegate_0_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "0", delegate], labelsFromPath: &object {to: [name], to_namespace: [namespace]}}}}
-        - {name: to_delegate_1_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "1", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_2_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "2", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_3_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "3", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_4_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "4", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_5_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "5", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_6_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "6", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_7_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "7", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_8_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "8", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_9_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "9", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_10_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "10", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_11_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "11", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_12_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "12", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_13_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "13", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_14_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "14", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_15_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "15", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_16_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "16", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_17_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "17", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_18_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "18", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_19_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "19", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_20_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "20", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_21_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "21", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_22_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "22", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_23_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "23", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_24_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "24", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_25_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "25", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_26_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "26", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_27_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "27", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_28_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "28", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_29_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "29", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_30_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "30", delegate], labelsFromPath: *object}}}
-        - {name: to_delegate_31_info, help: VirtualService that has the rules, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "31", delegate], labelsFromPath: *object}}}
+        - {name: to_mirrors_16_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "16", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_17_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "17", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_18_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "18", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_19_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "19", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_20_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "20", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_21_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "21", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_22_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "22", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_23_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "23", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_24_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "24", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_25_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "25", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_26_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "26", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_27_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "27", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_28_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "28", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_29_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "29", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_30_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "30", mirrors], labelsFromPath: *istio}}}
+        - {name: to_mirrors_31_info, help: Mirrors of an HTTP rule, each: {type: Info, info: {path: [spec, http, "31", mirrors], labelsFromPath: *istio}}}
+        - {name: to_rule_0_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "0"], labelsFromPath: &istioRule {to: [delegate, name], to_namespace: [delegate, namespace], mirror_to: [mirror, host]}}}}
+        - {name: to_rule_1_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "1"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_2_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "2"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_3_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "3"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_4_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "4"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_5_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "5"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_6_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "6"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_7_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "7"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_8_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "8"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_9_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "9"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_10_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "10"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_11_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "11"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_12_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "12"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_13_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "13"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_14_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "14"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_15_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "15"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_16_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "16"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_17_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "17"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_18_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "18"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_19_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "19"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_20_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "20"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_21_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "21"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_22_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "22"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_23_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "23"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_24_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "24"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_25_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "25"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_26_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "26"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_27_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "27"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_28_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "28"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_29_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "29"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_30_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "30"], labelsFromPath: *istioRule}}}
+        - {name: to_rule_31_info, help: VirtualService that has the rules and mirror of an HTTP rule, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "31"], labelsFromPath: *istioRule}}}
         - {name: to_tls_0_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "0", route], labelsFromPath: *istio}}}
         - {name: to_tls_1_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "1", route], labelsFromPath: *istio}}}
         - {name: to_tls_2_info, help: Services of a TLS rule, each: {type: Info, info: {path: [spec, tls, "2", route], labelsFromPath: *istio}}}
@@ -423,12 +424,9 @@ customResourceState: &customResourceState
         - {name: to_tcp_5_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "5", route], labelsFromPath: *istio}}}
         - {name: to_tcp_6_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "6", route], labelsFromPath: *istio}}}
         - {name: to_tcp_7_info, help: Services of a TCP rule, each: {type: Info, info: {path: [spec, tcp, "7", route], labelsFromPath: *istio}}}
-        - {name: more_http_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, http, "32", route], labelsFromPath: *istio}}}
-        - {name: more_mirror_info, help: Mirror of one rule too many, each: {type: Info, info: {path: [spec, http, "16"], labelsFromPath: *istioMirror}}}
-        - {name: more_mirrors_info, help: Mirrors of one rule too many, each: {type: Info, info: {path: [spec, http, "16", mirrors], labelsFromPath: *istio}}}
-        - {name: more_delegate_info, help: VirtualService of one rule too many, commonLabels: {to_kind: VirtualService}, each: {type: Info, info: {path: [spec, http, "32", delegate], labelsFromPath: *object}}}
-        - {name: more_tls_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, tls, "8", route], labelsFromPath: *istio}}}
-        - {name: more_tcp_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, tcp, "8", route], labelsFromPath: *istio}}}
+        - {name: more_http_info, help: One rule too many, each: {type: Info, info: {path: [spec, http, "32"], labelFromKey: field}}}
+        - {name: more_tls_info, help: One rule too many, each: {type: Info, info: {path: [spec, tls, "8"], labelFromKey: field}}}
+        - {name: more_tcp_info, help: One rule too many, each: {type: Info, info: {path: [spec, tcp, "8"], labelFromKey: field}}}
       # Contour.
       - groupVersionKind: {group: projectcontour.io, version: v1, kind: HTTPProxy}
         metricNamePrefix: paindash_route
@@ -468,7 +466,7 @@ customResourceState: &customResourceState
         - {name: to_route_29_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "29", services], labelsFromPath: *contour}}}
         - {name: to_route_30_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "30", services], labelsFromPath: *contour}}}
         - {name: to_route_31_info, help: Services of a route, each: {type: Info, info: {path: [spec, routes, "31", services], labelsFromPath: *contour}}}
-        - {name: to_include_0_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "0"], labelsFromPath: *object}}}
+        - {name: to_include_0_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "0"], labelsFromPath: &object {to: [name], to_namespace: [namespace]}}}}
         - {name: to_include_1_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "1"], labelsFromPath: *object}}}
         - {name: to_include_2_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "2"], labelsFromPath: *object}}}
         - {name: to_include_3_info, help: HTTPProxy that has routes of this one, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "3"], labelsFromPath: *object}}}
@@ -487,8 +485,8 @@ customResourceState: &customResourceState
         - {name: to_tcp_info, help: Services of a TCP proxy, each: {type: Info, info: {path: [spec, tcpproxy, services], labelsFromPath: *contour}}}
         - {name: to_tcp_include_info, help: HTTPProxy that has the TCP proxy, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, tcpproxy, include], labelsFromPath: *object}}}
         - {name: to_tcp_includes_info, help: HTTPProxy that has the TCP proxy, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, tcpproxy, includes], labelsFromPath: *object}}}
-        - {name: more_route_info, help: Services of one route too many, each: {type: Info, info: {path: [spec, routes, "32", services], labelsFromPath: *contour}}}
-        - {name: more_include_info, help: One HTTPProxy too many, commonLabels: {to_kind: HTTPProxy}, each: {type: Info, info: {path: [spec, includes, "16"], labelsFromPath: *object}}}
+        - {name: more_route_info, help: One rule too many, each: {type: Info, info: {path: [spec, routes, "32"], labelFromKey: field}}}
+        - {name: more_include_info, help: One rule too many, each: {type: Info, info: {path: [spec, includes, "16"], labelFromKey: field}}}
       # NGINX Ingress Controller, the one of F5.
       - groupVersionKind: {group: k8s.nginx.org, version: v1, kind: VirtualServer}
         metricNamePrefix: paindash_route
@@ -527,7 +525,7 @@ customResourceState: &customResourceState
         - {name: to_services_5_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "5", services], labelsFromPath: *named}}}
         - {name: to_services_6_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "6", services], labelsFromPath: *named}}}
         - {name: to_services_7_info, help: Services of a TCP frontend, each: {type: Info, info: {path: [spec, "7", services], labelsFromPath: *named}}}
-        - {name: more_services_info, help: Services of one TCP frontend too many, each: {type: Info, info: {path: [spec, "8", services], labelsFromPath: *named}}}
+        - {name: more_services_info, help: One rule too many, each: {type: Info, info: {path: [spec, "8"], labelFromKey: field}}}
       # Kong Ingress Controller.
       - groupVersionKind: {group: configuration.konghq.com, version: v1beta1, kind: TCPIngress}
         metricNamePrefix: paindash_route
@@ -579,7 +577,7 @@ customResourceState: &customResourceState
         - {name: to_http_30_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "30", backends], labelsFromPath: *apisix}}}
         - {name: to_http_31_info, help: Services of an HTTP rule, each: {type: Info, info: {path: [spec, http, "31", backends], labelsFromPath: *apisix}}}
         - {name: to_stream_info, help: Service of a TCP or UDP rule, each: {type: Info, info: {path: [spec, stream], labelsFromPath: {to: [backend, serviceName], name: [name]}}}}
-        - {name: more_http_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, http, "32", backends], labelsFromPath: *apisix}}}
+        - {name: more_http_info, help: One rule too many, each: {type: Info, info: {path: [spec, http, "32"], labelFromKey: field}}}
       # Emissary-ingress and Ambassador.
       - groupVersionKind: {group: getambassador.io, version: v3alpha1, kind: Mapping}
         metricNamePrefix: paindash_route
@@ -641,19 +639,19 @@ customResourceState: &customResourceState
         - {name: to_rule_10_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "10", http, paths, "1", splits], labelsFromPath: *knative}}}
         - {name: to_rule_11_0_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "0", splits], labelsFromPath: *knative}}}
         - {name: to_rule_11_1_info, help: Services of a rule, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "1", splits], labelsFromPath: *knative}}}
-        - {name: more_path_0_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "0", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_1_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "1", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_2_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "2", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_3_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "3", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_4_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "4", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_5_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_6_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "6", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_7_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "7", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_8_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "8", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_9_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "9", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_10_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "10", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_path_11_info, help: Services of one path too many, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "2", splits], labelsFromPath: *knative}}}
-        - {name: more_rule_info, help: Services of one rule too many, each: {type: Info, info: {path: [spec, rules, "12", http, paths, "0", splits], labelsFromPath: *knative}}}
+        - {name: more_path_0_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "0", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_1_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "1", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_2_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "2", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_3_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "3", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_4_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "4", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_5_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "5", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_6_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "6", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_7_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "7", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_8_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "8", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_9_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "9", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_10_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "10", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_path_11_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "11", http, paths, "2"], labelFromKey: field}}}
+        - {name: more_rule_info, help: One rule too many, each: {type: Info, info: {path: [spec, rules, "12"], labelFromKey: field}}}
 # The same, where kube-prometheus-stack has the values of kube-state-metrics.
 kube-state-metrics:
   rbac: *rbac

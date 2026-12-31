@@ -49,6 +49,7 @@ type resourceConfig struct {
 			Info struct {
 				Path           []string
 				LabelsFromPath map[string][]string `yaml:"labelsFromPath"`
+				LabelFromKey   string              `yaml:"labelFromKey"`
 			}
 		}
 	}
@@ -113,8 +114,11 @@ func export(resources []resourceConfig, object map[string]any, add func(metric s
 		}
 		known = true
 		for _, m := range r.Metrics {
-			series := func(v any) {
+			series := func(v any, field string) {
 				labels := map[string]string{}
+				if key := m.Each.Info.LabelFromKey; key != "" && field != "" {
+					labels[key] = field
+				}
 				for label, path := range m.Each.Info.LabelsFromPath {
 					if value := at(v, path); value != nil {
 						labels[label] = fmt.Sprint(value)
@@ -137,16 +141,16 @@ func export(resources []resourceConfig, object map[string]any, add func(metric s
 			switch v := at(object, m.Each.Info.Path).(type) {
 			case []any:
 				for _, e := range v {
-					series(e)
+					series(e, "")
 				}
 			case map[string]any: // the object, and what each of its fields has under the same paths
-				series(v)
-				for _, e := range v {
-					series(e)
+				series(v, "")
+				for field, e := range v {
+					series(e, field)
 				}
 			case nil:
 			default:
-				series(v)
+				series(v, "")
 			}
 		}
 	}
@@ -283,7 +287,7 @@ func TestExposureConfiguration(t *testing.T) {
 		}
 		for _, m := range r.Metrics { // what tells of one too many is right after the last one
 			if p := onePath.FindStringSubmatch(m.Name); p != nil {
-				if path := m.Each.Info.Path; !slices.Equal(path, []string{"spec", "rules", p[1], "http", "paths", "2", "splits"}) {
+				if path := m.Each.Info.Path; !slices.Equal(path, []string{"spec", "rules", p[1], "http", "paths", "2"}) {
 					t.Errorf("%s: %s has the path %v", k.Kind, m.Name, path)
 				}
 				continue
@@ -409,6 +413,14 @@ func TestAddresses(t *testing.T) {
 			t.Errorf("%q: %q, want %q", name, got, want)
 		}
 	}
+	r, from := newRoutes(), objKey{"c", "app", "Mapping/shop"}
+	r.byIP[[2]string{"c", "fd00::1"}] = objKey{"c", "web", "shop"}
+	for _, name := range []string{"fd00::1", "[fd00::1]:80", "http://[fd00::1]:80", "10.43.0.1:80"} { // the last one is nobody's
+		r.lead(from, "", "", name)
+	}
+	if want := slices.Repeat([]objKey{{"c", "web", "shop"}}, 3); !slices.Equal(r.leads[from], want) {
+		t.Errorf("leads to %v, want %v", r.leads[from], want)
+	}
 	for name, want := range map[string]bool{
 		"edge.far.svc": true, "edge.far.svc.cluster.local": true, "Edge.far.svc.cluster.local.": true,
 		"edge.far.svc.example.com": false, "edge.far.svc.cluster.local.example.com": false, "edge.far": false, "x.edge.far.svc": false,
@@ -419,8 +431,8 @@ func TestAddresses(t *testing.T) {
 	}
 }
 
-// The last rule that the configuration exports for each router is read; one more
-// is read too, and tells that others can follow.
+// The last rule that the configuration exports for each router is read. One more
+// is told, whatever it does: others can follow.
 func TestTooManyRules(t *testing.T) {
 	resources, _ := readConfiguration(t)
 	const istio, knative = "networking.istio.io/v1", "networking.internal.knative.dev/v1alpha1"
@@ -433,8 +445,8 @@ func TestTooManyRules(t *testing.T) {
 		"IngressRouteTCP": {"traefik.io/v1alpha1", "IngressRouteTCP", "{routes: RULES}", "{services: [{name: shop}]}", 8},
 		"IngressRouteUDP": {"traefik.io/v1alpha1", "IngressRouteUDP", "{routes: RULES}", "{services: [{name: shop}]}", 8},
 		"Istio, route":    {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{route: [{destination: {host: shop}}]}", 32},
-		"Istio, mirror":   {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{mirror: {host: shop}}", 16},
-		"Istio, mirrors":  {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{mirrors: [{destination: {host: shop}}]}", 16},
+		"Istio, mirror":   {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{mirror: {host: shop}}", 32},
+		"Istio, mirrors":  {istio, "VirtualService", "{gateways: [a/b], http: RULES}", "{mirrors: [{destination: {host: shop}}]}", 32},
 		"Istio, TLS":      {istio, "VirtualService", "{gateways: [a/b], tls: RULES}", "{route: [{destination: {host: shop}}]}", 8},
 		"Istio, TCP":      {istio, "VirtualService", "{gateways: [a/b], tcp: RULES}", "{route: [{destination: {host: shop}}]}", 8},
 		"Contour":         {"projectcontour.io/v1", "HTTPProxy", "{virtualhost: {fqdn: a}, routes: RULES}", "{services: [{name: shop}]}", 32},
@@ -443,8 +455,8 @@ func TestTooManyRules(t *testing.T) {
 		"Knative, rule":   {knative, "Ingress", "{rules: RULES}", "{visibility: ExternalIP, http: {paths: [{splits: [{serviceName: shop}]}]}}", 12},
 		"Knative, path":   {knative, "Ingress", "{rules: [{visibility: ExternalIP, http: {paths: RULES}}]}", "{splits: [{serviceName: shop}]}", 2},
 	} {
-		for n := tc.most; n <= tc.most+1; n++ {
-			rules := "[" + strings.Repeat("{}, ", n-1) + tc.rule + "]"
+		for n := tc.most; n <= tc.most+2; n++ {
+			rules := "[" + strings.Repeat("{name: other}, ", n-1) + tc.rule + "]"
 			var object map[string]any
 			if err := yaml.Unmarshal([]byte("metadata: {name: many, namespace: app, uid: 6f1c}\nspec: "+strings.Replace(tc.spec, "RULES", rules, 1)), &object); err != nil {
 				t.Fatal(name, err)
@@ -457,7 +469,7 @@ func TestTooManyRules(t *testing.T) {
 			var log strings.Builder
 			got := exposures(t, &Prometheus{URL: srv.URL, Log: slog.New(slog.NewTextHandler(&log, nil))})["app/shop-1"]
 			srv.Close()
-			if got != model.ExposureInternet {
+			if n == tc.most && got != model.ExposureInternet {
 				t.Errorf("%s: exposure %q behind rule %d", name, got, n)
 			}
 			if told := strings.Contains(log.String(), "a route has more rules"); told != (n > tc.most) {

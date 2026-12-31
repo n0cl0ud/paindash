@@ -340,10 +340,11 @@ helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
 - **Helm replaces lists.** If your values have `rbac.extraRules` or a `customResourceState` already, put the
   entries together in one file.
 - **Coming from paindash 0.10 or before, with Traefik:** the configuration that was here still works, but
-  only gives the first Service of each route, and two routes to the same Service have the same series:
-  Prometheus drops one at each scrape, which can fire `PrometheusDuplicateTimestamps`. Use this file instead.
-- **The first 32 rules of a route** are read: 16 for the Gateway API, which takes no more, and for the mirrors
-  of Istio, 12 for Knative, 8 for TCP and TLS. When the next one leads to a Service, the log tells it.
+  only gives the first Service of each route, says nothing of a route without `entryPoints`, and gives two
+  routes to the same Service the same series: Prometheus drops one at each scrape, which can fire
+  `PrometheusDuplicateTimestamps`. Use this file instead.
+- **The first 32 rules of a route** are read: 16 for the Gateway API, which takes no more, and for the `includes` of
+  Contour, 12 for Knative, 8 for TCP and TLS. The log tells the routes that have more.
 
 A standalone kube-state-metrics takes what is under `customResourceState.config` in the file given to
 `--custom-resource-state-config-file` (with `kind: CustomResourceStateMetrics`); its ClusterRole needs the
@@ -865,7 +866,7 @@ Known limits:
   (`cloudflared`) counts as not exposed, as does what a route only names by the address of a pod. The ports
   that a LoadBalancer Service opens on the nodes only count when `exposure.nodePorts` is `internet`. A
   `TargetGroupBinding` written by hand with the labels of the AWS controller hides its load balancer, when they
-  name an Ingress, a Service or a Gateway that leads to the same Service. So do the `alternateBackends` of an OpenShift Route and, for the
+  name an Ingress, a Service or a Gateway that leads to the same Service, or a group and any Ingress does. So do the `alternateBackends` of an OpenShift Route and, for the
   Gateway API, an `InferencePool`, the second mirror of a same backend, and the routes attached to a Service
   (a mesh).
 
