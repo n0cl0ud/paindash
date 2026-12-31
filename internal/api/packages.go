@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/n0cl0ud/paindash/internal/auth"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/scan"
 	"github.com/n0cl0ud/paindash/internal/store"
@@ -51,7 +53,8 @@ var (
 )
 
 // The searches are the only reads that the database works for at each request:
-// two at a time leave connections to the scans.
+// two at a time leave connections to the scans, and one for each user leaves a
+// place to the others.
 var (
 	packageSearches    = make(chan struct{}, 2)
 	packageSearchQueue = 10 * time.Second
@@ -89,16 +92,12 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	select {
-	case packageSearches <- struct{}{}:
-	case <-r.Context().Done():
-		return
-	case <-time.After(packageSearchQueue):
+	done, ok := s.searchTurn(r)
+	if !ok {
 		w.Header().Set("Retry-After", "10")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many searches at once: try again in a moment"})
 		return
 	}
-	done := sync.OnceFunc(func() { <-packageSearches })
 	defer done()
 	// The images of the caller: nothing is searched in the others.
 	running := map[string][]model.Container{}
@@ -143,6 +142,25 @@ func (s *Server) v1Packages(w http.ResponseWriter, r *http.Request) {
 		found.Total = len(items)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": found.Total, "truncated": found.Truncated || places < 0, "imagesNotSearched": found.NotSearched})
+}
+
+// searchTurn waits for the turn of a user, then for the one of their search.
+func (s *Server) searchTurn(r *http.Request) (done func(), ok bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), packageSearchQueue)
+	defer cancel()
+	own := func() {}
+	if u := auth.UserFrom(r.Context()); u != nil {
+		if own, ok = s.searches.Take(ctx, u.Subject); !ok {
+			return nil, false
+		}
+	}
+	select {
+	case packageSearches <- struct{}{}:
+		return sync.OnceFunc(func() { <-packageSearches; own() }), true
+	case <-ctx.Done():
+		own()
+		return nil, false
+	}
 }
 
 // packageVersion counts what runs a version, and lists it while there are places

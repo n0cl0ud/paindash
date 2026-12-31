@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -501,7 +502,7 @@ func TestOIDCLastGroupLeft(t *testing.T) {
 	ctx := context.Background()
 	tokens := NewTokens(table, "oidc", policy, nil, testLog)
 	token, _, err := tokens.Create(ctx, *u, TokenRequest{Name: "ci", Days: 30})
-	if got, _, _ := tokens.user(ctx, token); err != nil || got == nil || strings.Join(got.Groups, ",") != "paindash" {
+	if got, _, _ := tokens.user(ctx, token, netip.Addr{}); err != nil || got == nil || strings.Join(got.Groups, ",") != "paindash" {
 		t.Fatalf("the token of somebody who is let in: %+v, %v", got, err)
 	}
 	a.now = func() time.Time { return time.Now().Add(time.Minute) }
@@ -510,7 +511,7 @@ func TestOIDCLastGroupLeft(t *testing.T) {
 	if res := f.login(t, other, "/"); res.StatusCode != http.StatusForbidden || other.user(t) != nil {
 		t.Fatalf("out of the allowed groups: %d", res.StatusCode)
 	}
-	if got, asleep, err := tokens.user(ctx, token); got != nil || asleep || err != nil {
+	if got, asleep, err := tokens.user(ctx, token, netip.Addr{}); got != nil || asleep || err != nil {
 		t.Errorf("the token of somebody who is refused: %+v, asleep %t, %v", got, asleep, err)
 	}
 	// The session of before lasts until it expires, and does not undo it: its
@@ -552,7 +553,7 @@ func TestOIDCRefusedThenLetIn(t *testing.T) {
 	u.Subject = opened(t, a, b).Subject
 	tokens := NewTokens(table, "oidc", policy, nil, testLog)
 	token, _, err := tokens.Create(context.Background(), *u, TokenRequest{Name: "ci", Days: 1})
-	if got, asleep, _ := tokens.user(context.Background(), token); err != nil || got == nil || asleep || strings.Join(table.seen[u.Subject].Groups, ",") != "staff" {
+	if got, asleep, _ := tokens.user(context.Background(), token, netip.Addr{}); err != nil || got == nil || asleep || strings.Join(table.seen[u.Subject].Groups, ",") != "staff" {
 		t.Errorf("the token of somebody who was refused a moment before: %+v, asleep %t, %v, noted %+v", got, asleep, err, table.seen)
 	}
 }

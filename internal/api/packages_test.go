@@ -208,6 +208,27 @@ func TestPackageSearchBounded(t *testing.T) {
 	}
 	<-packageSearches
 
+	// A user has one at a time, and leaves the other place to the others.
+	mine, _ := x.s.searches.Try("test|audit")
+	if code, body := x.call(http.MethodGet, "/api/v1/packages?q=lib", ""); code != http.StatusTooManyRequests {
+		t.Errorf("a second search of the same user: %d %s", code, body)
+	}
+	x.as("sec")
+	if code, body := x.call(http.MethodGet, "/api/v1/packages?q=lib", ""); code != http.StatusOK {
+		t.Errorf("the search of another user: %d %s", code, body)
+	}
+	x.as("audit")
+	mine()
+	// One that finds no place gives back the turn of its user.
+	packageSearches <- struct{}{}
+	packageSearches <- struct{}{}
+	x.call(http.MethodGet, "/api/v1/packages?q=lib", "")
+	<-packageSearches
+	<-packageSearches
+	if code, body := x.call(http.MethodGet, "/api/v1/packages?q=lib", ""); code != http.StatusOK {
+		t.Errorf("after a search that was refused: %d %s", code, body)
+	}
+
 	// One that the database does not end in time.
 	packageSearchTime = 50 * time.Millisecond
 	url := storetest.URL(t)

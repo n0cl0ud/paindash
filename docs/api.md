@@ -69,6 +69,8 @@ at most 20. With an [access policy](configuration.md#access-policy), making one 
   From the pod, as here: they migrate the database, as at startup, so not with a newer version than the
   one that runs.
 
+- A **429** to a token tells that its address sends many that are none, at that moment: come back after
+  `Retry-After`. The tokens that are ones are not told so, nor kept waiting by the others.
 - A wrong, expired or revoked token is a 401, even next to a valid session cookie. So is a token made
   with another `PAINDASH_AUTH`.
 
@@ -145,8 +147,9 @@ failed, or not all of it, because they declare more than paindash lists (50,000 
 name, 16 MB of names and paths): an empty answer is a no only when it is 0. `truncated` tells that the answer
 itself is cut: 20,000 versions for `q`, 5,000 images or containers for `name`.
 
-Two searches run at a time, 5 seconds at most for each query. The next ones wait 10 seconds, then get a 429
-(come back later); one that takes too long gets a 503 (give more of the name, or an environment).
+Two searches run at a time, one for each user with all their tokens, 5 seconds at most for each query. The
+next ones wait 10 seconds, then get a 429 (come back later); one that takes too long gets a 503 (give more
+of the name, or an environment).
 
 A package goes by the name that its ecosystem gives it: `log4j-core` without its Maven group,
 `golang.org/x/net`, `@babel/core`, `libssl3` for the OpenSSL of Debian. A library compiled into a binary

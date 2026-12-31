@@ -21,6 +21,7 @@ import (
 
 	"github.com/n0cl0ud/paindash/internal/access"
 	"github.com/n0cl0ud/paindash/internal/auth"
+	"github.com/n0cl0ud/paindash/internal/limit"
 	"github.com/n0cl0ud/paindash/internal/live"
 	"github.com/n0cl0ud/paindash/internal/model"
 	"github.com/n0cl0ud/paindash/internal/store"
@@ -88,6 +89,9 @@ type Server struct {
 	fixClaims    func(context.Context) ([]model.FixClaim, error) // of the store, except in tests
 	now          func() time.Time                                // time.Now, except in tests
 
+	streams  *limit.Each[string] // open, by subject
+	searches *limit.Each[string] // of packages, likewise
+
 	viewsMu  sync.Mutex
 	views    map[viewKey]*envView // of the datasets of the cached root
 	viewUses int64
@@ -114,6 +118,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.fixClaims == nil {
 		s.fixClaims = s.Store.FixClaims
+	}
+	if s.streams == nil {
+		s.streams, s.searches = limit.NewEach[string](maxStreams), limit.NewEach[string](1)
 	}
 	api := http.NewServeMux()
 	for _, rt := range s.routes() {
@@ -400,6 +407,15 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if u := auth.UserFrom(r.Context()); u != nil {
+		release, ok := s.streams.Try(u.Subject)
+		if !ok {
+			w.Header().Set("Retry-After", "30")
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many live streams open: close some tabs"})
+			return
+		}
+		defer release()
+	}
 	// harden gave the whole response one write deadline: here, each write gets
 	// its own.
 	rc := http.NewResponseController(w)
@@ -451,6 +467,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// maxStreams is how many live streams a user has at once: one for each tab.
+const maxStreams = 50
 
 // maxEventsRead bounds the events looked at, eventsBatch at a time, for a
 // caller who reads a part of an environment: its last ones can be far behind

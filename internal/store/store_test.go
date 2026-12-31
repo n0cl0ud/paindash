@@ -652,6 +652,12 @@ func TestTokenStore(t *testing.T) {
 		t.Error("the same token for two users")
 	}
 
+	for most, want := range map[int]string{9: "c a", 1: "c"} {
+		if hashes, err := st.TokenHashes(ctx, most); err != nil || string(bytes.Join(hashes, []byte(" "))) != want {
+			t.Errorf("the hashes of %d tokens: %s %v, want %s", most, hashes, err, want)
+		}
+	}
+
 	got, err := st.TokenByHash(ctx, []byte("a"))
 	if err != nil || got == nil || got.ID != a.ID || got.Owner != "alice" || got.Mode != "oidc" || got.Account != "f" || got.Role != "reader" || got.Claims || got.Scope != nil ||
 		got.Groups != nil || got.SeenAt != nil || got.LastUsedAt != nil {
@@ -700,6 +706,9 @@ func TestTokenStore(t *testing.T) {
 	}
 	if ok, err := st.RevokeToken(ctx, limited.ID, "s|alice"); err != nil || !ok {
 		t.Fatal(ok, err)
+	}
+	if hashes, err := st.TokenHashes(ctx, 1); err != nil || len(hashes) != 1 {
+		t.Errorf("%s %v", hashes, err)
 	}
 	if got, err = st.TokenByHash(ctx, []byte("a")); err != nil || got.LastUsedAt == nil {
 		t.Errorf("its use is not noted: %+v %v", got, err)

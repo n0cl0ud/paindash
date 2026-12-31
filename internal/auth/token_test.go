@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +67,15 @@ func (s *tokenTable) ReplaceTokens(_ context.Context, by model.APIToken) error {
 		return t.Subject == by.Subject && t.Name == by.Name && t.ID != by.ID
 	})
 	return s.err
+}
+
+func (s *tokenTable) TokenHashes(_ context.Context, most int) (hashes [][]byte, _ error) {
+	for h, t := range s.rows {
+		if s.now().Before(t.ExpiresAt) && len(hashes) < most {
+			hashes = append(hashes, []byte(h))
+		}
+	}
+	return hashes, s.err
 }
 
 func (s *tokenTable) CountTokens(context.Context, string) (int, error) { return len(s.rows), s.err }
@@ -266,7 +277,7 @@ func TestTokenExchange(t *testing.T) {
 		t.Errorf("%d tokens, %v", len(table.rows), err)
 	}
 	NewPrincipals(table, testLog).Seen(ctx, u.Subject, nil, clk.t) // its owner signed in
-	if got, _, _ := tokens.user(ctx, token); got != nil {
+	if got, _, _ := tokens.user(ctx, token, netip.Addr{}); got != nil {
 		t.Error("the former token of the client still works")
 	}
 	code = authorize()
@@ -492,4 +503,116 @@ func TestPrincipals(t *testing.T) {
 	var none *Principals
 	none.Seen(ctx, "alice", nil, at) // local accounts: nothing to note
 	none.Refused(ctx, "alice", nil, at)
+}
+
+// slowTable tells at once that a token is one, and that it is none each time it
+// is told to.
+type slowTable struct {
+	*tokenTable
+	asked  chan string
+	answer chan struct{}
+}
+
+func (s *slowTable) TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, error) {
+	t, err := s.tokenTable.TokenByHash(ctx, hash)
+	s.asked <- string(hash)
+	if t == nil {
+		<-s.answer
+	}
+	return t, err
+}
+
+// Whoever sends tokens that are none waits behind their own, and the ones that
+// are tokens do not wait for them.
+func TestUnknownTokens(t *testing.T) {
+	now := time.Now()
+	table := &slowTable{newTable(func() time.Time { return now }), make(chan string, 100), make(chan struct{}, 100)}
+	table.seen["s|alice"] = model.APIToken{SeenAt: &now}
+	tokens := NewTokens(table, "oidc", Policy{}, nil, slog.New(slog.DiscardHandler))
+	var err error
+	if tokens.Proxies, err = ParseProxies([]string{"10.0.0.0/8"}); err != nil {
+		t.Fatal(err)
+	}
+	h := tokens.Middleware(whoami, http.NotFoundHandler())
+	from := func(client, token string) <-chan int {
+		code := make(chan int, 1)
+		go func() {
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+			r.RemoteAddr = "10.1.2.3:4567"
+			r.Header.Set("X-Forwarded-For", client)
+			r.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			code <- rec.Code
+		}()
+		return code
+	}
+	is := func(what string, code <-chan int, want int) {
+		t.Helper()
+		select {
+		case got := <-code:
+			if got != want {
+				t.Errorf("%s: %d, want %d", what, got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no answer", what)
+		}
+	}
+	none := func(i int) string { return fmt.Sprintf("pd_%040d", i) }
+	add := func(name string) string {
+		token, _, err := tokens.Create(t.Context(), model.User{Email: "alice@example.com", Subject: "s|alice"}, TokenRequest{Name: name, Days: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+
+	// One of before the start, one made since, and one that this process did not see.
+	known, unseen := add("known"), add("unseen")
+	clear(tokens.known)
+	if err := tokens.Load(t.Context()); err != nil || len(tokens.known) != 2 {
+		t.Fatalf("%d tokens known: %v", len(tokens.known), err)
+	}
+	tokens.note(hashToken(unseen), false)
+	fresh := add("new")
+
+	var flood []<-chan int
+	for i := range maxClientTokens {
+		flood = append(flood, from("192.0.2.1", none(i)))
+	}
+	<-table.asked // one at a time, whatever their number
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		release, ok := tokens.ofClient.Try(netip.MustParseAddr("192.0.2.1"))
+		if release(); !ok {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal("the lookups are not all waiting")
+		}
+	}
+	is("one more from the same address", from("192.0.2.1", none(99)), http.StatusTooManyRequests)
+	is("a token not seen yet, from it", from("192.0.2.1", unseen), http.StatusTooManyRequests)
+	elsewhere := from("192.0.2.2", unseen)
+	// The ones that are known pass in front of them all.
+	is("a token of before the start", from("192.0.2.1", known), http.StatusOK)
+	is("a token made since", from("192.0.2.1", fresh), http.StatusOK)
+	select {
+	case code := <-elsewhere:
+		t.Errorf("a token not seen yet is told %d in front of the ones that wait", code)
+	default:
+	}
+	for range maxClientTokens {
+		table.answer <- struct{}{}
+	}
+	is("a token not seen yet, from another address", elsewhere, http.StatusOK)
+	for i, code := range flood {
+		is(fmt.Sprintf("unknown token %d", i), code, http.StatusUnauthorized)
+	}
+
+	// Once revoked, it is one that is none.
+	clear(table.rows)
+	table.answer <- struct{}{}
+	is("a revoked token", from("192.0.2.1", known), http.StatusUnauthorized)
+	if len(tokens.known) != 2 || tokens.known[string(hashToken(known))] {
+		t.Errorf("%d tokens known, the revoked one: %t", len(tokens.known), tokens.known[string(hashToken(known))])
+	}
 }

@@ -11,6 +11,9 @@
 - **`/api/v1/findings` has pages**: `next` in the answer, `after=` in the request, and nothing skipped nor
   told twice when the list changes between two of them ([pages](docs/api.md#pages)). Findings of the same
   vulnerability and urgency now always come in the same order.
+- **Nobody takes the place of the others**: a user has 50 live streams and one search of a package at once,
+  and the API tokens that are none wait for each other, so many for each address (429), never in front of the
+  others. `auth.trustedProxies` names their client in every mode.
 
 ## 0.10.0
 

@@ -176,6 +176,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// Looked at for the metrics too: without a request, nothing else would.
 		srv.AccessValid = func() bool { accessFile.Policy(); return accessFile.Valid() }
 	}
+	proxies, err := auth.ParseProxies(list(os.Getenv("PAINDASH_TRUSTED_PROXIES")))
+	if err != nil {
+		return fmt.Errorf("PAINDASH_TRUSTED_PROXIES: %w", err)
+	}
 	switch mode := env("PAINDASH_AUTH", "pomerium"); mode {
 	case "pomerium":
 		jwks, aud := os.Getenv("PAINDASH_POMERIUM_JWKS_URL"), os.Getenv("PAINDASH_POMERIUM_AUDIENCE")
@@ -198,10 +202,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		if err != nil {
 			return fmt.Errorf("session key: %w", err)
-		}
-		proxies, err := auth.ParseProxies(list(os.Getenv("PAINDASH_TRUSTED_PROXIES")))
-		if err != nil {
-			return fmt.Errorf("PAINDASH_TRUSTED_PROXIES: %w", err)
 		}
 		if mode == "oidc" {
 			policy.Principals = auth.NewPrincipals(st, log) // the groups of each sign-in, for the API tokens
@@ -235,7 +235,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	if srv.Tokens != nil {
+		srv.Tokens.Proxies = proxies
 		srv.Tokens.GroupsMaxAge = duration("PAINDASH_TOKEN_GROUPS_MAX_AGE", auth.DefaultGroupsMaxAge)
+		if err := srv.Tokens.Load(ctx); err != nil {
+			return fmt.Errorf("read the API tokens: %w", err)
+		}
 	}
 
 	go hub.Run(ctx)

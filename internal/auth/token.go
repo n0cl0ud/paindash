@@ -7,9 +7,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/n0cl0ud/paindash/internal/access"
+	"github.com/n0cl0ud/paindash/internal/limit"
 	"github.com/n0cl0ud/paindash/internal/model"
 )
 
@@ -33,8 +36,10 @@ const (
 	maxTokens       = 20 // per user
 	codeLifetime    = 2 * time.Minute
 	maxPendingCodes = 1000
-	maxUserCodes    = 5 // of them, per user
-	maxLookups      = 2 // at once: they share the few connections to the database
+	maxUserCodes    = 5       // of them, per user
+	maxLookups      = 2       // at once: they share the few connections to the database
+	maxClientTokens = 16      // unknown tokens of an address to be looked up
+	maxKnown        = 100_000 // tokens
 )
 
 // TokenStore keeps the tokens, by the hash of their text.
@@ -43,6 +48,9 @@ type TokenStore interface {
 	// TokenByHash returns nil for an unknown or expired token, and notes its use.
 	// The token comes with the groups of its owner as they were last read.
 	TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, error)
+	// TokenHashes returns the ones of the tokens that have not expired, so many
+	// at most, the last used first.
+	TokenHashes(ctx context.Context, most int) ([][]byte, error)
 	CountTokens(ctx context.Context, subject string) (int, error)
 	// ReplaceTokens revokes the other tokens of the same user and name.
 	ReplaceTokens(ctx context.Context, by model.APIToken) error
@@ -58,6 +66,8 @@ type Tokens struct {
 	// tokens sleep, until the owner signs in again. Not for the local accounts,
 	// whose file tells the groups at each use.
 	GroupsMaxAge time.Duration
+	// Proxies are the ones whose X-Forwarded-For names the client.
+	Proxies []netip.Prefix
 
 	store    TokenStore
 	mode     string
@@ -66,10 +76,15 @@ type Tokens struct {
 	log      *slog.Logger
 	now      func() time.Time
 
-	lookups chan struct{}
+	// Anyone can send tokens. The ones that never were any wait for each other,
+	// so many for each address, and leave a lookup to those that are.
+	lookups  chan struct{}
+	unknown  chan struct{}
+	ofClient *limit.Each[netip.Addr]
 
 	mu    sync.Mutex
 	codes map[[32]byte]pendingToken
+	known map[string]bool // hashes of the tokens, as far as this process saw
 }
 
 // pendingToken is a token agreed to in the browser, for a client that is still
@@ -102,7 +117,32 @@ func (e ErrToken) Error() string { return string(e) }
 // of the oidc and local modes, nil with Pomerium.
 func NewTokens(store TokenStore, mode string, policy Policy, sessions *Sessions, log *slog.Logger) *Tokens {
 	return &Tokens{GroupsMaxAge: DefaultGroupsMaxAge, store: store, mode: mode, policy: policy, sessions: sessions, log: log, now: time.Now,
-		lookups: make(chan struct{}, maxLookups), codes: map[[32]byte]pendingToken{}}
+		lookups: make(chan struct{}, maxLookups), unknown: make(chan struct{}, maxLookups-1), ofClient: limit.NewEach[netip.Addr](maxClientTokens),
+		codes: map[[32]byte]pendingToken{}, known: map[string]bool{}}
+}
+
+// Load reads which tokens there are, for the ones in use not to wait among those
+// that never were any after a start.
+func (t *Tokens) Load(ctx context.Context) error {
+	hashes, err := t.store.TokenHashes(ctx, maxKnown/2)
+	for _, h := range hashes {
+		t.note(h, true)
+	}
+	return err
+}
+
+// note remembers whether a hash is the one of a token.
+func (t *Tokens) note(hash []byte, is bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !is {
+		delete(t.known, string(hash))
+		return
+	}
+	if len(t.known) >= maxKnown {
+		clear(t.known)
+	}
+	t.known[string(hash)] = true
 }
 
 // Middleware serves the requests with a token, and leaves the others to the
@@ -118,8 +158,11 @@ func (t *Tokens) Middleware(next, users http.Handler) http.Handler {
 			users.ServeHTTP(w, r)
 			return
 		}
-		u, asleep, err := t.user(r.Context(), token)
+		u, asleep, err := t.user(r.Context(), token, clientAddr(r, t.Proxies))
 		switch {
+		case errors.Is(err, errTooMany):
+			w.Header().Set("Retry-After", "1")
+			refuse(w, http.StatusTooManyRequests, err.Error())
 		case err != nil:
 			t.log.Error("api token", "err", err)
 			refuse(w, http.StatusInternalServerError, "internal error")
@@ -165,21 +208,46 @@ func days(d time.Duration) string {
 	return d.String()
 }
 
+var errTooMany = errors.New("too many unknown API tokens at once from this address: try again in a moment")
+
+// lookUp finds a token in the store, in its turn.
+func (t *Tokens) lookUp(ctx context.Context, hash []byte, client netip.Addr) (*model.APIToken, error) {
+	t.mu.Lock()
+	known := t.known[string(hash)]
+	t.mu.Unlock()
+	queues := []chan struct{}{t.lookups}
+	if !known {
+		release, ok := t.ofClient.Try(client)
+		if !ok {
+			return nil, errTooMany
+		}
+		defer release()
+		queues = []chan struct{}{t.unknown, t.lookups}
+	}
+	for _, q := range queues {
+		select {
+		case q <- struct{}{}:
+			defer func() { <-q }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	tok, err := t.store.TokenByHash(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	t.note(hash, tok != nil)
+	return tok, nil
+}
+
 // user returns the owner of a token, nil when it is not valid (anymore), with
 // the groups that they have now. asleep: it is valid, and nobody read the
 // groups of its owner for too long.
-func (t *Tokens) user(ctx context.Context, token string) (u *model.User, asleep bool, err error) {
+func (t *Tokens) user(ctx context.Context, token string, client netip.Addr) (u *model.User, asleep bool, err error) {
 	if len(token) != tokenLen {
 		return nil, false, nil
 	}
-	// Anyone can send tokens: the pipeline and the users come first.
-	select {
-	case t.lookups <- struct{}{}:
-		defer func() { <-t.lookups }()
-	case <-ctx.Done():
-		return nil, false, ctx.Err()
-	}
-	tok, err := t.store.TokenByHash(ctx, hashToken(token))
+	tok, err := t.lookUp(ctx, hashToken(token), client)
 	if err != nil || tok == nil || tok.Mode != t.mode {
 		return nil, false, err
 	}
@@ -265,6 +333,7 @@ func (t *Tokens) Create(ctx context.Context, u model.User, q TokenRequest) (toke
 	if err != nil {
 		return "", tok, err
 	}
+	t.note(hashToken(token), true)
 	t.log.Info("api token created", "user", u.Email, "token", tok.ID, "name", q.Name, "role", q.Role, "scope", access.SelectorOf(q.Scope).String(), "expires", tok.ExpiresAt)
 	return token, tok, nil
 }

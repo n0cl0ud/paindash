@@ -91,6 +91,7 @@ flowchart LR
 | `internal/api` | HTTP API, SSE stream, Prometheus metrics, history recording, exceptions and OpenVEX |
 | `internal/live` | Fan-out of events and invalidations to connected browsers |
 | `internal/auth` | Who is calling: Pomerium assertions, or paindash's own sessions (OpenID Connect, local accounts) |
+| `internal/limit` | Shares places at once among users or addresses: streams, searches, lookups of tokens |
 | `internal/demo` | Simulated clusters, scanner and history for the demo |
 | `web` | React + TypeScript UI, embedded in the binary |
 
@@ -778,6 +779,8 @@ flowchart LR
   so a burst of writes costs one refetch. Each published event also invalidates its environment.
 - Each browser has a 64-message buffer; a client too slow to drain it misses messages and catches up
   with the next invalidation. After a reconnection, the UI refetches everything.
+- A user has 50 streams open at most (`maxStreams`), one for each tab; the next one is a 429, and its tab
+  tries again. Without authentication, there is no such limit.
 - The stream sends `retry: 3000` and a ping comment every 15 seconds, so that proxies keep it open
   (the Pomerium route needs `timeout: 0s`). On shutdown, streams are closed so that browsers
   reconnect to the new pod.

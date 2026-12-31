@@ -1393,6 +1393,16 @@ func (s *Store) TokenByHash(ctx context.Context, hash []byte) (*model.APIToken, 
 	return &t, err
 }
 
+// TokenHashes returns the hashes of the tokens that have not expired, so many at
+// most, the last used first.
+func (s *Store) TokenHashes(ctx context.Context, most int) ([][]byte, error) {
+	rows, err := s.pool.Query(ctx, `SELECT hash FROM api_tokens WHERE expires_at > now() ORDER BY last_used_at DESC NULLS LAST, id DESC LIMIT $1`, most)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[[]byte])
+}
+
 // CountTokens counts the tokens of a user that still work.
 func (s *Store) CountTokens(ctx context.Context, subject string) (n int, err error) {
 	err = s.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens WHERE subject = $1 AND expires_at > now()`, subject).Scan(&n)

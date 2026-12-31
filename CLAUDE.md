@@ -48,6 +48,7 @@ The Go binary embeds `web/dist` (`web/embed.go`): build the UI before `go build`
 | `internal/demo` | simulated clusters, scanner and DB (`CVE-2099-*`), history backfill |
 | `internal/access` | what a caller may read and do: the policy (roles for groups on envs, clusters, namespaces, workloads), its file, and `Root`, which gives each caller the dataset of what it reads |
 | `internal/auth` | who is calling: Pomerium JWT assertions, or paindash's own sessions (OpenID Connect, local accounts) and their `/auth/` pages, or API tokens, which only read `/api/v1` |
+| `internal/limit` | so many places at once for each user or address: streams, searches of packages, unknown API tokens |
 | `web/src` | React 19 + TypeScript + Tailwind 4 + TanStack Query; `api/` (types mirror `internal/model`), `views/`, `components/`, `lib/` |
 | `deploy/` | Helm chart, plain manifests, install guide |
 | `tools/` | Go modules that pin syft and grype, built from source in the Dockerfile |
