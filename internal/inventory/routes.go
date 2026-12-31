@@ -33,7 +33,8 @@ func (r *routes) enter(k objKey, lvl string) {
 // namespace unless told otherwise.
 func (r *routes) lead(from objKey, namespace, kind, name string) {
 	to, ok := target(from.cluster, cmpOr(namespace, from.namespace), kind, name)
-	if ip := hostIP(name); ip != "" {
+	// Another route can have an IP for name: its key has its kind.
+	if ip := hostIP(name); ip != "" && !strings.Contains(to.name, "/") {
 		to, ok = r.byIP[[2]string{from.cluster, ip}]
 	}
 	if ok {

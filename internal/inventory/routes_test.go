@@ -418,7 +418,9 @@ func TestAddresses(t *testing.T) {
 	for _, name := range []string{"fd00::1", "[fd00::1]:80", "http://[fd00::1]:80", "10.43.0.1:80"} { // the last one is nobody's
 		r.lead(from, "", "", name)
 	}
-	if want := slices.Repeat([]objKey{{"c", "web", "shop"}}, 3); !slices.Equal(r.leads[from], want) {
+	r.byIP[[2]string{"c", "10.0.0.1"}] = objKey{"c", "web", "other"}
+	r.lead(from, "", "HTTPProxy", "10.0.0.1") // a name that Kubernetes takes
+	if want := append(slices.Repeat([]objKey{{"c", "web", "shop"}}, 3), objKey{"c", "app", "HTTPProxy/10.0.0.1"}); !slices.Equal(r.leads[from], want) {
 		t.Errorf("leads to %v, want %v", r.leads[from], want)
 	}
 	for name, want := range map[string]bool{
