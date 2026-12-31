@@ -5,7 +5,8 @@
 - **Routes of the Gateway API count in the exposure**: HTTP, gRPC, TLS, TCP and UDP routes give their Services
   the exposure of their Gateways, from the addresses of these or, when they have none, from the new
   `exposure.gatewayClasses` (`PAINDASH_GATEWAY_CLASSES`). A Service that only gets a copy of the requests
-  (`requestMirror`) counts too.
+  (`requestMirror`) counts too. Tried with Envoy Gateway, HAProxy, Istio, NGINX Gateway
+  Fabric and Traefik.
 - **One file configures kube-state-metrics** for these routes and for Traefik:
   [`deploy/kube-state-metrics.yaml`](deploy/README.md#exposure-data), to add to the values of its chart. Until
   then, nothing changes. **If you use Traefik IngressRoutes, take it in place of your configuration**: two

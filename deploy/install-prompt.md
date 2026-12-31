@@ -83,8 +83,9 @@ for the user you are talking to.
    IngressRoutes, or routes of the Gateway API (read from paindash 0.11.0 on), suggest to add
    [this file](https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/kube-state-metrics.yaml) to the
    values of their kube-state-metrics or kube-prometheus-stack ("Exposure data" in Deploying paindash): it is
-   their monitoring, so they upgrade it, not you. OpenShift Routes, Istio and NodePorts are not
-   read: if the cluster uses them, tell the user that what is only behind them shows as "not exposed".
+   their monitoring, so they upgrade it, not you. OpenShift Routes, NodePorts, the `VirtualService` of Istio
+   and the `HTTPProxy` of Contour are not read: if the cluster uses them, tell the user that what is only
+   behind them shows as "not exposed".
 
 ### 3. Ask the user
 

@@ -320,6 +320,11 @@ helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
   -f https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/kube-state-metrics.yaml
 ```
 
+- **Any controller of the Gateway API** that writes the addresses of its Gateways in their status, as the API
+  wants it. Tried with Envoy Gateway 1.10, HAProxy Unified Gateway 1.1, Istio 1.32, N42 Gateway 0.17 (once
+  HAProxy Ingress), NGINX Gateway Fabric 2.9 and Traefik 3.8. A Gateway without an address, or without a load
+  balancer (a `ClusterIP` or `NodePort` Service), counts as internet-facing, with a line in the log, until its
+  class is in `exposure.gatewayClasses` or, for Istio, its hostname in `exposure.loadBalancers`.
 - **One file for every cluster.** What a cluster does not have is left out, and read once it is installed,
   without a restart (kube-state-metrics v2.21.0). Traefik before v2.10 uses the `traefik.containo.us`
   group: change it in a copy.
@@ -801,10 +806,11 @@ Known limits:
   `exposure.loadBalancers`. So does a route that its Gateway refuses, as long as it names it.
 - **Understated:** a load balancer with a private IP that a NAT or a port forwarding exposes to the internet
   (MetalLB on premises, for one) counts as internal: list its addresses as `internet`. An Ingress with only a
-  `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing; OpenShift Routes, Istio's
-  own gateways and NodePorts are not read. Of an IngressRoute, only the first Service of each route is. Of the
-  Gateway API, neither are the backends that are a `ServiceImport`, the second mirror of a same backend, nor
-  the routes attached to a Service (a mesh).
+  `defaultBackend` (no rules) has no `kube_ingress_path` series and exposes nothing; OpenShift Routes,
+  NodePorts and what Istio, Contour and HAProxy have of their own (`VirtualService`, `HTTPProxy`, `TCP`) are
+  not read. Of an IngressRoute, only the first Service of each route is. Of the Gateway API, neither are the
+  backends that are a `ServiceImport`, the second mirror of a same backend, nor the routes attached to a
+  Service (a mesh).
 
 ## Upgrades
 
