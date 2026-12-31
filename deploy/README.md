@@ -317,7 +317,7 @@ Service to its pods. For the routes of the **Gateway API** and the **Traefik Ing
 
 ```sh
 helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
-  -f https://raw.githubusercontent.com/n0cl0ud/paindash/v0.11.0/deploy/kube-state-metrics.yaml
+  -f https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/kube-state-metrics.yaml
 ```
 
 - **One file for every cluster.** What a cluster does not have is left out, and read once it is installed,
@@ -327,8 +327,9 @@ helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
   entries together in one file.
 - **Coming from paindash 0.10 or before, with Traefik:** use this file in place of the configuration that
   was here. Two routes to the same Service had the same series: Prometheus dropped one at each scrape, which
-  can fire `PrometheusDuplicateTimestamps`. The label `match` now tells them apart. Only a rule that lists
-  the same Service and port twice still does this. The exposure is right in both cases.
+  can fire `PrometheusDuplicateTimestamps`. The label `match` now tells them apart. What still does this
+  is rare: two routes of an IngressRouteUDP, or of the same `match`, to the same Service, and a rule of the
+  Gateway API that lists the same Service and port twice. The exposure is right in any case.
 - `match` is the rule of an IngressRoute as it is written: whoever reads Prometheus reads it, and one longer
   than a `label_value_length_limit` of yours fails the scrape.
 

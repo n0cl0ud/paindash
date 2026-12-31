@@ -28,7 +28,7 @@ set -euo pipefail
 # Needs the `docker` CLI (buildx) and `jq`.
 # =============================================================================
 
-FILES=("Dockerfile" "compose.yaml" ".github/workflows/verify.yml" ".github/workflows/docker.yml" "contribs/check-chart" "contribs/package-release" "contribs/push-chart" "contribs/smoke-test")
+FILES=("Dockerfile" "compose.yaml" ".github/workflows/verify.yml" ".github/workflows/docker.yml" "contribs/check-chart" "contribs/push-chart" "contribs/smoke-test")
 MODE="check"
 PLATFORM="linux/amd64"
 

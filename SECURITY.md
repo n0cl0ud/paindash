@@ -112,6 +112,9 @@ for artifact in paindash:$VERSION charts/paindash:$VERSION; do
 done
 ```
 
+A version of the chart that this refuses is not one of ours, whatever the registry lists: name the version
+that you install (`--version`), and verify that one.
+
 `paindash-agent` is verified by [its checksums](docs/fixing.md#install). The first signed release is
 0.4.0. The digest printed is the one to deploy: the published chart pulls it by itself, and
 from a clone it is `image.digest`. The provenance and the SBOM are attached to the image:

@@ -53,7 +53,9 @@ for doc in SECURITY.md docs/fixing.md; do
   edit "${doc}" "s|^VERSION=.*$|VERSION=${version}|"
 done
 
-edit deploy/README.md "s#(n0cl0ud/paindash/)v[0-9][0-9.]*(/deploy/kube-state-metrics.yaml)#\1v${version}\2#"
+for doc in deploy/README.md deploy/install-prompt.md; do
+  edit "${doc}" "s#(n0cl0ud/paindash/)(main|v[0-9][0-9.]*)(/deploy/kube-state-metrics.yaml)#\1v${version}\3#"
+done
 edit deploy/install-prompt.md "s#(paindash/|tags/)v[0-9][0-9.]*#\1v${version}#g" "s#^You install paindash [0-9][^ ]*,#You install paindash ${version},#" \
   "s#(charts/paindash:)[0-9][^ ]*#\1${version}#"
 
