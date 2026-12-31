@@ -317,7 +317,7 @@ your chart, `kube-prometheus-stack` or `kube-state-metrics`, in the command that
 
 ```sh
 helm upgrade <release> prometheus-community/kube-prometheus-stack ... \
-  -f https://raw.githubusercontent.com/n0cl0ud/paindash/main/deploy/kube-state-metrics.yaml
+  -f https://raw.githubusercontent.com/n0cl0ud/paindash/v0.11.0/deploy/kube-state-metrics.yaml
 ```
 
 | It reads | From |
@@ -424,7 +424,7 @@ With a coding agent, [this prompt](install-prompt.md) goes through the steps bel
 your Prometheus (or why it cannot):
 
 ```sh
-kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.10.0@sha256:3a881431c54e41cbfc0ca4da187f24fa3c5e8b2b6505a2baaf3361a69a49b6bd \
+kubectl run paindash-snapshot --restart=Never --image=ghcr.io/n0cl0ud/paindash:0.11.0 \
   --env=PAINDASH_PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090 -- snapshot
 kubectl wait pod/paindash-snapshot --timeout=2m \
   --for=jsonpath='{.status.containerStatuses[0].state.terminated}'
@@ -440,7 +440,7 @@ Then install the chart published with each release:
 ```sh
 kubectl create namespace paindash
 kubectl -n paindash create secret generic paindash-db --from-literal=url="$DATABASE_URL"
-helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.10.0 \
+helm install paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.11.0 \
   -n paindash -f values.yaml
 ```
 
@@ -667,7 +667,7 @@ For a few users without an identity provider: a Secret holding one account per l
 characters at least) with the image:
 
 ```sh
-docker run --rm -it ghcr.io/n0cl0ud/paindash:0.10.0@sha256:3a881431c54e41cbfc0ca4da187f24fa3c5e8b2b6505a2baaf3361a69a49b6bd hash-password
+docker run --rm -it ghcr.io/n0cl0ud/paindash:0.11.0 hash-password
 cat > users <<'EOF'
 alice@example.com:$2a$12$...:sec
 bob@example.com:$2a$12$...
@@ -873,7 +873,7 @@ Known limits:
 ## Upgrades
 
 ```sh
-helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.10.0 \
+helm upgrade paindash oci://ghcr.io/n0cl0ud/charts/paindash --version 0.11.0 \
   -n paindash -f values.yaml
 ```
 

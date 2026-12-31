@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 Exposure is now read from any ingress controller or gateway, the findings API is paginated, and release
 artifacts are signed separately from the jobs that build them.
@@ -18,8 +18,7 @@ artifacts are signed separately from the jobs that build them.
 - **More workloads can show as exposed.** NodePort Services, external IPs and OpenShift Routes now count.
   Workloads behind a NodePort Service, or behind a LoadBalancer Service that has no address yet, show as
   internal, or as internet-facing when a node has a public address or when the addresses of the nodes are not
-  known. Set `exposure.nodePorts` to override it, or to `none` to
-  keep the previous behavior.
+  known. Set `exposure.nodePorts` to override it, or to `none` to keep the previous behavior.
 - **`exposure.ingressClasses` applies to more routes:** an entry named after an OpenShift router (`default`, for
   example) now classifies the Routes of that router.
 - **Traefik IngressRoutes:** replace your kube-state-metrics configuration with
