@@ -84,7 +84,7 @@ filters are those of the UI: `ns=checkout,catalog`, `wl=checkout/checkout-api`, 
 |---|---|---|
 | `/api/v1/meta` | environments and their clusters, promotion chain, GitOps repository, age of the vulnerability database and of the inventory, who is asking and their `access` | |
 | `/api/v1/summary` | the numbers of an environment | `env`, scope filters |
-| `/api/v1/findings` | `items`, most urgent first, and `total` | `env`, scope filters, `severity=Critical,High`, `kev=1`, `fixable=1`, `q=` (vulnerability, package, workload or image), `include=suspect,excepted,not-linked`, `limit` (100, at most 5000) |
+| `/api/v1/findings` | `items`, most urgent first, `total`, and `next` for the [next page](#pages) | `env`, scope filters, `severity=Critical,High`, `kev=1`, `fixable=1`, `q=` (vulnerability, package, workload or image), `include=suspect,excepted,not-linked`, `limit` (100, at most 5000), `after=` |
 | `/api/v1/workloads/{cluster}/{namespace}/{kind}/{name}` | one running workload: containers, where their images come from, findings | |
 | `/api/v1/fix-tasks` | `items`, most urgent first, without their prompts | `env`, `scope`, `repo=owner/name`, `kind`, `urgent=1` |
 | `/api/v1/fix-tasks/{id}` | one task, with its `prompt` | |
@@ -105,6 +105,27 @@ nothing tells that there is more:
 - A 403 is a role that is missing. `summary` reads `meta` and `summary`, where the scope filters only
   count what the caller reads as a `reader`; everything else takes `reader`; claims take `fixer` on
   every workload of the task.
+
+### Pages
+
+`/api/v1/findings` answers `limit` findings at most, and in `next` the cursor of the rest, empty at the
+end. Give it back in `after`, with the same parameters:
+
+```sh
+after=
+while :; do
+  page=$(curl -fsS -G -H "Authorization: Bearer $PAINDASH_TOKEN" https://paindash.example.com/api/v1/findings \
+    -d env=prod -d limit=1000 --data-urlencode "after=$after") || exit 1
+  printf '%s' "$page" | jq -c '.items[]'
+  after=$(printf '%s' "$page" | jq -r .next)
+  [ -n "$after" ] || break
+done
+```
+
+A cursor is a place in the order of the list, not a snapshot. What is fixed between two pages is not in
+the next ones; nothing else is skipped or told twice, but for a finding whose own urgency changed
+meanwhile. `total` counts the findings of the whole list at that moment. A cursor does not expire, and
+has nothing to read in it; anything else in `after` is a 400.
 
 ## Packages
 

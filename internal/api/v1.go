@@ -189,17 +189,34 @@ func (s *Server) v1Findings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var after *view.Place
+	if c := q.Get("after"); c != "" {
+		p, err := view.ParsePlace(c)
+		if err != nil {
+			badRequest(w, fmt.Errorf("after: %w", err))
+			return
+		}
+		after = &p
+	}
 	flt, notLinked := findingsFilter(q)
-	items, total := []v1Finding{}, 0
+	items, total, next := []v1Finding{}, 0, ""
 	limit := intParam(q.Get("limit"), 100, 5000)
-	for _, f := range s.findingsOf(ds, env, sc, notLinked) {
-		if flt.Match(f) {
-			if total++; len(items) < limit {
-				items = append(items, toV1Finding(f))
-			}
+	var last view.Place
+	all := s.findingsOf(ds, env, sc, notLinked)
+	for i := range all {
+		if !flt.Match(all[i]) {
+			continue
+		}
+		total++
+		switch p := view.PlaceOf(&all[i]); {
+		case next != "", after != nil && p.Compare(*after) <= 0:
+		case len(items) == limit:
+			next = last.Cursor()
+		default:
+			items, last = append(items, toV1Finding(all[i])), p
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "next": next})
 }
 
 func (s *Server) v1Workload(w http.ResponseWriter, r *http.Request) {

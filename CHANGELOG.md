@@ -8,6 +8,9 @@
   [a configuration](deploy/README.md#exposure-data) to export them: until then, nothing changes. The one
   for Traefik gains `match`: without it, two routes to the same Service made Prometheus drop a duplicate at
   each scrape, and could fire `PrometheusDuplicateTimestamps`.
+- **`/api/v1/findings` has pages**: `next` in the answer, `after=` in the request, and nothing skipped nor
+  told twice when the list changes between two of them ([pages](docs/api.md#pages)). Findings of the same
+  vulnerability and urgency now always come in the same order.
 
 ## 0.10.0
 

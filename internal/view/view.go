@@ -455,39 +455,9 @@ func KeepPromotions(fs []model.Finding, env string, chain []string) {
 	}
 }
 
-// SortByUrgency orders findings: KEV, then severity, then exposure (internet
-// first), then EPSS, then fixable. In a list that has them, the ones that are
-// not linked come after the others of the same severity.
+// SortByUrgency orders findings, by their Place.
 func SortByUrgency(fs []model.Finding) {
-	sort.SliceStable(fs, func(i, j int) bool {
-		a, b := fs[i], fs[j]
-		if a.KEV != b.KEV {
-			return a.KEV
-		}
-		if ra, rb := a.Severity.Rank(), b.Severity.Rank(); ra != rb {
-			return ra > rb
-		}
-		if a.Linked != b.Linked {
-			return a.Linked
-		}
-		if ea, eb := model.ExposureRank(a.Exposure), model.ExposureRank(b.Exposure); ea != eb {
-			return ea > eb
-		}
-		if ea, eb := epss(a), epss(b); ea != eb {
-			return ea > eb
-		}
-		if fa, fb := len(a.FixedIn) > 0, len(b.FixedIn) > 0; fa != fb {
-			return fa
-		}
-		return a.VulnID < b.VulnID
-	})
-}
-
-func epss(f model.Finding) float64 {
-	if f.EPSS == nil {
-		return -1
-	}
-	return *f.EPSS
+	sort.SliceStable(fs, func(i, j int) bool { return PlaceOf(&fs[i]).Compare(PlaceOf(&fs[j])) < 0 })
 }
 
 type Filter struct {
